@@ -3,14 +3,15 @@
 lockfile_version = 3
 
 [[tools.bat]]
-version = "0.26.1"
+version = "0.27.0"
 backend = "aqua:sharkdp/bat"
-specifiers = ["0.26.1"]
+specifiers = ["0.27.0"]
 
 [tools.bat."platforms.linux-x64"]
-checksum = "sha256:726f04c8f576a7fd18b7634f1bbf2f915c43494c1c0f013baa3287edb0d5a2a3"
-url = "https://github.com/sharkdp/bat/releases/download/v0.26.1/bat-v0.26.1-x86_64-unknown-linux-gnu.tar.gz"
-url_api = "https://api.github.com/repos/sharkdp/bat/releases/assets/323549181"
+checksum = "sha256:0ac86f417ef02d5dc07ac641c84ee979d3781a6482656fa957b3803737955223"
+checksum_source = "mise-versions"
+url = "https://github.com/sharkdp/bat/releases/download/v0.27.0/bat-v0.27.0-x86_64-unknown-linux-gnu.tar.gz"
+url_api = "https://api.github.com/repos/sharkdp/bat/releases/assets/803662118"
 
 [[tools.cosign]]
 version = "3.1.6"
