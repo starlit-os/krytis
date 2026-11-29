@@ -14,7 +14,7 @@
 # config parsing still passes boot-test.
 #
 # desktop/wlroots.bst builds -Dbackends=libinput,drm,x11 — there is no wayland
-# backend, so none of these compositors can be nested inside the running niri
+# backend, so none of these compositors can be nested inside the running
 # session for a quick check. The headless backend is compiled in
 # unconditionally (it is not one of the `backends` option choices), which is
 # what makes this possible: WLR_BACKENDS=headless plus the host's real
@@ -88,9 +88,12 @@ case "$COMPOSITOR" in
         # since #1253 moved noctalia to noctalia.service), and this line is
         # umbriel reporting that it acted on it -- so it also proves the
         # [include] overlay in files/umbriel/config.toml really merged, not
-        # merely parsed.
+        # merely parsed. umbriel's wording changed from "spawned '<cmd>' on"
+        # to "launch requested for '<cmd>' (pid N) on" in a November 2026 bump;
+        # match only the stable command part so a rewording fails loudly here
+        # rather than reading as a missing autostart.
         if [ "$SHIPPED_CONFIG" = "true" ]; then
-            REQUIRE+=("spawned 'flatpak run --command=bazaar-daemon io.github.kolunmi.Bazaar --no-window' on WAYLAND_DISPLAY=")
+            REQUIRE+=("launch requested for 'flatpak run --command=bazaar-daemon io.github.kolunmi.Bazaar --no-window' (pid")
         fi
         ;;
     greeter)

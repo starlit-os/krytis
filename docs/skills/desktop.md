@@ -1305,10 +1305,14 @@ immediately: the compositor came up perfectly and all three markers were missing
 marker belongs to the process under test before trusting it; a passing grep against a
 combined stdout proves only that *something* logged it.
 
-`spawned 'flatpak run --command=bazaar-daemon … --no-window' on WAYLAND_DISPLAY=` is umbriel
+`launch requested for 'flatpak run --command=bazaar-daemon … --no-window' (pid N) on WAYLAND_DISPLAY=` is umbriel
 reporting that it acted on krytis's `autostart`, so `--shipped-config` is also the proof that
 the `[include]` overlay really **merged** rather than merely parsed — a validator cannot tell
-those apart. The marker was `spawned 'noctalia'` until #1253 moved noctalia to `noctalia.service`.
+those apart. The marker was `spawned 'noctalia'` until #1253 moved noctalia to `noctalia.service`, and
+`spawned '<cmd>' on` until an umbriel bump in late November 2026 reworded it to
+`launch requested for '<cmd>' (pid N) on` (read from `strings /usr/bin/umbriel`), which
+failed `--shipped-config` on `main` with the compositor working fine. A smoke marker is
+upstream log text: when one goes missing, check the binary's strings before the config.
 Observed on the reference machine (Iris Xe):
 `[wlr] [render/fx_renderer/fx_renderer.c:600] GL renderer: Mesa Intel(R) Iris(R) Xe Graphics (RPL-U)`.
 
