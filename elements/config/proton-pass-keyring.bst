@@ -29,7 +29,7 @@
 # mise — see mise.toml — so this file is inert until someone installs it.
 #
 # Two drop-ins because they cover disjoint process trees:
-#   - environment.d  -> the systemd user manager, so niri and everything it
+#   - environment.d  -> the systemd user manager, so umbriel and everything it
 #                       spawns (see docs/skills/desktop.md § Variables in
 #                       `environment.d/90-krytis-session.conf`).
 #   - profile.d      -> login shells that never go through the user manager:

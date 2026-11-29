@@ -72,10 +72,6 @@ DERIVED = {
         "freedesktop-sdk's components/libdecor.bst minus GTK3 (#1075)",
         "gtk3-mirror-check",
     ),
-    "overrides/libdisplay-info.bst": (
-        "freedesktop-sdk's components/libdisplay-info.bst, held at 0.3.0 for niri (#305)",
-        "libdisplay-info-check",
-    ),
     "overrides/libportal.bst": (
         "gnome-build-meta's sdk/libportal.bst minus GTK3 (#1074)",
         "gtk3-mirror-check",

@@ -17,7 +17,7 @@ deliberately does **not** add it back. If manual unlock still works on this imag
 because noctalia is answering the prompt.
 
 Background and prior findings: `docs/design/secrets-service.md`, `docs/skills/pam.md`
-§ *Manual unlock on niri needs `gcr-3`* and § *Writing an `org.gnome.keyring.SystemPrompter`
+§ *Manual unlock needs a GCR SystemPrompter* and § *Writing an `org.gnome.keyring.SystemPrompter`
 provider*.
 
 ## Gates this branch is parked behind

@@ -8,7 +8,8 @@
 #   sync.toml     the greeter's own state: last session, scheme, outputs. We
 #                 seed `[session] last = "Umbriel"` so a fresh install preselects
 #                 Umbriel (#1566). With nothing saved, noctalia-greeter picks the
-#                 first session sorted by name, which is niri.
+#                 first session sorted by name; that was niri until #1567
+#                 removed it, and Umbriel is now the only session.
 #
 # "Preselect, not pin" (owner decision on #1566, 2026-11-09): a saved choice
 # always wins. So sync.toml is seeded only when the greeter has no session
@@ -16,7 +17,10 @@
 # state.toml (the old name of sync.toml) and a `[session] last` key in
 # greeter.toml. If sync.toml were written while either holds a choice, the
 # greeter's migrateLegacyRuntimeKeysToSync() would see sync.toml present, skip
-# the migration, and the user's saved niri would be replaced by Umbriel.
+# the migration, and the user's saved choice would be replaced by Umbriel. A
+# saved `niri` from before #1567 names a session that no longer exists:
+# noctalia-greeter v1.7.1's loadPreferences() finds no match
+# (findSessionIndex) and keeps index 0, the only session left, Umbriel.
 # [session] default or --session would pin rather than preselect, which is why
 # neither is used.
 set -euo pipefail

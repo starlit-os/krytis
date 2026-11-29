@@ -1,5 +1,6 @@
-# krytis: keybinds, ported from files/niri/binds.kdl and files/niri/binds/*.kdl
-# (krytis#982). Included by /etc/xdg/umbriel/config.toml.
+# krytis: keybinds, ported from niri's files/niri/binds.kdl and binds/*.kdl
+# (krytis#982; niri and those files were removed in #1567). The "niri ..."
+# notes below record where each bind came from. Included by /etc/xdg/umbriel/config.toml.
 #
 # [keybinds] is a TABLE, so it MERGES BY KEY with upstream's packaged bind set
 # rather than replacing it. Every bind here either adds a key upstream leaves
@@ -94,7 +95,7 @@
 "XF86AudioPlay" = { action = "spawn noctalia msg media toggle", allow_when_locked = true }
 "XF86AudioNext" = { action = "spawn noctalia msg media next", allow_when_locked = true }
 # niri's binds/noctalia.kdl spells this `media mrevious`, which is a typo and a
-# no-op; the niri file is corrected in the same commit.
+# no-op.
 "XF86AudioPrev" = { action = "spawn noctalia msg media previous", allow_when_locked = true }
 
 "XF86AudioRaiseVolume" = "spawn noctalia msg volume-up"

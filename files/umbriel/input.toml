@@ -1,4 +1,5 @@
-# krytis: input configuration, ported from files/niri/input.kdl (krytis#982).
+# krytis: input configuration, ported from niri's files/niri/input.kdl
+# (krytis#982; removed in #1567).
 # Included by /etc/xdg/umbriel/config.toml.
 
 [input.keyboard]

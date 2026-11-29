@@ -29,11 +29,11 @@ that thread:
   arboard falls back to writing the X11 clipboard. That only reaches Wayland apps if the
   Xwayland bridge passes it on.
 
-**Neither of krytis's Xwayland bridges passes a copy on unless an X11 window has keyboard
-focus.** The Pass window is a Wayland window, so no X11 window has focus when you click
+**krytis's Xwayland bridge doesn't pass a copy on unless an X11 window has keyboard
+focus** (and niri's, removed in #1567, didn't either). The Pass window is a Wayland window, so no X11 window has focus when you click
 copy. This conclusion comes from reading the source; it hasn't been run:
 
-- **niri** runs `desktop/xwayland-satellite.bst` (v0.8.3). Satellite forwards an X11
+- **niri** (until #1567) ran `desktop/xwayland-satellite.bst` (v0.8.3). Satellite forwards an X11
   selection with `wl_data_device.set_selection` and its last keyboard serial
   (`set_selection_source` in
   [`src/server/selection.rs`](https://github.com/Supreeeme/xwayland-satellite/blob/v0.8.3/src/server/selection.rs)).
@@ -50,8 +50,8 @@ copy. This conclusion comes from reading the source; it hasn't been run:
 - As of 2026-10-15, no one on #37 has said whether the fix works. The last report, from
   2026-09-12 on COSMIC, came before it.
 
-The native build doesn't have this problem because it isn't sandboxed. niri gives it
-data-control, so arboard's Wayland path works.
+The native build doesn't have this problem because it isn't sandboxed. The compositor gives
+it data-control, so arboard's Wayland path works.
 
 **The X11-only workaround isn't a good default.** Running the whole app under X11 puts the
 Pass window on X11, so it has focus when you click copy and both bridges pass the copy on.
@@ -93,9 +93,7 @@ Not a factor either way:
 - **Autotype** doesn't work in either build. Both use enigo's libei backend
   (`applications/pass-desktop/native/napi/Cargo.toml` in WebClients:
   `features = ["libei_tokio"]`), which needs the RemoteDesktop portal. krytis routes that
-  portal to `none` under niri (#1054) and Umbriel (#1029). niri's own RemoteDesktop
-  implementation, [niri-wm/niri#1966](https://github.com/niri-wm/niri/pull/1966), was
-  still open as of 2026-10-15.
+  portal to `none` under Umbriel (#1029, #1055).
 - **Browser-extension integration** (native messaging) isn't a factor either:
   `docs/design/native-messaging-proxy.md`.
 
@@ -103,7 +101,7 @@ Not a factor either way:
 
 Any one of these should reopen the decision:
 
-- Someone confirms on #37 that click-to-copy works on niri or a wlroots compositor, or
+- Someone confirms on #37 that click-to-copy works on a wlroots compositor, or
   Proton Pass starts copying through a path that works inside a sandbox. One candidate is
   arboard's [1Password/arboard#209](https://github.com/1Password/arboard/pull/209)
   (smithay-clipboard backend), open as of 2026-10-15; whether it helps a sandboxed app
@@ -115,8 +113,7 @@ Then run the verification below. If it passes, do the removal.
 
 ## Verification (no repo changes)
 
-Run this on a krytis machine with a real session. Do every clipboard step under both niri
-and Umbriel. Paste into a Wayland-native text field such as seance or Zen's address bar.
+Run this on a krytis machine with a real Umbriel session. Do every clipboard step. Paste into a Wayland-native text field such as seance or Zen's address bar.
 
 1. **Baseline the native build.** Click-copy a username, a password and a TOTP code, and
    paste each with Ctrl+V and with middle-click. If native already fails somewhere, the
@@ -130,17 +127,17 @@ and Umbriel. Paste into a Wayland-native text field such as seance or Zen's addr
    flatpak run me.proton.Pass                             # log in fresh
    ```
 3. **Clipboard matrix.** Repeat the baseline with the Flatpak. The prediction above: Ctrl+V
-   fails under both compositors, and middle-click may work under Umbriel.
+   fails, and middle-click may work.
 4. **If anything fails, try the X11 workaround:**
    `flatpak override --user --env=XDG_SESSION_TYPE=x11 me.proton.Pass`, then relaunch.
-   `niri msg windows` should show the window coming through satellite. Repeat the matrix
+   The window should now be an Xwayland one (`xprop` can see it). Repeat the matrix
    and check scaling on a HiDPI output. Afterwards, run
    `flatpak override --user --reset me.proton.Pass`.
 5. **Other differences:**
 
    | Item | Native | Flatpak | Check |
    |---|---|---|---|
-   | Window rules | `files/niri/rules.kdl` and `files/umbriel/rules.toml` match the app_id `Proton Pass` | The manifest runs `patch-electron-desktop-filename` on `app.asar`, so the app_id should become `me.proton.Pass` `[INFERENCE]` | `niri msg windows` |
+   | Window rules | `files/umbriel/rules.toml` matches the app_id `Proton Pass` | The manifest runs `patch-electron-desktop-filename` on `app.asar`, so the app_id should become `me.proton.Pass` `[INFERENCE]` | `WAYLAND_DEBUG=1` on the app (`xdg_toplevel.set_app_id`) |
    | Staying logged in | system libsecret → oo7-daemon | bundled libsecret, `--talk-name=org.freedesktop.secrets` → oo7-daemon directly, not the Secret portal. Flathub's #7 was a logout loop | Restart the app, then reboot; still logged in |
    | Tray | StatusNotifierItem | `--talk-name=org.kde.StatusNotifierWatcher` | Icon and menu appear in noctalia's tray |
    | Links | `shell.openExternal` → `xdg-open` | OpenURI portal | A link in an item opens the browser |
@@ -174,7 +171,7 @@ The element's other runtime deps stay in the image: `desktop/xdg-utils.bst` is i
 nothing else leaves.
 
 **Update**
-- the Proton Pass window rules in `files/niri/rules.kdl` and `files/umbriel/rules.toml`:
+- the Proton Pass window rules in `files/umbriel/rules.toml`:
   match the app_id measured during verification
 - the comment in `elements/config/proton-pass-keyring.bst` that says the image ships the
   Electron GUI. The element itself stays, because it's for pass-cli.

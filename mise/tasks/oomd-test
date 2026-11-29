@@ -20,7 +20,7 @@
 #   3. A memory hog in app.slice is killed BY OOMD (oomd's journal names its
 #      cgroup, the unit's Result is oom-kill), not by the kernel OOM killer.
 #   4. An idle sibling in app.slice and a canary in session.slice, where
-#      niri/umbriel/dbus/the portals live, both survive.
+#      umbriel/dbus/the portals live, both survive.
 #   5. noctalia.service, the shell and lock screen, is enabled for
 #      graphical-session.target and placed in session.slice, so oomd can never
 #      pick it (#1253). Without a graphical session it doesn't start here; what

@@ -227,10 +227,8 @@ config:
   # below (#1566). Each compositor sets its own: umbriel setenv()s
   # XDG_CURRENT_DESKTOP/XDG_SESSION_DESKTOP=umbriel and imports them into the
   # user manager and the D-Bus activation environment (server.cpp), and refuses
-  # an override in its [environment]. niri sets XDG_CURRENT_DESKTOP=niri when
-  # run as a session and imports it the same way (main.rs import_environment()),
-  # and files/niri/config.kdl's environment {} adds XDG_SESSION_DESKTOP for its
-  # children. An image-wide `niri` used to reach an Umbriel session anyway:
+  # an override in its [environment]. An image-wide `niri` (from the niri
+  # era, removed in #1567) used to reach an Umbriel session anyway:
   # pam_env puts /etc/environment into the login environment, start-umbriel
   # imports that whole environment into the user manager before umbriel.service
   # starts, and environment.d seeds the user manager at its own start. So
@@ -243,14 +241,14 @@ config:
     LIBSEAT_LOGLEVEL=debug
     EOF
 
-  # XCURSOR_THEME/XCURSOR_SIZE duplicate files/niri/config.kdl's `cursor { }`
-  # block on purpose, and the two must be kept in step. niri exports them to
-  # processes *it* spawns, which covers everything launched from the session —
-  # but not the systemd user manager or the D-Bus activation environment
+  # XCURSOR_THEME/XCURSOR_SIZE duplicate files/umbriel/input.toml's
+  # [input.cursor] table on purpose, and the two must be kept in step. The
+  # compositor's cursor setting covers what it draws itself, but not the
+  # systemd user manager or the D-Bus activation environment
   # (`systemctl --user show-environment` carried no XCURSOR_* before this),
   # so a D-Bus- or systemd-activated X11 app got no theme name at all and
   # libXcursor fell back to its built-in core cursor. Wayland clients never
-  # noticed: the compositor draws their cursor from `cursor { }` directly.
+  # noticed: the compositor draws their cursor from its own config.
   # XCURSOR_PATH is deliberately absent — the default search path is right on
   # the host, and flatpak strips that variable from the inherited environment
   # anyway (see config/flatpak-preinstall.bst's cursor-path override, #949).
@@ -260,9 +258,9 @@ config:
   # environment variable to proceed", render/egl.c), so umbriel exits with
   # "failed to create fx_renderer" on any machine without a GPU driver: every
   # VM without virgl, including the live ISO under iso-boot-live. greetd then
-  # falls back to the greeter and the session never starts. niri (smithay) has
-  # no such check, which is why this never came up while niri was the
-  # default. It changes nothing where a real GPU driver loads: the variable
+  # falls back to the greeter and the session never starts. niri (smithay,
+  # removed in #1567) had no such check, which is why this never came up
+  # while niri was the default. It changes nothing where a real GPU driver loads: the variable
   # only lets wlroots *accept* llvmpipe, it never selects it. It lives here,
   # in the user manager, because umbriel.service takes its environment from
   # there; the greeter's cage pins WLR_RENDERER=pixman on its own command

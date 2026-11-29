@@ -17,7 +17,7 @@ route was dropped, and which of those facts still bind the Flatpak route.
 | **Path B** — systemd-sysext delta (`elements/sysext/gaming/*`) | abandoned |
 | **Path A** — full alternate bootable OCI variant (`elements/oci/gaming/*`) | abandoned (was already deferred) |
 | dakota's `-o gaming` build-option toggle | rejected |
-| **`gamescope-session`** as a greetd session entry (+ `gamescope-session-steam`) | rejected — no couch/handheld mode wanted, niri stays the only session |
+| **`gamescope-session`** as a greetd session entry (+ `gamescope-session-steam`) | rejected — no couch/handheld mode wanted, the desktop compositor (Umbriel since #1567) stays the only session |
 
 An implementation of Path B existed and is still recoverable, though the branch
 is gone: PR [#522](https://github.com/starlit-os/krytis/pull/522) was closed
@@ -76,7 +76,8 @@ gaming packages should start from that ref rather than re-porting from upstream.
   A gamescope session as a greetd entry is the one gaming capability Flatpak
   genuinely cannot deliver (it needs a system-level session desktop entry and a
   native `gamescope`), and krytis does not want it. There is no couch or
-  handheld mode on the roadmap; niri stays the only session. This also settles
+  handheld mode on the roadmap; the desktop compositor stays the only session
+  (niri when decided, Umbriel since #1567). This also settles
   `gamescope-session-steam` and, with it, the last argument for native Steam —
   Flatpak Steam has no session to integrate with. Do not reopen this as a
   side-effect of some other gaming change.

@@ -1,4 +1,5 @@
-# krytis: palette, ported from files/niri/noctalia.kdl (krytis#982).
+# krytis: palette, ported from niri's files/niri/noctalia.kdl (krytis#982;
+# removed in #1567).
 # Included by /etc/xdg/umbriel/config.toml.
 #
 # This is the static fallback only. noctalia's own theme template
@@ -6,7 +7,7 @@
 # [templates.umbriel]) renders the live palette to
 # ~/.config/umbriel/noctalia.toml and appends it LAST to the user config's
 # include list, so once a user enables that template it overrides everything
-# here -- exactly as assets/templates/niri/ overrides files/niri/noctalia.kdl.
+# here.
 # The values below are what an account sees before that ever runs.
 #
 # umbriel takes 8-digit #RRGGBBAA; niri's KDL took 6-digit for opaque colours.

@@ -7,9 +7,9 @@
 #
 # What this arms: a memory-pressure kill and a swap kill on the user manager's
 # app.slice.
-# app.slice holds what users launch (niri's and umbriel's app-*.scope units,
-# noctalia's launcher services, flatpak scopes). session.slice holds niri.service,
-# umbriel.service, dbus, the portals and pipewire, and is never a candidate.
+# app.slice holds what users launch (umbriel's app-*.scope units, noctalia's
+# launcher services, flatpak scopes). session.slice holds umbriel.service,
+# dbus, the portals and pipewire, and is never a candidate.
 # oomd kills a whole candidate cgroup and picks it by reclaim activity, not by
 # oom_score_adj, so what it is allowed to see is the only protection the session
 # gets from it.

@@ -9,8 +9,7 @@
 #
 # ── Cursor path (#949) ──────────────────────────────────────────────────────
 #
-# Flatpak apps DO inherit XCURSOR_THEME from the session (environment.d, and
-# niri's own `cursor { }` export). What they cannot do is find the theme:
+# Flatpak apps DO inherit XCURSOR_THEME from the session (environment.d). What they cannot do is find the theme:
 #
 #   /usr/share/icons        in the runtime — `hicolor` only, no cursors
 #   ~/.icons                empty

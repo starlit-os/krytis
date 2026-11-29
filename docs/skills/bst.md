@@ -1393,11 +1393,10 @@ things were only true after checking, and both changed the argument:
   mirror could keep the feature *and* drop the dep.
 - What actually makes it unreachable is its autostart entry:
   `/etc/xdg/autostart/org.gnome.SettingsDaemon.DiskUtilityNotify.desktop` is
-  `OnlyShowIn=GNOME;`. **krytis does process XDG autostart** — niri's `niri.service` and
-  Umbriel's `umbriel-session.target` carry `Wants=xdg-desktop-autostart.target`, so
+  `OnlyShowIn=GNOME;`. **krytis does process XDG autostart** — Umbriel's
+  `umbriel-session.target` carries `Wants=xdg-desktop-autostart.target`, so
   `systemd-xdg-autostart-generator` runs over `/etc/xdg/autostart` on every session — but
-  every krytis session sets `XDG_CURRENT_DESKTOP` to `umbriel` or `niri` (each compositor
-  sets its own since #1566) and the generator honours `OnlyShowIn`, so the generated unit's
+  the session sets `XDG_CURRENT_DESKTOP` to `umbriel` (#1566) and the generator honours `OnlyShowIn`, so the generated unit's
   condition never passes.
 
 Do not reach for "it's GNOME-only, so it can't run here" as a *reason* — reach for the
@@ -1420,7 +1419,8 @@ mirrors in `elements/overrides/` — see § Mirroring a junction element to patc
 
 - It lives where a first-party element of its kind would (`elements/desktop/`), and the stack
   depends on it directly. No junction `overrides:` entry — nothing else references the
-  upstream path. `desktop/xwayland-satellite.bst` (#499) is the other example of this shape.
+  upstream path. `desktop/xwayland-satellite.bst` (#499, removed with niri in #1567) was the
+  other example of this shape.
 - Leave `project_licensedir` alone. The pin to `%{licensedir}/gnome` is only needed when the
   mirrored element is consumed through `kind: filter` elements with an `overlap-whitelist`
   expanded in the upstream project's scope; a leaf app has no such consumer.
@@ -1786,14 +1786,14 @@ If the exception is dropped, add the standard patterns. oo7 has used `.alpha`, `
 `-beta.3` (`0.1.0-beta.3`).
 
 **Junction mirrors are the exception: leave their `track:` exactly as upstream wrote it,
-with no added `exclude:`.** `elements/overrides/{btrfs-progs,libdisplay-info,libdecor,libportal,plymouth,python3-pil}.bst`
+with no added `exclude:`.** `elements/overrides/{btrfs-progs,libdecor,libportal,plymouth,python3-pil}.bst`
 copy an fdsdk or gnome-build-meta element verbatim. They are deliberately kept out of the
 track matrix and are pinned to the junction's ref (python3-pil runs one release ahead of it);
 their `track:` exists only so the copy matches upstream's element. An added `exclude:`
 protects nothing there, and it fails `mise run btrfs-progs-check` and `mise run
 python3-pil-check`, which compare the whole
-source list against the junction's element. `gtk3-mirror-check` and
-`libdisplay-info-check` happened not to notice. Before adding an `exclude:`, read the element
+source list against the junction's element. `gtk3-mirror-check`
+happened not to notice. Before adding an `exclude:`, read the element
 header's "Update path" line.
 
 **Choosing patterns for a new element:** list the upstream tags, drop the ones the exclude
@@ -1905,7 +1905,8 @@ done
 ```
 
 On 2026-11-04 it listed eight elements. Five are junction mirrors that have their own check
-task (`btrfs-progs-check`, `python3-pil-check`, `gtk3-mirror-check`, `libdisplay-info-check`).
+task (`btrfs-progs-check`, `python3-pil-check`, `gtk3-mirror-check`, and `libdisplay-info-check`
+until that hold went with niri in #1567).
 `desktop/mesa-all-codecs.bst` says in its header that it follows the junction bump by hand.
 `core/openssh.bst` and `dev/virt-firmware.bst` had no update path, and on 2026-11-15
 they still had none. #1621 added both to the `manual-merge` track group. Their first
@@ -1922,10 +1923,11 @@ any element with a network source that isn't in one of three lists:
 - **`PINNED`**, with a written decision that blocks the move. Its rule: "A missing updater
   is not a pin reason."
 
-Krytis's version is `mise/tasks/update-path-check`. Its `DERIVED` table holds the eight
-junction mirrors and overrides. Each entry names what the element follows and, where one
+Krytis's version is `mise/tasks/update-path-check`. Its `DERIVED` table holds the
+junction mirrors and overrides (eight on 2026-11-29, after `overrides/libdisplay-info.bst`
+went with niri in #1567). Each entry names what the element follows and, where one
 exists, the check task that catches drift (`btrfs-progs-check`, `gtk3-mirror-check`,
-`libdisplay-info-check`, `python3-pil-check`, `gnome-disk-utility-check`). `PINNED` is
+`python3-pil-check`, `gnome-disk-utility-check`). `PINNED` is
 empty. The task also fails on a stale entry: an element that's gone, has no network source
 any more, or is now in the workflow anyway, and on a DERIVED entry whose check task doesn't
 exist. **None of those check tasks runs in any workflow** (`grep -rn <task> .github/` finds
@@ -2364,7 +2366,6 @@ its patches and `desktop/seance.bst` joined the list:
 - `desktop/ananicy-cpp.bst`
 - `desktop/noctalia.bst`
 - `desktop/seance.bst`
-- `desktop/xwayland-satellite.bst`
 - `overrides/vim.bst`
 
 The same holds for patched elements that a task updates instead of `bst source track`:
@@ -3024,7 +3025,7 @@ The gnome-build-meta `kind: cargo` element kind runs `cargo install --path . --r
 
 If an upstream Rust project ships a service file or config alongside the binary, you must install those files in a separate `config/<name>.bst` element.
 
-**Example:** `gnome-build-meta.bst:sdk/xwayland-satellite.bst` installs `/usr/bin/xwayland-satellite` only. The upstream `resources/xwayland-satellite.service` is NOT installed. Additionally, that upstream service file hardcodes `/usr/local/bin/xwayland-satellite` — wrong for fdsdk installs. The companion `config/xwayland-satellite.bst` ships a corrected copy pointing to `/usr/bin/xwayland-satellite`.
+**Example** (until #1567 removed it with niri): `gnome-build-meta.bst:sdk/xwayland-satellite.bst` installs `/usr/bin/xwayland-satellite` only. The upstream `resources/xwayland-satellite.service` is NOT installed. Additionally, that upstream service file hardcodes `/usr/local/bin/xwayland-satellite` — wrong for fdsdk installs. The companion `config/xwayland-satellite.bst` shipped a corrected copy pointing to `/usr/bin/xwayland-satellite`.
 
 ### udev rules elements
 
@@ -3242,16 +3243,15 @@ leave the commands alone.
 **cargo ignores `max-jobs` entirely.** It doesn't read `JOBS`, `LTOJOBS` or the plugins'
 `MAKEFLAGS: -jN`, and without `--jobs` it runs one job per logical CPU.
 
-- **No job limit.** As of 2026-10-31, eight elements call `cargo build` with no `--jobs`
+- **No job limit.** As of 2026-10-31, eight elements (six since niri and xwayland-satellite
+  were removed, #1567) call `cargo build` with no `--jobs`
   and no `CARGO_BUILD_JOBS` (`grep -rl 'cargo build' elements`;
   `grep -rn 'MAXJOBS\|CARGO_BUILD_JOBS' elements` is empty):
   - `core/sudo-rs.bst`
   - `core/uutils-coreutils.bst`
-  - `desktop/niri.bst`
   - `desktop/greetd.bst`
   - `desktop/scx-loader.bst`
   - `desktop/scx-scheds.bst`
-  - `desktop/xwayland-satellite.bst`
   - `desktop/presence-bridge.bst`
 - **`$(nproc)`.** `desktop/oo7.bst` (`ninja -v -j$(nproc)`) and `dev/qemu.bst`
   (`make-args: -j$(nproc)`).
@@ -3406,8 +3406,8 @@ Upstream's AppImage is produced by `linuxdeploy-plugin-gtk`, whose AppRun hook c
 unconditional `export GDK_BACKEND=x11`. It overrides whatever the caller sets, so the
 AppImage always runs on XWayland — there is no environment-variable workaround from
 outside it. seance's own `build.zig` links both `x11` and `wayland-client`; a source build
-runs natively on Wayland. Verified on a live niri session: the AppImage's window reports
-`xwayland-satellite`'s pid to `niri msg --json windows`, the source build reports its own
+runs natively on Wayland. Verified on a live niri session (before #1567): the AppImage's window
+reported `xwayland-satellite`'s pid to `niri msg --json windows`, the source build reports its own
 with `app_id=com.seance.app`. Generalises to any `linuxdeploy-plugin-gtk` AppImage.
 
 ## Python Projects (`kind: pyproject`)
@@ -3545,7 +3545,7 @@ that was fine for weeks can start failing on it. oo7 main did this with `ashpd` 
 
 ### Strategy B: upstream vendored-dependencies tarball
 
-Use when the upstream project publishes an official vendored tarball alongside each release (e.g. niri). Avoids the cargo2 plugin entirely and keeps the element short.
+Use when the upstream project publishes an official vendored tarball alongside each release (niri was the krytis example until #1567). Avoids the cargo2 plugin entirely and keeps the element short.
 
 ```yaml
 kind: make
@@ -3610,13 +3610,13 @@ rev = "<sha>"
 replace-with = "vendored-sources"
 ```
 
-This rev can change between upstream releases. If you bump the version manually (without using `mise run niri-update`), extract the new `Cargo.lock` from the source tarball and grep for the Smithay rev:
+This rev can change between upstream releases. If you bump the version manually, extract the new `Cargo.lock` from the source tarball and grep for the Smithay rev:
 
 ```bash
 tar -xzf src.tar.gz --wildcards "*/Cargo.lock" -O | grep -oP '(?<=\?rev=)[^#]+'
 ```
 
-Update both occurrences in the element. `mise run niri-update` does this automatically.
+Update both occurrences in the element. (niri's `niri-update` task, removed in #1567, did this automatically; a new element in this shape needs the same in its update task.)
 
 ### `buildsystem-make.bst` is required for all Rust elements — missing it silently breaks linking
 
@@ -3662,7 +3662,7 @@ config:
 "mesa-headers is good enough for the build, we don't need full fat mesa".* zirconium
 dropped the full mesa extension from `build-depends` (keeping it only in `depends` for
 runtime linking) across 7 elements that already also had `mesa-headers.bst`, cutting build
-sandbox size/time with no behavior change. Krytis's `desktop/niri.bst`, `desktop/cage.bst`,
+sandbox size/time with no behavior change. Krytis's `desktop/cage.bst`,
 `desktop/wlroots.bst` and `desktop/noctalia-greeter.bst` all still follow the "always both"
 rule above and build-depend on the full extension. Three of them (`cage`, `wlroots`,
 `noctalia-greeter`) *also* build-depend on `components/mesa-headers.bst` — but as an
@@ -3711,7 +3711,7 @@ location there.
 cargo build ... --features "dbus xdp-gnome-screencast systemd"
 ```
 
-niri built without `--features systemd` warns at startup and cannot notify systemd of readiness.
+niri (removed in #1567) built without `--features systemd` warned at startup and could not notify systemd of readiness.
 
 Other Rust elements that link against C libraries need the library in both `build-depends` and `depends`:
 
@@ -4091,7 +4091,7 @@ BST validates `kind: local` paths at resolution time (before any build), so the 
    Convention: every `elements/overrides/*.bst` gets a matching `mise run <name>-check` task. A mirror without a check is a mirror that will rot silently. There are two shapes of check, and picking the wrong one makes it useless:
 
    - **Drift checks**, for mirrors that are meant to equal upstream apart from a patch — `btrfs-progs-check`, `python3-pil-check`, `gnome-disk-utility-check` (and `rust-bindgen-check` until #1222, `abseil-cpp-check`/`systemd-base-check` until #483). They diff the copy against the junction's version and re-apply the patches. They fail when upstream moves.
-   - **Exit-condition checks**, for overrides that are *deliberately* different — `libdisplay-info-check`, which holds 0.3.0 while the junction ships 0.4.0. Diffing that against upstream would be red forever and tell nobody anything, so it instead watches for the condition that makes the override droppable (here: a `libdisplay-info-sys` release that can consume 0.4) and fails when the block *lifts*. A red run is good news.
+   - **Exit-condition checks**, for overrides that are *deliberately* different — `libdisplay-info-check` was the example (removed with niri in #1567), which held 0.3.0 while the junction shipped 0.4.0. Diffing that against upstream would be red forever and tell nobody anything, so it instead watches for the condition that makes the override droppable (here: a `libdisplay-info-sys` release that can consume 0.4) and fails when the block *lifts*. A red run is good news.
 
    A mirror keeps upstream's dependency choices even where krytis's own convention differs. The abseil mirror kept `public-stacks/runtime-minimal.bst` instead of the `runtime-gnu` that the 26.08 rename applied everywhere else, because a drift check enforces mirror fidelity and upstream uses the stripped-down runtime there.
 
@@ -4157,7 +4157,7 @@ Also list `freedesktop-sdk.bst:extensions/mesa/mesa.bst` in BOTH `build-depends`
 - `noctalia-greeter`'s `meson.build` uses `dependency('wlroots-0.20')` — an exact pcname match. wlroots 0.21+ would require patching the greeter.
 - Valid meson options in 0.20.1 (from `meson.options`): `examples`, `backends` (choices: `drm`, `libinput`, `x11`, `auto`), `xwayland`, `xcb-errors`, `renderers`, `allocators`, `session`, `color-management`, `libliftoff`. **NOT valid:** `-Dtests` (removed since 0.18), `-Dlibcap-ng` (hard dep), `-Dbackends=wayland` (wayland is not a backend choice).
 - `libxkbcommon.bst` must be in `build-depends` (not just `depends`) because wlroots' meson.build has a subproject wrap fallback for it that fires if the `.pc` isn't staged.
-- Use `freedesktop-sdk.bst:components/libdisplay-info.bst` in `depends` — **not** `gnome-build-meta.bst:core-deps/libdisplay-info.bst`. Both ship the same files; the gnome-build-meta copy causes a non-whitelisted overlap because `niri.bst` already pulls the fdsdk version.
+- Use `freedesktop-sdk.bst:components/libdisplay-info.bst` in `depends` — **not** `gnome-build-meta.bst:core-deps/libdisplay-info.bst`. Both ship the same files; the gnome-build-meta copy causes a non-whitelisted overlap with the fdsdk version other elements pull.
 - For `hwdata`: wlroots' DRM backend needs `hwdata.pc` at configure time, but `gnome-build-meta.bst:core-deps/hwdata.bst` overlaps `pciutils` (which ships `pci.ids` and is already in `base-system.bst`) at runtime. Fix: put `gnome-build-meta.bst:core-deps/hwdata.bst` in **`build-depends` only** — available to meson configure, not staged into the final image.
 - **Xwayland needs `components/xwayland.bst` in `build-depends`, and `-Dxwayland=enabled`.** wlroots' `xwayland/meson.build` starts with `dependency('xwayland', required: get_option('xwayland'))` and `subdir_done()`s on a miss. That runs *before* the xcb checks, so the element's xcb `depends:` never mattered. Under the default `auto`, the missing `xwayland.pc` compiled Xwayland out with no warning (`WLR_HAS_XWAYLAND 0` in `wlr/config.h`). That lasted until `desktop/umbriel.bst` began `error()`ing on it (#1040). Keep the option at `enabled`, because a consumer hard-requires it. The image ships no wlroots headers, so check the library itself. `podman run --rm --entrypoint sh localhost/krytis:latest -c 'strings /usr/lib/x86_64-linux-gnu/libwlroots-0.20.so | grep -cx wlr_xwayland_create'` prints `1`; images built before #1040 print `0`. `cage` follows via wlroots' `have_xwayland` pkg-config variable (`CAGE_HAS_XWAYLAND`) and gains a lazy X socket.
 
@@ -4254,7 +4254,7 @@ git metadata. It doesn't: `stage()` runs `git clone --no-checkout
 `buildstream_plugins_community/sources/git_tag.py`), so the sandbox's source
 directory is a real `.git` checkout. A `build.rs` that shells out to `git`
 (e.g. `vergen-gitcl`'s `GitclBuilder::describe()`, used by
-`desktop/xwayland-satellite.bst`, #499) *can* work here — but only if `git`
+`desktop/xwayland-satellite.bst`, #499, until #1567 removed it) *can* work here — but only if `git`
 itself is on `PATH` inside the sandbox, which most Rust `build-depends`
 lists (`components/rust.bst`, `components/pkg-config.bst`,
 `public-stacks/buildsystem-make.bst`) do not provide. Add
@@ -4284,7 +4284,7 @@ Two useful values:
   version = env!("CARGO_PKG_VERSION") }`), so `-version` prints the crate
   version — `0.8.3` today — with
   the element hardcoding no version string of its own. This is what
-  `desktop/xwayland-satellite.bst` uses.
+  `desktop/xwayland-satellite.bst` used.
 - `VERGEN_GIT_DESCRIBE=v1.2.3` — a literal, when the crate has no fallback.
   Duplicates the version into the element; only do it if there is no sentinel
   path.
@@ -4382,7 +4382,7 @@ Pattern (from zirconium-hawaii `stacks/base-system.bst`):
 
 ## User Session: XDG_SESSION_TYPE Must Be Set Before pam_systemd.so
 
-greetd calls `pam_open_session` before forking to exec the user's session command. `niri-session` sets `XDG_SESSION_TYPE=wayland`, but that happens *after* PAM runs — too late for `pam_systemd.so` to register the session as `type=wayland` with logind.
+greetd calls `pam_open_session` before forking to exec the user's session command. The session launcher (`niri-session` when this was found) sets `XDG_SESSION_TYPE=wayland`, but that happens *after* PAM runs — too late for `pam_systemd.so` to register the session as `type=wayland` with logind.
 
 Without `XDG_SESSION_TYPE=wayland` visible to `pam_systemd.so`:
 - logind registers the session as `tty` type
@@ -4398,7 +4398,7 @@ XDG_SESSION_TYPE=wayland
 ```
 
 Only the session *type* belongs here. `XDG_CURRENT_DESKTOP` used to be set here too, to
-`niri`, and leaked into Umbriel sessions; each compositor sets its own since #1566.
+`niri`, and leaked into Umbriel sessions; the compositor sets its own since #1566.
 
 ```
 # /etc/pam.d/greetd (session phase, order matters)
@@ -4461,10 +4461,10 @@ Key points:
 - **Schema: Bazaar 0.9's typed rows.** `curated.yaml` is `rows:` of `- banner:` and `- section:` items, with `appids: list:` under each section. The legacy root-level `css:` + `rows: - sections:` form is rejected by 0.9+ (projectbluefin/common/docs/skills/bazaar.md). Verified against Flathub stable 0.9.7 on 2026-10-12 (`flatpak remote-info flathub io.github.kolunmi.Bazaar`). Any string scalar also takes a `{en: …, fr: …}` language map, so `curated.yaml` uses map form for titles and subtitles.
 - **Banners need no image.** `banner.light-color` and `banner.dark-color` take a colour or a CSS gradient (`gitlab.gnome.org/World/bazaar/docs/example.yaml`), so krytis needs no art, no `djxl` step and no binary asset. Bluefin's banners are JXL branding art from its own submodule.
 - **Test all three files without root or a rebuild.** Inside the sandbox `/run/host` is a tmpfs the user can write, so the files can be placed at the exact path Bazaar reads. Stop the running instance with `flatpak kill io.github.kolunmi.Bazaar`, copy `files/bazaar/*.yaml` under `~/.var/app/io.github.kolunmi.Bazaar/` (the sandbox always sees that directory), then run `flatpak run --command=sh io.github.kolunmi.Bazaar -c 'mkdir -p /run/host/etc/bazaar && cp ~/.var/app/io.github.kolunmi.Bazaar/<dir>/*.yaml /run/host/etc/bazaar/ && exec bazaar'`. That exercises the real `bazaar.yaml`, including its paths to the other two files. Don't use `--extra-blocklist` for this: it appends to the TXT-blocklist list (`bz-application.c`), so it can't load a YAML blocklist. `--extra-curated-config` works for a curated file on its own.
-- **Screenshots and driving the UI headlessly.** The host niri refuses screenshots while the session is locked. A nested `niri -c <cfg>` (it opens as a window on the host session) isn't locked: start Bazaar with `WAYLAND_DISPLAY=<nested socket>` and screenshot with `NIRI_SOCKET=<nested ipc> niri msg action screenshot-window --path …`. Bazaar exports `app.search` and `app.preferences` on D-Bus, so `gdbus call --session --dest io.github.kolunmi.Bazaar --object-path /io/github/kolunmi/Bazaar --method org.gtk.Actions.Activate search "[<'zed'>]" '{}'` checks a blocklist entry without input injection. No action opens the Curated tab. GTK's Broadway backend (`gtk4-broadwayd` is in the runtime) does accept clicks from a browser, but 0.9.7 aborts on a `broadway-output.c` assertion within seconds of the Explore carousel animating, so click Curated straight away.
+- **Screenshots and driving the UI headlessly.** A locked host session refuses screenshots. This was done with a nested `niri -c <cfg>` before #1567 removed niri; umbriel's wlroots has no wayland backend to nest in (`desktop.md` § Smoke-testing a wlroots compositor headlessly), so use a headless umbriel instead. Bazaar exports `app.search` and `app.preferences` on D-Bus, so `gdbus call --session --dest io.github.kolunmi.Bazaar --object-path /io/github/kolunmi/Bazaar --method org.gtk.Actions.Activate search "[<'zed'>]" '{}'` checks a blocklist entry without input injection. No action opens the Curated tab. GTK's Broadway backend (`gtk4-broadwayd` is in the runtime) does accept clicks from a browser, but 0.9.7 aborts on a `broadway-output.c` assertion within seconds of the Explore carousel animating, so click Curated straight away.
 - **`hide-auto-update-options: true` doesn't always hide the group.** Bazaar 0.9.7 shows "App Updates" whenever its own `auto-update` gsetting is on (`bz-preferences-dialog.blp`). The default is off, so a fresh user doesn't see it, but a user who already switched it on keeps it so they can switch it off again. Seeing the group while testing on an existing account isn't a config failure; check `flatpak run --command=gsettings io.github.kolunmi.Bazaar get io.github.kolunmi.Bazaar auto-update` first.
-- **What isn't ported, and why.** Bluefin's `hooks.py` dialogs steer JetBrains/VS Code/VSCodium/Zed installs to Homebrew or `ujust`, which krytis doesn't have. Its `bazaar.service` user unit would start a second daemon: `files/niri/startup.kdl` and `files/umbriel/config.toml` already spawn `bazaar-daemon` (#763).
-- **A second `bazaar-daemon --no-window` opens a window.** Turning on Bazaar's own automatic updates (Preferences → App Updates) asks the Background portal for autostart, which writes `~/.config/autostart/io.github.kolunmi.Bazaar.desktop` with `Exec=flatpak run --command=bazaar-daemon io.github.kolunmi.Bazaar --no-window`. systemd's XDG autostart generator turns that into `app-io.github.kolunmi.Bazaar@autostart.service` under both niri and umbriel, so it races krytis's own spawn. The loser can't take the bus name `io.github.kolunmi.Bazaar.SearchProvider`. It logs `App already running, forwarding` and sends `Relaunch` with its own argv, `--no-window` included. The winner then runs `/app/bin/bazaar --no-window`, and the GUI prints `--no-window only works with bazaar-daemon` and opens its window (`src/bazaar-daemon.c` `forward_to_running_daemon`/`handle_relaunch`, unchanged from 0.9.7 to 0.9.9). To reproduce, `flatpak kill io.github.kolunmi.Bazaar` and run the command above twice: the first prints `staying headless`, the second starts a `/app/bin/bazaar --no-window` process. Fix an affected account by deleting the autostart file. Updates keep working, because krytis's spawn already runs the daemon that schedules them. Switching the toggle off and on again writes the file back. krytis can't mask the file from `/etc/xdg/autostart`, because a same-named file in `~/.config/autostart` wins. Only a daemon that ignores a forwarded `--no-window` fixes it for good, and that change belongs upstream (gitlab.gnome.org/World/bazaar). As of 2026-10-24, a search found no upstream issue for it.
+- **What isn't ported, and why.** Bluefin's `hooks.py` dialogs steer JetBrains/VS Code/VSCodium/Zed installs to Homebrew or `ujust`, which krytis doesn't have. Its `bazaar.service` user unit would start a second daemon: `files/umbriel/config.toml` already spawns `bazaar-daemon` (#763).
+- **A second `bazaar-daemon --no-window` opens a window.** Turning on Bazaar's own automatic updates (Preferences → App Updates) asks the Background portal for autostart, which writes `~/.config/autostart/io.github.kolunmi.Bazaar.desktop` with `Exec=flatpak run --command=bazaar-daemon io.github.kolunmi.Bazaar --no-window`. Only niri had a working Background backend, so since #1567 a fresh toggle shouldn't write the file (Umbriel pins Background to `none`, #1055), but an account that toggled it under niri keeps it. systemd's XDG autostart generator turns that file into `app-io.github.kolunmi.Bazaar@autostart.service` under umbriel too, so it races krytis's own spawn. The loser can't take the bus name `io.github.kolunmi.Bazaar.SearchProvider`. It logs `App already running, forwarding` and sends `Relaunch` with its own argv, `--no-window` included. The winner then runs `/app/bin/bazaar --no-window`, and the GUI prints `--no-window only works with bazaar-daemon` and opens its window (`src/bazaar-daemon.c` `forward_to_running_daemon`/`handle_relaunch`, unchanged from 0.9.7 to 0.9.9). To reproduce, `flatpak kill io.github.kolunmi.Bazaar` and run the command above twice: the first prints `staying headless`, the second starts a `/app/bin/bazaar --no-window` process. Fix an affected account by deleting the autostart file. Updates keep working, because krytis's spawn already runs the daemon that schedules them. Switching the toggle off and on again wrote the file back under niri. krytis can't mask the file from `/etc/xdg/autostart`, because a same-named file in `~/.config/autostart` wins. Only a daemon that ignores a forwarded `--no-window` fixes it for good, and that change belongs upstream (gitlab.gnome.org/World/bazaar). As of 2026-10-24, a search found no upstream issue for it.
 - **The app lists come from `docs/design/bazaar-curated-candidates.md`.** That doc records why each Bluefin pick was kept or dropped, and its *Contract with the wiring* rules apply to every list change: each ID must pass `flatpak remote-info flathub <id>`, and no ID may also be in `blocklist.yaml`, because the blocklist wins and the tile silently never renders. A delisted, renamed or blocked ID shows no tile and logs nothing.
 
 ## Flatpak sandboxing: Discord RPC and game detection
@@ -4874,13 +4874,12 @@ install-commands:
 
 `strip-binaries: ""` is required — cursor files are binary data and must not be stripped.
 
-Set the active cursor theme in niri via the `cursor { }` block in `config.kdl`. Node names are `xcursor-theme` and `xcursor-size` — not `theme` and `size` (those cause `niri validate` to fail with "unexpected node"):
+Set the active cursor theme in Umbriel's `[input.cursor]` table (`files/umbriel/input.toml`), and keep `XCURSOR_THEME`/`XCURSOR_SIZE` in `config/greetd-config.bst`'s `environment.d` in step (`desktop.md` § Cursor Theme):
 
-```kdl
-cursor {
-    xcursor-theme "<theme-name>"
-    xcursor-size 24
-}
+```toml
+[input.cursor]
+theme = "<theme-name>"
+size = 24
 ```
 
 ## SVG Icon Themes (Makefile-based)

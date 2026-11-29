@@ -2,8 +2,8 @@ kind: manual
 
 # Seeds /etc/skel/.local/state/noctalia/ — copied into new users' home dirs
 # by useradd at account-creation time. noctalia has no /etc-level config
-# fallback (unlike niri's live /etc/niri/config.kdl — see niri-config.bst),
-# so this is a one-shot copy, not a synced default: it only reaches
+# fallback (unlike Umbriel's live /etc/xdg/umbriel/ — see
+# umbriel-config.bst), so this is a one-shot copy, not a synced default: it only reaches
 # newly-created accounts, and once copied it no longer tracks image updates.
 #
 # .setup-complete is an empty marker file — its presence skips noctalia's

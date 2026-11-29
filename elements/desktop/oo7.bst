@@ -102,7 +102,7 @@ sources:
   # reads the systemd --user manager's exported environment over D-Bus. That
   # is precisely the case krytis hit -- logind cannot attribute any client of
   # a systemd-managed session, because the login scope holds only the session
-  # leader while niri and its children are user units. See krytis#588.
+  # leader while the compositor and its children are user units. See krytis#588.
   track: '[0-9]*.[0-9]*.[0-9]*'
   ref: 0.7.3-0-g5cbd7a60afd8bd73063b98e553d908205cdc14a2
 

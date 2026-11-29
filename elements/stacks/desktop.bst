@@ -1,7 +1,7 @@
 kind: stack
 
 # Desktop session stack.
-# Provides: niri + umbriel compositors + greetd login manager + noctalia shell + XDG portals + oo7 secrets.
+# Provides: Umbriel compositor + greetd login manager + noctalia shell + XDG portals + oo7 secrets.
 # Plug into oci/krytis/stack.bst alongside base-system and bootc.
 depends:
   # ── GPU / Mesa ─────────────────────────────────────────────────────────
@@ -21,12 +21,10 @@ depends:
   - config/greeter-config-seed.bst
 
   # ── Compositor ─────────────────────────────────────────────────────────
-  # Umbriel is the default session since #1566: the greeter preselects it
-  # where nothing is saved (config/greeter-config-seed.bst) and the live ISO
-  # autologins into it. niri stays for one release as the rollback, still
-  # offered by the greeter's session picker; removing it is #1567. See
-  # docs/skills/desktop.md's Umbriel section.
-  - desktop/niri.bst
+  # Umbriel is the only session since #1567 (niri removed). The greeter
+  # preselects it where nothing is saved (config/greeter-config-seed.bst) and
+  # the live ISO autologins into it. See docs/skills/desktop.md's Umbriel
+  # section.
   - desktop/umbriel.bst
 
   # ── Shell ───────────────────────────────────────────────────────────────
@@ -64,9 +62,9 @@ depends:
   # own umbriel-portals.conf routing (default=umbriel;gtk), which krytis's
   # /etc/xdg file below shadows (#1029).
   - desktop/xdg-desktop-portal-umbriel.bst
-  # krytis's /etc/xdg routing over niri's and umbriel's files: Secret →
-  # oo7-portal (#1028), Umbriel through xdp-gnome (#1029), and none pins for
-  # what xdp-gnome can't serve without gnome-shell (#1029, #1054).
+  # krytis's /etc/xdg routing over umbriel's file: Secret → oo7-portal
+  # (#1028), Umbriel through xdp-gnome (#1029), and none pins for what
+  # xdp-gnome can't serve without gnome-shell (#1029, #1055).
   - config/xdg-desktop-portal-routing.bst
 
   # ── Credentials ────────────────────────────────────────────────────────
@@ -125,21 +123,9 @@ depends:
   - gnome-build-meta.bst:gnomeos-deps/flathub-config.bst
 
   # ── X11 compatibility ──────────────────────────────────────────────────
-  # xwayland.bst: Xwayland server binary.
-  # xwayland-satellite: rootless XWayland manager for Niri — starts XWayland
-  # on demand when an X11 client connects and sets DISPLAY in the session.
-  # Its unit only runs under niri (config/xwayland-satellite.bst); Umbriel
-  # starts wlroots' own Xwayland.
-  # Vendored as a first-party element (desktop/xwayland-satellite.bst)
-  # instead of consumed from gnome-build-meta.bst:sdk/xwayland-satellite.bst
-  # — that pin carries a vulnerable `time` and gnome-build-meta has no
-  # overrides mechanism to fix it in place. See #499 for the removal
-  # condition.
-  # config/xwayland-satellite.bst: corrected service file + preset (upstream's
-  # own `cargo install`-only build doesn't ship the resources/ service file).
+  # xwayland.bst: the Xwayland server binary. Umbriel starts it through
+  # wlroots' own Xwayland support (#1040).
   - freedesktop-sdk.bst:components/xwayland.bst
-  - desktop/xwayland-satellite.bst
-  - config/xwayland-satellite.bst
 
   # ── Vulkan ICD discovery ────────────────────────────────────────────────
   # fdsdk mesa installs ICDs under /usr/lib/.../GL/vulkan/icd.d/ which the
@@ -285,9 +271,7 @@ depends:
   - stacks/desktop-apps.bst
 
   # ── Config ─────────────────────────────────────────────────────────────
-  - config/niri-config.bst
   - config/umbriel-config.bst
-  - config/niri-skel.bst
   # Not optional garnish: without this seed, noctalia's Umbriel theme template
   # writes a tier-1 ~/.config/umbriel/config.toml that shadows
   # config/umbriel-config.bst entirely. See that element and krytis#982.

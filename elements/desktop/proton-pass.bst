@@ -6,7 +6,7 @@ kind: manual
 # Update path: mise run proton-pass-update / track-proton-pass CI job.
 # Closes #206.
 # Switching to the Flathub build (me.proton.Pass) is deferred: its click-to-copy
-# depends on Xwayland forwarding the copy, which niri and Umbriel refuse. See
+# depends on Xwayland forwarding the copy, which Umbriel refuses. See
 # docs/design/proton-pass-flatpak.md.
 
 build-depends:

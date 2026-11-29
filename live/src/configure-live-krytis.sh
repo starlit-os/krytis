@@ -139,8 +139,8 @@ EOF
 
 # ── Passwordless polkit for the live user ─────────────────────────────────────
 # The bootc-installer flatpak needs polkit authorization to run `bootc install`.
-# The compositor is not where a polkit agent would come from: neither Umbriel
-# nor niri ships one. noctalia does (it registers as the session's agent,
+# The compositor is not where a polkit agent would come from: Umbriel ships
+# none. noctalia does (it registers as the session's agent,
 # docs/skills/desktop.md § noctalia runs as a user service), but its prompt
 # asks for liveuser's password and liveuser has none (`passwd --delete` above),
 # so there is nothing to type. Before noctalia's agent, polkit fell back to the
@@ -201,8 +201,7 @@ ln -sf /dev/null /etc/systemd/system/systemd-firstboot.service
 #
 # start-umbriel is installed by desktop/umbriel.bst at /usr/bin/start-umbriel;
 # it is what upstream's data/umbriel.desktop runs (Exec=start-umbriel), so the
-# autologin starts the same session the greeter's "Umbriel" entry does. niri
-# stays in the image until #1567, but the live session no longer uses it.
+# autologin starts the same session the greeter's "Umbriel" entry does.
 cat > /etc/greetd/config.toml <<'EOF'
 [terminal]
 vt = 1

@@ -2,31 +2,29 @@ kind: manual
 # Runs the noctalia shell as a systemd user service in session.slice (#1253).
 #
 # Why: config/oomd.bst arms systemd-oomd's memory-pressure kill on each user's
-# app.slice. Both compositors used to start noctalia themselves, which put it in
-# app.slice (niri: app-niri-noctalia-<pid>.scope, umbriel:
-# app-umbriel-<pid>-<n>.scope), so oomd could kill the panel, launcher and
+# app.slice. The compositor used to start noctalia itself, which put it in
+# app.slice (app-umbriel-<pid>-<n>.scope; niri's was
+# app-niri-noctalia-<pid>.scope), so oomd could kill the panel, launcher and
 # lock screen together. session.slice is never an oomd candidate.
-# files/niri/startup.kdl and files/umbriel/config.toml no longer start it.
+# files/umbriel/config.toml no longer starts it.
 #
-# Ordering: both compositors import their session environment into the user
-# manager before graphical-session.target is reached. niri.service is
-# Type=notify and `niri --session` calls import_environment() before
-# sd_notify(READY) (src/main.rs); umbriel imports WAYLAND_DISPLAY ...
+# Ordering: umbriel imports its session environment into the user manager
+# before graphical-session.target is reached: it imports WAYLAND_DISPLAY ...
 # UMBRIEL_SOCKET and only then starts umbriel-session.target, which binds
 # graphical-session.target (sessionEnvironmentCommand, src/server/server.cpp).
-# niri-session and start-umbriel both import the whole login environment
-# first, XDG_SESSION_ID included. noctalia needs that: outside a login-session
+# start-umbriel imports the whole login environment first, XDG_SESSION_ID
+# included. noctalia needs that: outside a login-session
 # scope, GetSessionByPID fails, and XDG_SESSION_ID is its only way to find the
 # logind session for the Lock/Unlock signals (src/dbus/logind/logind_service.cpp).
 # polkit accepts the agent from outside a session through sd_uid_get_display.
 #
-# ExecCondition: accounts created before #1253 have their own copy of
-# ~/.config/niri/startup.kdl (config/niri-skel.bst copies it), still with
-# `spawn-at-startup "noctalia"`. The image can't edit that copy. When the
-# spawned instance is already running, the condition skips this unit cleanly
-# instead of failing on noctalia's single-instance lock ("noctalia is already
-# running", exit 1). Those accounts keep the old app.slice instance until the
-# line is deleted.
+# ExecCondition: kept as a harmless guard. It was added for accounts created
+# before #1253, whose own copy of ~/.config/niri/startup.kdl still spawned
+# noctalia; that reason went with niri (#1567). It still covers any user
+# config that starts noctalia itself (a hand-edited ~/.config/umbriel
+# autostart, say): when that instance is already running, the condition skips
+# this unit cleanly instead of failing on noctalia's single-instance lock
+# ("noctalia is already running", exit 1).
 #
 # Restart=on-abnormal: restart after a crash or a kill (a kernel OOM kill
 # included), but not after exit 1, which is also the duplicate-instance exit.

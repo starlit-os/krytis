@@ -1,6 +1,6 @@
 # Desktop Stack Reference
 
-Load when working with greetd, noctalia-greeter, wlroots, Umbriel, niri, or the mesa GPU driver configuration.
+Load when working with greetd, noctalia-greeter, wlroots, Umbriel, or the mesa GPU driver configuration.
 
 ## Component Map
 
@@ -9,33 +9,30 @@ Load when working with greetd, noctalia-greeter, wlroots, Umbriel, niri, or the 
 | `greetd` | `desktop/greetd.bst` | Login session manager; ships the systemd unit |
 | `noctalia-greeter-compositor` | `desktop/noctalia-greeter.bst` | wlroots compositor run by greetd |
 | `noctalia-greeter` | `desktop/noctalia-greeter.bst` | Wayland client (UI) spawned by the compositor |
-| `umbriel` | `desktop/umbriel.bst` | Default user session compositor (C++/wlroots) since #1566 — see below |
-| `niri` | `desktop/niri.bst` | Second user session compositor (Rust/smithay, not wlroots), kept for one release as the rollback; removal is #1567 |
+| `umbriel` | `desktop/umbriel.bst` | The user session compositor (C++/wlroots): default since #1566, the only one since niri was removed in #1567 — see below |
 | `xdg-desktop-portal-umbriel` | `desktop/xdg-desktop-portal-umbriel.bst` | Screencast/Screenshot portal backend for umbriel |
-| `wlroots.so` | `desktop/wlroots.bst` | Shared by noctalia-greeter-compositor |
+| `wlroots.so` | `desktop/wlroots.bst` | Shared by umbriel, noctalia-greeter-compositor and cage |
 
 Config (PAM, greetd.toml, sysusers, tmpfiles, systemd drop-ins): `config/greetd-config.bst`.
-## Alternative compositor: umbriel (#774/#775)
+## The compositor: umbriel (#774/#775)
 
 `noctalia-dev/umbriel` — wlroots-based (C++23), scrolling/dwindle/master
 layouts, built by the same team as `desktop/noctalia.bst` and described
 upstream as "Noctalia's compositor side". It came in additive (#774), as a
-second selectable greetd session (`umbriel.desktop` next to `niri.desktop`),
-and became the default session in #1566. See § Umbriel is the default
-session (#1566) below for what "default" means and what changed with it.
+second selectable greetd session next to niri, became the default session in
+#1566, and is the only session since niri was removed in #1567. See
+§ Umbriel is the default session (#1566) and § niri was removed (#1567) below.
 
-Dependency overlap with the existing niri/noctalia stack is unusually high:
+Dependency overlap with the rest of the stack is unusually high:
 `desktop/wlroots.bst` is already pinned to `0.20.2`, inside umbriel's
-required `wlroots-0.20 >=0.20.1,<0.21.0` range. X11 support is **not** shared
-with niri any more: upstream `16d50317` replaced umbriel's xwayland-satellite
-supervisor with wlroots' native Xwayland and made `meson.build` `error()` unless
-wlroots has `WLR_HAS_XWAYLAND=1`. That broke `main` at #1017 until
-`desktop/wlroots.bst` got `-Dxwayland=enabled` (#1040, see
-[`bst.md`](bst.md) § wlroots-0.20 Constraints). niri still uses
-`desktop/xwayland-satellite.bst`. umbriel's own
-scene-graph fork (`umbrielfx`, a SceneFX hard fork) builds in-tree as a
-static archive via `subdir('umbrielfx')` in `meson.build` — unlike niri, no
-separate cargo-vendoring step is needed. The one genuinely new packaging
+required `wlroots-0.20 >=0.20.1,<0.21.0` range. X11 comes from wlroots:
+upstream `16d50317` replaced umbriel's xwayland-satellite supervisor with
+wlroots' native Xwayland and made `meson.build` `error()` unless wlroots has
+`WLR_HAS_XWAYLAND=1`. That broke `main` at #1017 until `desktop/wlroots.bst`
+got `-Dxwayland=enabled` (#1040, see [`bst.md`](bst.md) § wlroots-0.20
+Constraints). umbriel's own scene-graph fork (`umbrielfx`, a SceneFX hard
+fork) builds in-tree as a static archive via `subdir('umbrielfx')` in
+`meson.build`, so there is no separate cargo-vendoring step. The one genuinely new packaging
 surface was `xdg-desktop-portal-umbriel` (screencast/screenshot portal
 backend) — no existing element anywhere provided this.
 
@@ -99,9 +96,7 @@ hand-rolled `.pc` file, and not "give up, can't be packaged."
 
 ### Transitive `depends:` resolution — and where it stops
 
-`desktop/umbriel.bst` links `libwlroots.so` directly (unlike niri, which
-reimplements the compositor protocol in Rust/smithay and doesn't depend on
-`desktop/wlroots.bst` at all). BuildStream stages an element's `depends:`
+`desktop/umbriel.bst` links `libwlroots.so` directly. BuildStream stages an element's `depends:`
 *and that dependency's own `depends:`, recursively* into the consuming
 element's build sandbox — so `libinput` (`>=1.23`), `libseat`, `pixman`
 (`>=0.43.0`), and `wayland-server` (`>=1.24`) all resolve for
@@ -130,8 +125,7 @@ cairo/pango at all — so `desktop/umbriel.bst` declares
 
 ### Config: a vendored copy rots against a daily-tracked binary — `[include]` it instead (#980)
 
-Unlike niri (which ships no usable default binds/config at all), umbriel's
-own `examples/config.toml` is a complete, working default that the upstream
+umbriel's own `examples/config.toml` is a complete, working default that the upstream
 team explicitly designed to pair with Noctalia — it already has window rules
 matching `dev.noctalia.Noctalia` and `dev.noctalia.UmbrielSharePicker`, and a
 layer rule blurring every `noctalia-*` namespaced layer-shell surface
@@ -147,8 +141,8 @@ pattern needed (config lookup gracefully falls back to it, unlike
 `/etc/xdg/umbriel/config.toml` (`$XDG_CONFIG_DIRS`, tier 2): an `[include]`
 of `/usr/share/umbriel/config.toml`, then the krytis fragments
 (`input.toml`, `layout.toml`, `colors.toml`, `rules.toml`, `binds.toml`),
-then its own `[general]`/`[environment]`. The split mirrors `files/niri/*.kdl`
-and the port that filled it is #982, below; #980 is why the base layer is an
+then its own `[general]`/`[environment]`. The split mirrors niri's old
+`files/niri/*.kdl` and the port that filled it is #982, below; #980 is why the base layer is an
 include rather than a copy. Fragment paths are relative and resolve against
 `/etc/xdg/umbriel/`, so they only work because `umbriel-config.bst` installs
 them beside `config.toml` — the element's install loop and
@@ -218,11 +212,13 @@ Verified on the reference machine (installed binary `umbriel 0.1.0
 | include points at a nonexistent path | invalid, `include not found` — fails closed |
 | the real overlay against `/usr/share/umbriel/config.toml` | `config: ok` |
 
-### Config parity with niri — and the tier-1 seed that makes it reachable (#982)
+### The niri port, and the tier-1 seed that makes it reachable (#982)
 
-`files/umbriel/` is the TOML port of `files/niri/*.kdl`, split the same way.
-About **90%** of the niri config carries across; the residue is listed at the
-bottom and is deliberately left unbound rather than approximated.
+`files/umbriel/` is the TOML port of niri's `files/niri/*.kdl` (deleted with
+niri in #1567; read it at any commit before that), split the same way. About
+**90%** of the niri config carried across; the residue is § Capability gaps
+below, the list of gaps accepted when niri was removed, deliberately left
+unbound rather than approximated.
 
 **The load-bearing half is `config/umbriel-skel.bst`, not the fragments.**
 noctalia ships an Umbriel theme template
@@ -266,8 +262,8 @@ palette after the system config: umbriel merges `include.files`, then
 missing palette silently, where a missing required include logs
 `include not found`.)
 
-Unlike `niri-skel.bst`, which seeds the *same* files at both tiers, the umbriel
-seed is a different file — a two-line include. Copying `/etc/xdg`'s config into
+Unlike niri's old skel seed, which copied the *same* files to both tiers, the
+umbriel seed is a different file — a two-line include. Copying `/etc/xdg`'s config into
 every home directory would freeze that copy per-account; an include keeps the
 account tracking the image.
 
@@ -295,7 +291,7 @@ podman run --rm -v "$PWD/files/umbriel:/etc/xdg/umbriel:ro,Z" \
 
 - **`[environment]` cannot set `XDG_CURRENT_DESKTOP`, `XDG_SESSION_DESKTOP` or
   `XDG_SESSION_TYPE`.** umbriel owns them and refuses overrides (upstream
-  `docs/user/configuration.md` § Environment). niri's `environment` block sets
+  `docs/user/configuration.md` § Environment). niri's `environment` block set
   all three; porting them is not merely redundant, it is rejected. umbriel
   publishes `XDG_CURRENT_DESKTOP=umbriel` itself (lower case: `setenv()` in
   `src/server/server.cpp`; `DesktopNames=Umbriel` in `umbriel.desktop` is not
@@ -343,8 +339,11 @@ podman run --rm -v "$PWD/files/umbriel:/etc/xdg/umbriel:ro,Z" \
 
 #### Capability gaps — no umbriel equivalent exists
 
-Keys are left **unbound** rather than pointed at the nearest similar action: a
-familiar key that behaves differently is worse than one that does nothing.
+These are the niri capabilities krytis gave up when niri was removed (#1567);
+the owner accepted them (§ Umbriel is the default session (#1566), last
+paragraph). Keys are left **unbound** rather than pointed at the nearest
+similar action: a familiar key that behaves differently is worse than one that
+does nothing. Close a row when umbriel grows the capability.
 
 | niri | gap |
 |---|---|
@@ -443,8 +442,8 @@ switch to `track: v*`.
 ## Umbriel is the default session (#1566)
 
 "Default" means three things, decided by the owner on 2026-11-09 and each with its
-own mechanism. niri stays in the image and in the greeter's picker for one release,
-as the rollback. Removing it is #1567.
+own mechanism. niri stayed in the image and in the greeter's picker as the rollback
+until #1567 removed it (§ niri was removed (#1567) below).
 
 - **The greeter preselects Umbriel, it doesn't pin it.** A saved session choice always
   wins. noctalia-greeter v1.7.0 resolves the initial session as `--session`, then
@@ -453,7 +452,7 @@ as the rollback. Removing it is #1567.
   two override a saved choice, so krytis uses neither. Instead,
   `config/greeter-config-seed.bst` seeds `/var/lib/noctalia-greeter/sync.toml` with
   `[session] last = "Umbriel"`. With nothing saved at all, the greeter would take
-  the first session sorted by lower-cased name, which is niri. The name is matched
+  the first session sorted by lower-cased name, which was niri until #1567. The name is matched
   ignoring case against each session's `Name=` and then its desktop id
   (`findSessionIndex()`).
 - **The seed must not run over a choice the greeter hasn't migrated yet.** v1.7.0
@@ -477,12 +476,8 @@ What had to change around it:
   `environment.d/90-krytis-session.conf`. That reached Umbriel sessions: pam_env
   puts `/etc/environment` into the login environment, `start-umbriel` imports the
   whole login environment into the user manager before `umbriel.service` starts,
-  and environment.d seeds the manager when it starts. Each compositor now sets its
-  own. Umbriel `setenv()`s `umbriel` and imports it. niri sets
-  `XDG_CURRENT_DESKTOP=niri` as a session and imports it
-  (`import_environment()` in `src/main.rs`), and `files/niri/config.kdl` adds
-  `XDG_SESSION_DESKTOP` for its own children. The one thing niri loses is
-  `XDG_SESSION_DESKTOP=niri` in the user manager, which niri never imported itself.
+  and environment.d seeds the manager when it starts. The compositor sets its
+  own: Umbriel `setenv()`s `umbriel` and imports it.
 - **Umbriel needs `WLR_RENDERER_ALLOW_SOFTWARE=1` on machines without a GPU driver.**
   Found on the first `iso-boot-live` run (2026-11-10). In a VM with no virgl, wlroots finds
   only llvmpipe and refuses it: `[render/egl.c:325] Software rendering detected, please use
@@ -495,19 +490,37 @@ What had to change around it:
   reached an Umbriel session with noctalia and `xdg-desktop-portal-umbriel` running.
   `compositor-smoke --shipped-config` passed on the same head, so it is no guard for this;
   `iso-boot-live` is.
-- **xwayland-satellite runs only under niri.** Its user unit is
-  `WantedBy=graphical-session.target`, which Umbriel binds too. An `ExecCondition`
-  on `XDG_CURRENT_DESKTOP` keeps it from starting a second X server next to
-  Umbriel's own Xwayland (#1040).
 - **The noctalia skel themes Umbriel, not niri.** `files/noctalia-skel/settings.toml`
   lists the `umbriel` template instead of `niri`. `config/umbriel-skel.bst` already
   seeds the tier-1 config that template needs (#982).
-- **`scripts/krytis-diag`** collects `umbriel.service` and `umbriel-session.target`
-  as well as niri's logs.
+- **`scripts/krytis-diag`** collects `umbriel.service` and `umbriel-session.target`.
 
 The owner accepted the remaining Umbriel gaps against niri: no Background or
 Wallpaper portal (#1055), and the keybind gaps in § Capability gaps — no umbriel
 equivalent exists.
+
+## niri was removed (#1567)
+
+niri, its config (`/etc/niri`, the `/etc/skel/.config/niri` seed), xwayland-satellite
+and the libdisplay-info 0.3.0 hold left the image together, after a release of Umbriel
+as the default. What an agent may still meet:
+
+- **Existing accounts keep `~/.config/niri/`.** Nothing reads it any more; it is
+  harmless and the image doesn't delete it.
+- **A greeter whose saved session is `niri` still lands in Umbriel.**
+  noctalia-greeter v1.7.1's `loadPreferences()` (`src/greeter/greeter_surface.cpp`)
+  looks the saved name up with `findSessionIndex()`; with no match it keeps its
+  initial index, 0, and Umbriel is the only session left. Nothing rewrites the stale
+  `sync.toml` key until the user logs in once and the greeter saves the new choice.
+- **libdisplay-info is fdsdk's 0.4.0 again.** niri's vendored `libdisplay-info-sys`
+  capped it below 0.4.0 (#305), so krytis carried `overrides/libdisplay-info.bst`
+  at 0.3.0. wlroots was the only other consumer and builds against 0.4.0.
+- **Portal routing has one desktop.** `files/xdg-desktop-portal/` ships only
+  `umbriel-portals.conf`, and `portal-routing-check` only probes
+  `XDG_CURRENT_DESKTOP=Umbriel`.
+- **`noctalia.service` keeps its `ExecCondition`** as a harmless guard; the
+  pre-#1253 `startup.kdl` spawn it was written for is gone
+  (`elements/config/noctalia-service.bst` header).
 
 ## noctalia-greeter source and config
 
@@ -1095,13 +1108,13 @@ defaults to 2 s and runs before every rule, including a `command` (`IdleManager:
 noctalia then hides the overlay, because a `command` rule never hands off to the lock screen
 (`willLockSession` is false; `initUi` in `src/app/application_ui.cpp`). By 900 s the session has
 been locked since 300 s and the outputs off since 600 s, so the fade should never be seen. niri
-draws only the lock surface while locked (§ The last frame before sleep is what resume shows).
+drew only the lock surface while locked (§ The last frame before sleep is what resume shows).
 This is not checked for Umbriel, and neither is whether an overlay commit can power an output
 back on. Check on hardware that an off panel stays dark through the 900 s mark on AC. A VM has
 no panel power state to watch.
 
 **Existing accounts don't get the new rules.** The skel is copied only when an account is
-created (§ noctalia config paths — no /etc fallback, unlike niri), so an update leaves an
+created (§ noctalia config paths — no /etc fallback), so an update leaves an
 existing `settings.toml` as it is. The image ships the helper on every install, so an existing
 account can opt in. In `~/.local/state/noctalia/settings.toml`, under `[idle]`:
 
@@ -1126,16 +1139,6 @@ it (§ Lid policy per power source).
 - **`LidSwitchIgnoreInhibited` (`yes`)** means block-type `handle-lid-switch` inhibitors are
   ignored; only *delay* inhibitors (noctalia's) are honoured. Consequence: an app cannot hold
   the lid open — "playing a video with an inhibitor" will not stop a lid suspend.
-
-### niri `switch-events` is the wrong layer for this
-
-niri 26.04 does support it — `switch-events { lid-close { spawn "sh" "-c" "…"; } }` passes
-`niri validate` in the image. Two things to know if you ever do reach for it:
-
-- **Only `spawn` is accepted inside `lid-close`, not `spawn-sh`** (`spawn-sh` is rejected as an
-  unexpected node, and `spawn` is then reported as a required missing child).
-- It handles the lid *in the session*, so it does nothing at the greeter or on a console VT, and
-  it needs `HandleLidSwitch=ignore` alongside or both handlers fire. Keep lid policy in logind.
 
 ## Mesa Layout in the Image
 
@@ -1251,7 +1254,7 @@ there and starved the boot probe into a timeout (#764). A build that breaks the 
 scene graph, or config parsing still passes boot-test.
 
 `desktop/wlroots.bst` builds `-Dbackends=libinput,drm,x11` — there is **no wayland backend**, so
-a krytis wlroots compositor cannot be nested inside the running niri session either. The
+a krytis wlroots compositor cannot be nested inside the running session either. The
 headless backend is compiled in unconditionally (it is not one of the `backends` option
 choices), which is what makes the gap coverable: headless backend + the host's real `/dev/dri`
 = full renderer bring-up from the built OCI image, no VM, no root.
@@ -1501,9 +1504,9 @@ Toolkit hints go in **`environment.d/`** only, never `/etc/environment`:
 - `/etc/environment` is read by `pam_env.so readenv=1` in the greetd PAM stack — vars there reach the greeter GTK client. `GSK_RENDERER=vulkan` there caused the noctalia-greeter window to render black (GTK Vulkan GSK renderer failed silently).
 - `/usr/lib/environment.d/90-krytis-session.conf` is read by the systemd user manager at user session start — safe for toolkit hints.
 
-**Why not rely on niri's `environment {}` block alone?** niri's environment block fires after the compositor starts. systemd user services launched before niri (`xdg-desktop-portal`, `pipewire`, D-Bus activated services) do not inherit it. `environment.d/` is set at user manager startup, before any service starts, so it covers the full session.
+**Why not rely on the compositor's `[environment]` alone?** It is applied after the compositor starts. systemd user services launched before it (`xdg-desktop-portal`, `pipewire`, D-Bus activated services) do not inherit it. `environment.d/` is set at user manager startup, before any service starts, so it covers the full session.
 
-`niri-session` also calls `systemctl --user import-environment` which propagates the PAM environment into the user session — but this fires at the same time as niri startup, too late for early services.
+`start-umbriel` also imports the login environment into the user manager, but at the same time as compositor startup, too late for early services.
 
 ### Variables in `environment.d/90-krytis-session.conf`
 
@@ -1516,7 +1519,7 @@ Toolkit hints go in **`environment.d/`** only, never `/etc/environment`:
 | `CLUTTER_BACKEND` | `wayland` | Clutter backend for GNOME apps |
 | `MOZ_ENABLE_WAYLAND` | `1` | Firefox/Thunderbird native Wayland |
 | `MOZ_DBUS_REMOTE` | `1` | Firefox D-Bus remote control on Wayland |
-| `GTK_IM_MODULE` | `simple` | Compose sequences — see Dead Keys section; also set in niri config.kdl for belt-and-suspenders |
+| `GTK_IM_MODULE` | `simple` | Compose sequences — see Dead Keys section; also set in `files/umbriel/config.toml`'s `[environment]` for belt-and-suspenders |
 | `QT_AUTO_SCREEN_SCALE_FACTOR` | `1` | Qt HiDPI scaling |
 | `QT_WAYLAND_FORCE_DPI` | `physical` | Qt DPI from physical display |
 | `ELECTRON_OZONE_PLATFORM_HINT` | `auto` | Electron native Wayland via ozone |
@@ -1526,10 +1529,10 @@ Toolkit hints go in **`environment.d/`** only, never `/etc/environment`:
 `XDG_CURRENT_DESKTOP` and `XDG_SESSION_DESKTOP` used to be here too, set to `niri`, and in
 `/etc/environment`. #1566 dropped them, because an image-wide value is wrong for every
 session but one and it reached Umbriel sessions (§ Umbriel is the default session (#1566)).
-Each compositor now imports its own name into the user manager before
-`graphical-session.target`. The trade-off is the one the "Why not rely on niri's
-`environment {}` block alone?" paragraph above describes: a service D-Bus-activated *before*
-that import now sees no desktop name instead of `niri`. xdg-desktop-portal is the one that
+The compositor now imports its own name into the user manager before
+`graphical-session.target`. The trade-off is the one the "Why not rely on the compositor's
+`[environment]` alone?" paragraph above describes: a service D-Bus-activated *before*
+that import sees no desktop name. xdg-desktop-portal is the one that
 cares. It isn't activated that early in practice: its first callers (noctalia, apps) start
 after `graphical-session.target`.
 
@@ -1542,14 +1545,13 @@ after `graphical-session.target`.
 Both halves matter when judging whether a package's `/etc/xdg/autostart/*.desktop` will do
 anything on krytis, and each is easy to get backwards:
 
-- **Autostart is processed.** niri's `niri.service` and Umbriel's `umbriel-session.target`
-  both carry `Wants=xdg-desktop-autostart.target` / `Before=xdg-desktop-autostart.target`, so
+- **Autostart is processed.** Umbriel's `umbriel-session.target` carries `Wants=xdg-desktop-autostart.target` / `Before=xdg-desktop-autostart.target`, so
   `systemd-xdg-autostart-generator` turns every `/etc/xdg/autostart` entry into a user unit
   on each session. This is not GNOME-only plumbing that krytis skipped — an entry shipped by
   any element (`sdk/at-spi2-core.bst`, `core-deps/localsearch.bst`,
   `components/xdg-user-dirs.bst` all ship one today) will be started.
 - **`OnlyShowIn`/`NotShowIn` still filter.** The generator translates them into conditions on
-  `XDG_CURRENT_DESKTOP`, which is `umbriel` or `niri` here, set by the compositor. So a GNOME-scoped entry is
+  `XDG_CURRENT_DESKTOP`, which is `umbriel` here, set by the compositor. So a GNOME-scoped entry is
   generated and then skipped — the binary behind it is dead weight, no matter how
   desktop-agnostic the binary itself is.
 
@@ -1560,19 +1562,6 @@ or unit of our own, not the upstream one. #726 was the worked example: GNOME Dis
 SMART-failure notifier is a desktop-agnostic binary that only its autostart scoping keeps
 from running here. #726 then decided not to start it at all; see
 docs/skills/desktop.md § Disk health: udisks2 exposes SMART without root.
-
-## niri vs wlroots
-
-niri uses **smithay** (pure Rust), not wlroots — a genuinely different rendering stack, so a
-renderer conclusion drawn from one does not carry to the other.
-
-This section used to end "which is why niri works from a TTY on amdgpu even when
-wlroots-based compositors (noctalia-greeter-compositor) fail." That is no longer true and
-was retracted by the re-measurement in § GLES2 with fdsdk mesa (#775): wlroots GLES2 comes
-up on amdgpu with fdsdk's mesa, and `mise run compositor-smoke` brings up
-noctalia-greeter-compositor, umbriel and cage out of the shipped image. The greeter's
-`WLR_RENDERER=pixman` pin is a Vulkan DMA-BUF size limit plus "pixman is adequate for a
-login screen", not a broken GL stack.
 
 ## bootc BLS Entry Title and os-release Fields
 
@@ -1606,44 +1595,10 @@ sources beside it, and zirconium-hawaii has hit this on iio-niri more than once.
 build fails with dependency-resolution errors against a lock file you did not generate,
 regenerate it in `build-commands` before `cargo build` instead of trusting the shipped one.
 
-## niri Config Layout (modular, ported from dotfiles)
+## Keybinds of note
 
-`files/niri/` is no longer a single flat file — it mirrors kitten-lily's personal
-dotfiles structure (`~/.dotfiles/.config/niri`), split into includes:
-
-| File | Purpose |
-|---|---|
-| `config.kdl` | Top-level: includes + `cursor`/`environment`/`animations`/misc top-level nodes |
-| `input.kdl` | keyboard/touchpad/mouse/gestures |
-| `layout.kdl` | gaps, column widths, focus-ring/border widths, struts |
-| `noctalia.kdl` | Rose Pine-ish color overrides for focus-ring/border/shadow/tab-indicator, `recent-windows` highlight |
-| `rules.kdl` | `window-rule`/`layer-rule` blocks (per-app floating, blur, rounded corners, noctalia panel rules) |
-| `startup.kdl` | `spawn-at-startup`, hotkey-overlay skip |
-| `binds.kdl` | top-level binds + includes `binds/*.kdl` |
-| `binds/noctalia.kdl`, `binds/windows.kdl`, `binds/workspace.kdl` | bind groups |
-
-**`output.kdl` is deliberately excluded** — monitor layout (`output "DP-1" { mode ... }`)
-is machine-specific and not shipped in the image. `config.kdl`'s dotfiles source has
-`include optional=true "output.kdl"`; that include line itself is also dropped (not just
-the file) so `/etc/niri/config.kdl` doesn't reference a path that will never exist on-image.
-
-**niri resolves `include` paths relative to the including file's own directory**, not the
-top-level config's directory — confirmed by validating the staged tree directly. This is
-why `binds.kdl`'s `include "binds/noctalia.kdl"` still resolves correctly once everything
-is installed under `/etc/niri/` with the same relative layout (`elements/config/niri-config.bst`
-loops over both the flat files and `binds/*.kdl` in its install-commands).
-
-Keybind pattern used throughout:
-
-```kdl
-Mod+X hotkey-overlay-title="Label: binary" { spawn "binary"; }
-```
-
-- `Mod+X` — modifier + key (Mod = Super on TTY, Alt in nested session)
-- `hotkey-overlay-title=` — label shown in the `Mod+?` overlay; format `"Verb a Thing: binary-name"`
-- `{ spawn "binary"; }` — launches the binary; use `spawn-sh "..."` for shell pipelines
-
-Current binds of note (see `binds.kdl` / `binds/*.kdl` for the full set):
+The full set is `files/umbriel/binds.toml`, layered over upstream's packaged binds
+(§ The niri port, and the tier-1 seed that makes it reachable (#982)).
 
 | Bind | Action |
 |---|---|
@@ -1655,19 +1610,16 @@ Current binds of note (see `binds.kdl` / `binds/*.kdl` for the full set):
 
 **Laptop mute keys come in two kinds, and each needs its own bind.** Nothing binds
 `XF86AudioMicMute` unless krytis does: neither umbriel's packaged
-`/usr/share/umbriel/config.toml` nor the niri config this was ported from bound it. Until
+`/usr/share/umbriel/config.toml` nor the niri config krytis ported from bound it. Until
 it was added, the ThinkPad T14 Gen 4's F4 did nothing, even though the kernel sends that
 keysym. noctalia's IPC has a separate `mic-mute` command next to `volume-mute`, and the
 mute LED follows the source's mute state once the ALSA UCM profile is in use (§ ALSA UCM:
-freedesktop-sdk ships none, so Intel SOF mics record silence). A new hardware key goes
-into **both** `files/umbriel/binds.toml` and `files/niri/binds/noctalia.kdl`, because
-`binds.toml` names every niri counterpart. Verified 2026-11-19 by binding it live in a user
+freedesktop-sdk ships none, so Intel SOF mics record silence). Verified 2026-11-19 by binding it live in a user
 umbriel config: one press flipped `pactl get-source-mute @DEFAULT_SOURCE@` from no to yes.
 
-The lock bind calls noctalia's IPC rather than a separate locker: noctalia is the
-lock screen (see `docs/skills/pam.md` § The lock screen authenticates through `login`, not
-`greetd` — and only its first password prompt is answered). umbriel's
-`files/umbriel/binds.toml` binds the same key to the same command.
+The lock bind (`Mod+Alt+L`) calls noctalia's IPC rather than a separate locker: noctalia is
+the lock screen (see `docs/skills/pam.md` § The lock screen authenticates through `login`, not
+`greetd` — and only its first password prompt is answered).
 
 ## Packaging Firefox-derivative browser tarballs (Zen Browser, #314)
 
@@ -1708,19 +1660,19 @@ confirmed by extracting the actual archive rather than assuming:
 
 ## Cursor Theme
 
-Krytis uses `xcursor-theme "Adwaita"` (size 24) set in the top-level `cursor { }` block in `files/niri/config.kdl`. No extra element is needed — `gnome-build-meta.bst:core/nautilus.bst` already pulls `sdk/adwaita-icon-theme.bst` transitively. Verify with `grep -r "adwaita-icon-theme" <gnome-build-meta-staged>/elements/core/nautilus.bst`.
+Krytis uses the `Adwaita` cursor theme (size 24), set in `[input.cursor]` in `files/umbriel/input.toml`. No extra element is needed — `gnome-build-meta.bst:core/nautilus.bst` already pulls `sdk/adwaita-icon-theme.bst` transitively. Verify with `grep -r "adwaita-icon-theme" <gnome-build-meta-staged>/elements/core/nautilus.bst`.
 
-### `cursor { }` is not the whole story — XWayland and Flatpak each need their own fix
+### The compositor setting is not the whole story — XWayland and Flatpak each need their own fix
 
-The niri block covers Wayland clients completely, because the compositor draws their
+The compositor's cursor setting covers Wayland clients completely, because the compositor draws their
 cursor itself. **X11 clients draw their own**, via libXcursor, which needs two separate
 things to be true: the theme *name* in `XCURSOR_THEME`, and the theme *files* on its
 search path. Krytis got the first right by accident and the second wrong in two places
 (#949).
 
-**niri's export stops at its own children.** niri sets `XCURSOR_THEME`/`XCURSOR_SIZE`
-from `cursor { }` for processes it spawns — verified by reading `/proc/<noctalia-pid>/environ`
-on a live session. It does not push them into the systemd user manager or the D-Bus
+**A compositor's export stops at its own children.** niri set `XCURSOR_THEME`/`XCURSOR_SIZE`
+from `cursor { }` for processes it spawned — verified by reading `/proc/<noctalia-pid>/environ`
+on a live session (#949, before niri's removal). It did not push them into the systemd user manager or the D-Bus
 activation environment:
 
 ```console
@@ -1729,8 +1681,8 @@ $ systemctl --user show-environment | grep -i xcursor   # before #949: nothing
 
 So anything D-Bus- or systemd-activated got no theme name and fell back to libXcursor's
 built-in core cursor. Fixed by adding both to `/usr/lib/environment.d/90-krytis-session.conf`
-(`elements/config/greetd-config.bst`) — **which now duplicates the values in
-`files/niri/config.kdl`, and the two must be changed together.**
+(`elements/config/greetd-config.bst`) — **which duplicates the values in
+`files/umbriel/input.toml`'s `[input.cursor]`, and the two must be changed together.**
 
 **Flatpak apps inherit the name but cannot find the theme.** Inside the sandbox:
 
@@ -1843,11 +1795,9 @@ protocols. Compositors withhold those from clients flagged as sandboxed through
 `security-context-v1`, so a Flatpak build shows its "copied" toast and the clipboard keeps
 its old contents. Flathub's usual fix is to grant `--socket=x11` so arboard writes the X11
 clipboard instead, but that only reaches Wayland apps if the Xwayland bridge passes it
-on. Neither bridge krytis ships does that while a Wayland window has focus:
+on. The bridge krytis ships doesn't do that while a Wayland window has focus (niri's
+xwayland-satellite, removed in #1567, didn't either; `docs/design/proton-pass-flatpak.md`):
 
-- **niri / xwayland-satellite:** satellite calls `wl_data_device.set_selection` with its
-  last keyboard serial. smithay rejects it from a client without keyboard focus ("denying
-  setting selection by a non-focused client").
 - **Umbriel / wlroots Xwayland:** `xwayland/selection/incoming.c` returns early when no
   Xwayland surface has focus. The primary selection isn't gated, so middle-click paste may
   still work.
@@ -1860,7 +1810,7 @@ the citations and the test matrix. It's why native `desktop/proton-pass.bst` sta
 ## Wine games lock the pointer to their window on umbriel: set `GrabPointer=N`
 
 World of Warcraft and Hearthstone under Faugus keep the pointer inside their window on
-umbriel in windowed fullscreen; the same games under niri don't. The game calls Windows
+umbriel in windowed fullscreen; the same games under niri (removed in #1567) didn't. The game calls Windows
 `ClipCursor`, Wine turns that into a `zwp_pointer_constraints_v1.confine_pointer` request,
 and umbriel enforces it:
 
@@ -1875,7 +1825,7 @@ and umbriel enforces it:
   `confine_pointer` window rule can't switch that off: `false` only drops umbriel's own
   rule-based confinement.
 
-Why niri doesn't lock wasn't found. xwayland-satellite does forward the X11 path: a
+Why niri didn't lock was never found. xwayland-satellite does forward the X11 path: a
 `WAYLAND_DEBUG=1` satellite on a spare display, driven by a script doing Wine's clip-window
 grab, sent `confine_pointer` on to niri (2026-10-24). niri 26.04 implements confinement
 (`src/input/mod.rs`), so [INFERENCE] a game on the Wayland driver would be confined under
@@ -1920,7 +1870,7 @@ commit [`4083c839`](https://gitlab.winehq.org/wine/wine/-/commit/4083c839ea1b1de
 uses `wp_pointer_warp_v1` for `SetCursorPos` when the compositor advertises it; otherwise
 Wine retains the older lock/position-hint fallback, which that commit says has subtle side
 effects. As of 2026-11-07, [niri #3988](https://github.com/niri-wm/niri/issues/3988) and
-[Umbriel #736](https://github.com/noctalia-dev/umbriel/issues/736) are open for adding
+[Umbriel #736](https://github.com/noctalia-dev/umbriel/issues/736) were open for adding
 that protocol. Umbriel commit `e0da106` creates relative-pointer and pointer-constraint
 globals in Umbriel's `src/server/server.cpp`, but no pointer-warp global. Both compositors
 therefore leave this Wine version on the fallback. That matches
@@ -1933,8 +1883,7 @@ Two things that cost time:
 - **Check which driver the game is really on.** A Faugus entry's launch-argument
   `PROTON_ENABLE_WAYLAND=0` overrides Faugus's global "Wayland driver" toggle, and games
   started from the Battle.net launcher inherit Battle.net's environment. Read it from the
-  game itself: `tr '\0' '\n' < /proc/<pid>/environ | grep PROTON_ENABLE_WAYLAND`. Under
-  niri, an X11 game's window carries xwayland-satellite's PID in `niri msg windows`.
+  game itself: `tr '\0' '\n' < /proc/<pid>/environ | grep PROTON_ENABLE_WAYLAND`.
 - **Editing a running prefix's registry.** Faugus runs Wine in a pressure-vessel container
   whose private `/tmp` holds the wineserver socket, so a host-side `wine reg` would start a
   second wineserver on the same prefix. Join the container's namespaces instead. This works
@@ -1947,24 +1896,9 @@ Two things that cost time:
     reg add 'HKCU\Software\Wine\AppDefaults\Wow.exe\X11 Driver' /v GrabPointer /t REG_SZ /d N /f
   ```
 
-## Validating niri Config Changes
+## `mise lint` alone does not rebuild the image
 
-When editing anything under `files/niri/`, validate the top-level file before committing — since includes are relative, validate the file in place (not copied to `/tmp`, which would break the relative include paths):
-
-```bash
-niri validate --config files/niri/config.kdl
-```
-
-To validate against what's actually staged into the image (catches install-command path
-mistakes the local check can't):
-
-```bash
-podman run --rm localhost/krytis:latest niri validate --config /etc/niri/config.kdl
-```
-
-`niri validate` catches unknown node names, type errors, and structural mistakes. Common mistake: `theme`/`size` inside `cursor { }` — correct names are `xcursor-theme`/`xcursor-size`.
-
-**`mise lint` alone does not rebuild the image** — it just runs `bootc container lint`
+`mise lint` just runs `bootc container lint`
 against whatever `localhost/krytis-input:latest` already exists in local podman storage,
 which may be stale from a previous branch/session. To actually verify a source change
 landed, run `mise build` (generate-image-version + load-image + lint) or at minimum
@@ -2010,49 +1944,42 @@ coming from the lower file. Two traps:
 
 | File | Element |
 |---|---|
-| `/usr/share/…/niri-portals.conf` | `desktop/niri.bst` (niri upstream) |
 | `/usr/share/…/umbriel-portals.conf` | `desktop/xdg-desktop-portal-umbriel.bst` (umbriel upstream) |
-| `/etc/xdg/xdg-desktop-portal/{niri,umbriel}-portals.conf` | `config/xdg-desktop-portal-routing.bst` (krytis, from `files/xdg-desktop-portal/`) |
+| `/etc/xdg/xdg-desktop-portal/umbriel-portals.conf` | `config/xdg-desktop-portal-routing.bst` (krytis, from `files/xdg-desktop-portal/`) |
 | `portals/gnome.portal`, `portals/gtk.portal` | gnome-build-meta core-deps (xdg-desktop-portal-gnome / -gtk) |
 | `portals/umbriel.portal` | `desktop/xdg-desktop-portal-umbriel.bst` |
 | `portals/oo7-portal.portal` | `desktop/oo7.bst` (oo7's `portal/` sub-project) |
 
-**krytis's routing files.** Both live in `files/xdg-desktop-portal/`. The routing value is
-the `.portal` file's basename (`oo7-portal`), not its `DBusName`.
+**krytis's routing file** lives in `files/xdg-desktop-portal/`. (A second one,
+`niri-portals.conf`, went with niri in #1567.) The routing value is the `.portal` file's
+basename (`oo7-portal`), not its `DBusName`.
 
-- **`niri-portals.conf` is a delta**: keys only, no `default=`, so every other interface
-  falls through to niri's file. `Secret=oo7-portal;` (#1028): niri v26.04's file routes
-  Secret to `gnome-keyring`, which krytis does not ship. Delete it once `desktop/niri.bst`
-  pins a release containing niri `02fdd8e758` ("portals: add oo7 as secret portal",
-  `Secret=oo7-portal;gnome-keyring;`); `portal-routing-check` fails with `REDUNDANT` then.
-  Plus `none` for GlobalShortcuts, RemoteDesktop, Clipboard and InputCapture (#1054; see
-  *What niri itself implements* below).
 - **`umbriel-portals.conf` is a full routing file**: `default=umbriel;gnome;gtk;` (#1029)
   shadows upstream's `default=umbriel;gtk` for everything umbriel, gnome or gtk implements.
-  Pins: `Access=gtk` and `Notification=gtk` (same as niri upstream), `none` for Background,
+  Pins: `Access=gtk` and `Notification=gtk`, `none` for Background,
   RemoteDesktop, Clipboard and Wallpaper, and `Secret=oo7-portal` (#1028). InputCapture and
   GlobalShortcuts fall through `default=` to Umbriel's own backend. Why each pin:
   *xdp-gnome outside GNOME* below.
 
-Measured on a probe image: with the delta files removed, Secret resolves to none in both
-sessions even though `oo7-portal.portal` says `UseIn=gnome` — xdp only consults `UseIn`
+Measured on a probe image: with the krytis files removed, Secret resolves to none
+even though `oo7-portal.portal` says `UseIn=gnome` — xdp only consults `UseIn`
 when no portals.conf is loaded.
 
 **xdp-gnome outside GNOME.** Declaring an interface in `gnome.portal` doesn't mean xdp-gnome
 can serve it without gnome-shell. Read from xdp-gnome `a4f6ed6` (2026-09-19) with
 `grep '"org.gnome.Shell\|"org.gnome.Mutter' src/*.c`:
 
-| Interface | xdp-gnome needs | Under niri v26.04 | Under Umbriel |
-|---|---|---|---|
-| Settings, Lockdown | gsettings only | works | works; noctalia writes `org.gnome.desktop.interface color-scheme` itself (`src/app/application_services.cpp:134` at the `91c8c02` pin) |
-| AppChooser, Usb, FileChooser, Print, Account, DynamicLauncher | no shell calls; FileChooser forwards to `org.gnome.Nautilus` (`src/filechooser.c`) | works | works |
-| Wallpaper | writes `org.gnome.desktop.background` | upstream routes to gnome | silent no-op: noctalia never reads that key (no `org.gnome.desktop.background`/`picture-uri` in the `kitten-lily/noctalia` pin `91c8c02`, checked 2026-10-12) → `none` |
-| Access | own GTK4 dialog only with a resolvable parent, else `AccessDialog` on `org.gnome.Shell` (`src/access.c`) | pinned to gtk upstream | pinned to gtk |
-| Notification | `org.gtk.Notifications` (`src/notification.c:158`), gnome-shell only | pinned to gtk upstream | pinned to gtk; xdp-gtk uses `org.freedesktop.Notifications`, which noctalia owns |
-| Background | `org.gnome.Shell.Introspect` (`src/background.c:372`) | works (niri implements it) | `none` |
-| GlobalShortcuts | `org.gnome.Shell` shortcuts provider (`src/globalshortcuts.c:1201`) | `none` (#1054) | works through Umbriel's own portal backend and the private `umbriel-global-shortcuts-v1` protocol (#1055); no `org.gnome.Shell` involved |
-| RemoteDesktop, Clipboard | `org.gnome.Mutter.RemoteDesktop`; Clipboard rides RemoteDesktop sessions | `none` (#1054) | `none` |
-| InputCapture | `org.gnome.Mutter.InputCapture` | `none` (#1054) | works through Umbriel's own portal backend and `umbriel-input-capture-v1`; no Mutter service involved |
+| Interface | xdp-gnome needs | Under Umbriel |
+|---|---|---|
+| Settings, Lockdown | gsettings only | works; noctalia writes `org.gnome.desktop.interface color-scheme` itself (`src/app/application_services.cpp:134` at the `91c8c02` pin) |
+| AppChooser, Usb, FileChooser, Print, Account, DynamicLauncher | no shell calls; FileChooser forwards to `org.gnome.Nautilus` (`src/filechooser.c`) | works |
+| Wallpaper | writes `org.gnome.desktop.background` | silent no-op: noctalia never reads that key (no `org.gnome.desktop.background`/`picture-uri` in the `kitten-lily/noctalia` pin `91c8c02`, checked 2026-10-12) → `none` |
+| Access | own GTK4 dialog only with a resolvable parent, else `AccessDialog` on `org.gnome.Shell` (`src/access.c`) | pinned to gtk |
+| Notification | `org.gtk.Notifications` (`src/notification.c:158`), gnome-shell only | pinned to gtk; xdp-gtk uses `org.freedesktop.Notifications`, which noctalia owns |
+| Background | `org.gnome.Shell.Introspect` (`src/background.c:372`) | `none` (niri served it; lost with niri, #1567) |
+| GlobalShortcuts | `org.gnome.Shell` shortcuts provider (`src/globalshortcuts.c:1201`) | works through Umbriel's own portal backend and the private `umbriel-global-shortcuts-v1` protocol (#1055); no `org.gnome.Shell` involved |
+| RemoteDesktop, Clipboard | `org.gnome.Mutter.RemoteDesktop`; Clipboard rides RemoteDesktop sessions | `none` |
+| InputCapture | `org.gnome.Mutter.InputCapture` | works through Umbriel's own portal backend and `umbriel-input-capture-v1`; no Mutter service involved |
 
 Routing a shell-dependent interface to gnome doesn't make it work: the app gets a dialog or
 a session that fails at call time, and can't detect that up front. `none` makes it visibly
@@ -2103,7 +2030,7 @@ unsupported. Supporting facts:
 **Resolving routing headlessly** — no session, GPU, seat or root needed:
 
 ```shell
-podman run --rm -e XDG_CURRENT_DESKTOP=niri --entrypoint sh localhost/krytis:latest -c \
+podman run --rm -e XDG_CURRENT_DESKTOP=Umbriel --entrypoint sh localhost/krytis:latest -c \
   'dbus-run-session -- sh -c "/usr/libexec/xdg-desktop-portal --verbose & \
    gdbus wait --session --timeout 60 org.freedesktop.portal.Desktop; kill \$!" 2>&1'
 ```
@@ -2126,8 +2053,8 @@ that moment. The task used a fixed `timeout 4` until 2026-11-02. On a loaded hos
 output showed Umbriel with `0 of 21 interface(s) served` and sixteen `MISMATCH` lines. Every
 one of them was false, and re-running on the same image passed.
 
-**`mise run portal-routing-check`** runs that resolution for `niri` and `Umbriel` in one
-container and compares every interface against the EXPECTED tables in
+**`mise run portal-routing-check`** runs that resolution for `Umbriel` in one
+container and compares every interface against the EXPECTED table in
 `mise/tasks/portal-routing-check`. It fails on a backend change, an interface no row
 classifies, any `Error loading …` warning, a desktop with no routing file loaded, an
 `/etc/xdg` key whose removal changes nothing because the same file's `default=` or the
@@ -2140,18 +2067,9 @@ the pin; `OWN_BACKEND` in the task). A probe whose xdp never owns its name withi
 **Guarding a `none` pin.** A `none` pin keeps the interface at `none` whatever gets
 installed, so the EXPECTED table alone stays green when the pin goes stale. Check for that
 where the gap can show up. A new interface in a backend's `.portal` file is machine-readable,
-which is how `STALE NONE` works. A compositor that gains a D-Bus service (niri, #1054) is
-not, so the niri pins are a manual check on every niri bump.
-
-**What niri itself implements.** niri v26.04 (niri-wm/niri, `src/dbus/` at tag `v26.04`)
-serves `org.gnome.Shell.Screenshot`, `org.gnome.Shell.Introspect`, and Mutter's
-`ScreenCast`, `DisplayConfig` and `ServiceChannel` — enough for xdg-desktop-portal-gnome's
-Screenshot, ScreenCast and Background. It lacks what xdp-gnome needs for GlobalShortcuts,
-RemoteDesktop, Clipboard and InputCapture, which niri's `default=gnome;gtk;` routes to gnome,
-so krytis pins those four to `none` (#1054). Upstream plans to close the gaps inside niri,
-not by changing the routing: niri#1966 (RemoteDesktop, open as of 2026-10-12), draft niri#3587
-(GlobalShortcuts), niri#823 (InputCapture). On a niri bump, drop a pin once its service
-appears in `src/dbus/`.
+which is how `STALE NONE` works. A compositor that gains a D-Bus service instead (as niri
+could, before #1567) is not machine-readable, so such a pin would be a manual check on every
+compositor bump.
 
 ### krytis's `default=` hides upstream's per-interface keys (Luciole's FileChooser)
 
@@ -2166,7 +2084,7 @@ skipped with nothing but a warning:
 `Error loading /usr/share/xdg-desktop-portal/portals/<x>.portal: Key file does not have group "portal"`.
 That is how krytis's `config/xdg-portals.bst` — `portals/niri.portal` holding a
 `[preferred]` routing block — sat dead from June 2026 until #1027 deleted it. Measured:
-niri routing is identical with and without it. `portal-routing-check` now fails on that
+niri's routing was identical with and without it. `portal-routing-check` now fails on that
 warning.
 
 ### Experimental portals: a case-sensitive flag and a hard-coded handler
@@ -2314,16 +2232,12 @@ grep -E 'GSK_RENDERER|SDL_VIDEODRIVER|MESA_LOADER' /etc/environment
 
 **Root cause:** GTK4 on Wayland defaults to the IBus input method module. With IBus absent, the IM module initialization fails silently and compose sequences are never processed.
 
-**Fix:** set `GTK_IM_MODULE=simple` in niri's `environment` block (`files/niri/config.kdl`). The `simple` IM module uses GDK's built-in xkbcommon compose handling, which correctly processes compose tables from `/usr/share/X11/locale/<locale>/Compose`.
+**Fix:** set `GTK_IM_MODULE=simple`. krytis sets it in two places: `environment.d/90-krytis-session.conf` (`elements/config/greetd-config.bst`) for the user manager, and `files/umbriel/config.toml`'s `[environment]` for the compositor's own children. The `simple` IM module uses GDK's built-in xkbcommon compose handling, which correctly processes compose tables from `/usr/share/X11/locale/<locale>/Compose`.
 
-```kdl
-environment {
-    GTK_IM_MODULE "simple"
-    // ... other vars
-}
+```toml
+[environment]
+GTK_IM_MODULE = "simple"
 ```
-
-This variable is passed to all niri child processes (ghostty, nautilus, etc.).
 
 **Note:** the compose table lookup uses `LANG` / `LC_CTYPE`. `en_US.UTF-8/Compose` has 258 `dead_grave` entries; `C/Compose` has 0 — so if LANG is unset, compose still won't work even with `GTK_IM_MODULE=simple`. Ensure LANG is set system-wide (e.g. via `/etc/locale.conf` or `environment.d`).
 
@@ -2409,7 +2323,7 @@ krytis has two jobs for a terminal, and different terminals do them:
 
 | Role | Terminal | Wired by |
 |---|---|---|
-| The terminal a human opens | `seance` | `Mod+Return` in `files/niri/binds.kdl` and `files/umbriel/binds.toml` |
+| The terminal a human opens | `seance` | `Mod+Return` in `files/umbriel/binds.toml` |
 | The terminal that runs a command for another program | `ghostty` | `/etc/xdg/xdg-terminals.list` (`config/xdg-terminals-list.bst`); noctalia's own discovery |
 
 They are split because **`Categories=…TerminalEmulator;` says nothing about whether an app can execute a command.** `xdg-terminal-exec` treats every entry carrying it as a candidate, and for any entry without `X-TerminalArgExec` it falls back to `-e`. Two terminals krytis has shipped declare the category and do not implement `-e`:
@@ -2433,7 +2347,7 @@ To check a candidate before trusting it, look for the `X-TerminalArg*` keys in i
 
 **noctalia uses a separate mechanism that looks like the same one.** `src/system/terminal_launch.cpp` in noctalia-dev/noctalia wraps `Terminal=true` launcher entries and `noctalia.runInTerminal()`. It never reads `xdg-terminals.list`. It tries `$TERMINAL`, then a hardcoded list (`x-terminal-emulator`, `ghostty`, `kitty`, `alacritty`, `wezterm`, `foot`, `konsole`, `gnome-terminal`, `kgx`, `ptyxis`, `xterm`), and appends `-e sh -lc <cmd>` (`--` for gnome-terminal/kgx/ptyxis). krytis has no `x-terminal-emulator`, so noctalia lands on ghostty with no configuration. To change noctalia's choice you set `$TERMINAL`, and **never to seance**, because every `Terminal=true` app would then no-op. A `terminalCommand` key in `~/.config/noctalia/settings.json` is legacy; current noctalia reads `~/.local/state/noctalia/settings.toml`, which has no equivalent.
 
-**Window rules follow the split.** ghostty keeps its 1/3-column rule in `files/niri/rules.kdl` and `files/umbriel/rules.toml`. seance has no rule on purpose: it runs its own niri-style pane strip, so the layout's 0.66667 default width fits it and a 1/3 column would be cramped. Its `app_id` is `com.seance.app`, for anyone who adds a rule later.
+**Window rules follow the split.** ghostty keeps its 1/3-column rule in `files/umbriel/rules.toml`. seance has no rule on purpose: it runs its own niri-style pane strip, so the layout's 0.66667 default width fits it and a 1/3 column would be cramped. Its `app_id` is `com.seance.app`, for anyone who adds a rule later.
 
 ## Locale Data
 
@@ -2757,7 +2671,7 @@ Check it on a booted image with `oomctl`. Both "Swap Monitored CGroups" and "Mem
 
 **An enabled oomd does nothing unless a unit opts in.** oomd only watches cgroups whose unit sets `ManagedOOMSwap=kill` or `ManagedOOMMemoryPressure=kill`. Fedora gets those from its `systemd-oomd-defaults` subpackage and Ubuntu from `debian/extra/systemd-oomd-defaults/`. Neither freedesktop-sdk nor gnome-build-meta ships an equivalent. From #219 to #1216, krytis enabled the service and armed nothing. Its `oomd.conf.d` drop-in also used an `[OOMPolicy]` section; `oomd.conf` only has `[OOM]`, and the journal says so (`Unknown section 'OOMPolicy'. Ignoring.`). Validate any oomd or unit drop-in with `systemd-analyze` before shipping it: put the file next to a copy of the unit, run `SYSTEMD_UNIT_PATH=<dir>: systemd-analyze --user verify <dir>/app.slice`, and add a bogus key as a control so you know the check can fail.
 
-**Why `app.slice` and not `user@.service`.** oomd chooses its victim by reclaim activity (`oomd_select_by_pgscan_rate` in `src/oom/oomd-util.c`), ignores `oom_score_adj`, and kills the whole cgroup it picks. If it monitors `user@.service`, `session.slice/niri.service` and `session.slice/umbriel.service` are candidates next to the apps. niri is `BindsTo=graphical-session.target` and umbriel is `PartOf=umbriel-session.target`, so killing either one ends the session. Ubuntu ran exactly that setting (`kill` at 50 %) and turned it off in 26.10, after a deterministic oomd trigger killed the session in 7/10 runs (ubuntu-settings 26.10.1, LP #2089800, 2026-09). `app.slice` holds what users launch: niri's `app-niri-*.scope`, umbriel's `app-umbriel-<pid>-<n>.scope`, noctalia's launcher services and flatpak scopes. noctalia itself runs in `session.slice` as `noctalia.service` (#1253, see § noctalia runs as a user service).
+**Why `app.slice` and not `user@.service`.** oomd chooses its victim by reclaim activity (`oomd_select_by_pgscan_rate` in `src/oom/oomd-util.c`), ignores `oom_score_adj`, and kills the whole cgroup it picks. If it monitors `user@.service`, `session.slice/umbriel.service` is a candidate next to the apps. umbriel is `PartOf=umbriel-session.target`, so killing it ends the session. Ubuntu ran exactly that setting (`kill` at 50 %) and turned it off in 26.10, after a deterministic oomd trigger killed the session in 7/10 runs (ubuntu-settings 26.10.1, LP #2089800, 2026-09). `app.slice` holds what users launch: umbriel's `app-umbriel-<pid>-<n>.scope`, noctalia's launcher services and flatpak scopes. noctalia itself runs in `session.slice` as `noctalia.service` (#1253, see § noctalia runs as a user service).
 
 A user manager may arm its own units. oomd accepts a ManagedOOM registration from a non-root peer when the cgroup's owner matches the peer's uid (`process_managed_oom_message` in `src/oom/oomd-manager.c`), and `user@<uid>.service` and everything below it are owned by that uid. The user manager also writes the `user.oomd_avoid`/`user.oomd_omit` xattrs for `ManagedOOMPreference=` (`cgroup_xattr_apply` in `src/core/cgroup.c`: "The 'user.*' xattrs can be set from a user manager"). That was confirmed on adora on 2026-10-14: a prefix drop-in `app-krytistest-.scope.d/` set `user.oomd_avoid="1"` on a transient `app-krytistest-4242.scope`. This contradicts Ubuntu's `52-oomd-relax.conf`. Whether oomd then *honours* `avoid` on a user's `app.slice` is still unobserved; `systemd.resource-control(5)` says it does when the candidate and the monitored ancestor have the same owner. krytis doesn't rely on it: noctalia left `app.slice` instead.
 
@@ -2769,7 +2683,7 @@ A user manager may arm its own units. oomd accepts a ManagedOOM registration fro
 
 Count kernel OOM kills with `journalctl _TRANSPORT=kernel`, not `-k`, which reads only the current boot. The plan is `docs/plans/2026-11-22-oomd-swap-exhaustion.md`.
 
-**Don't port Ubuntu 26.10's `OOMScoreAdjust` tiering as is.** Ubuntu lowers `user@.service` and about 39 session units to `-500` and leaves apps at `DefaultOOMScoreAdjust=100`. A child inherits `oom_score_adj` at fork, and a scope has no exec context, so it has no `OOMScoreAdjust=` to reset it. Scopes accept only `RuntimeMaxSec`, `TimeoutStopSec` and `OOMPolicy` beyond cgroup settings (`load-fragment-gperf.gperf.in`). A compositor at `-500` would therefore pass `-500` to everything it spawns into a scope: Mod+Return's seance, nautilus, noctalia, bazaar-daemon, and any spawn bind a user adds. A large build in that terminal would then outlive every app systemd started at `100`. Today every session process sits at `200` (the user manager's default), so the kernel kills the largest process, and niri (~100 MB) and noctalia (~200 MB) are rarely that. Tiering needs the spawner to reset the child's value first, the way niri already restores `RLIMIT_NOFILE` for its children. It was rejected for #1216 on these grounds.
+**Don't port Ubuntu 26.10's `OOMScoreAdjust` tiering as is.** Ubuntu lowers `user@.service` and about 39 session units to `-500` and leaves apps at `DefaultOOMScoreAdjust=100`. A child inherits `oom_score_adj` at fork, and a scope has no exec context, so it has no `OOMScoreAdjust=` to reset it. Scopes accept only `RuntimeMaxSec`, `TimeoutStopSec` and `OOMPolicy` beyond cgroup settings (`load-fragment-gperf.gperf.in`). A compositor at `-500` would therefore pass `-500` to everything it spawns into a scope: Mod+Return's seance, nautilus, noctalia, bazaar-daemon, and any spawn bind a user adds. A large build in that terminal would then outlive every app systemd started at `100`. Today every session process sits at `200` (the user manager's default), so the kernel kills the largest process, and the compositor and noctalia (~200 MB) are rarely that. Tiering needs the spawner to reset the child's value first, the way niri already restores `RLIMIT_NOFILE` for its children. It was rejected for #1216 on these grounds.
 
 **Proof run:** `mise run oomd-test [--reuse-disk <raw>]` boots the image and checks the whole path. It starts a lingering user's manager, confirms every cgroup in `oomctl`, swap- or pressure-monitored, is some user's `app.slice`, then runs a python3 hog under `MemoryHigh=128M` in `app.slice`. The hog must be killed by oomd itself: its journal line `Marked <hog> for killing due to memory pressure for <app.slice> …` must appear, and the kernel OOM killer must not run. An idle `app.slice` sibling and a `session.slice` canary must both survive. On the first passing run (2026-10-14, image `26.08.202610141308`), oomd marked the hog when `app.slice` `full` avg10 was 92.99 %, having stayed over the 50 % limit for more than 20 s. Four details that cost runs:
 - **Root's `app.slice` is listed too.** The harness's root SSH session starts `user@0.service`, and every user manager registers its own `app.slice`.
@@ -2785,17 +2699,17 @@ Count kernel OOM kills with `journalctl _TRANSPORT=kernel`, not `-k`, which read
 
 ### noctalia runs as a user service
 
-`elements/config/noctalia-service.bst` ships `noctalia.service` (`Slice=session.slice`, `WantedBy=graphical-session.target`, enabled by a `user-preset`). Neither compositor starts noctalia any more (`files/niri/startup.kdl`, `files/umbriel/config.toml`). The point is oomd: before #1253 both compositors spawned the shell into `app.slice`, so oomd could kill the panel, launcher and lock screen in one go.
+`elements/config/noctalia-service.bst` ships `noctalia.service` (`Slice=session.slice`, `WantedBy=graphical-session.target`, enabled by a `user-preset`). The compositor doesn't start noctalia any more (`files/umbriel/config.toml`). The point is oomd: before #1253 both compositors (umbriel and niri, removed in #1567) spawned the shell into `app.slice`, so oomd could kill the panel, launcher and lock screen in one go.
 
 What made it work, each checked against source on 2026-10-14:
-- **Environment ordering.** `niri --session` calls `import_environment()` before `sd_notify(READY)` (`src/main.rs`), and `niri.service` is `Type=notify` and `Before=graphical-session.target`. umbriel imports `WAYLAND_DISPLAY … UMBRIEL_SOCKET` and only then starts `umbriel-session.target`, which binds `graphical-session.target` (`sessionEnvironmentCommand` in `src/server/server.cpp`). A unit `After=graphical-session.target` therefore sees `WAYLAND_DISPLAY` and `NIRI_SOCKET`/`UMBRIEL_SOCKET` under both compositors.
-- **`XDG_SESSION_ID` is load-bearing.** noctalia finds its logind session for the `Lock`/`Unlock` signals, brightness and logout from `XDG_SESSION_ID`, else `GetSessionByPID` (`src/dbus/logind/logind_service.cpp`). `GetSessionByPID` fails for a process under `user@.service`. Both start scripts import the whole login environment first (`niri-session`: bare `systemctl --user import-environment`; `start-umbriel`: every `ENVIRON` name), so the variable reaches the unit. A new session launcher that imports only a named list would silently break `loginctl lock-session` and lid-close locking.
+- **Environment ordering.** umbriel imports `WAYLAND_DISPLAY … UMBRIEL_SOCKET` and only then starts `umbriel-session.target`, which binds `graphical-session.target` (`sessionEnvironmentCommand` in `src/server/server.cpp`). A unit `After=graphical-session.target` therefore sees `WAYLAND_DISPLAY` and `UMBRIEL_SOCKET`.
+- **`XDG_SESSION_ID` is load-bearing.** noctalia finds its logind session for the `Lock`/`Unlock` signals, brightness and logout from `XDG_SESSION_ID`, else `GetSessionByPID` (`src/dbus/logind/logind_service.cpp`). `GetSessionByPID` fails for a process under `user@.service`. `start-umbriel` imports the whole login environment first (every `ENVIRON` name), so the variable reaches the unit. A new session launcher that imports only a named list would silently break `loginctl lock-session` and lid-close locking.
 - **polkit.** The agent registers with `polkit_unix_session_new(XDG_SESSION_ID)`. polkitd falls back to `sd_uid_get_display` when the caller is not in a session (`polkitbackendsessionmonitor-systemd.c`), so registering from a service works.
 - **Launched apps must not inherit the cgroup.** noctalia's `launch_apps_as_systemd_services` defaults to `false` upstream. With `false`, every launched app is a child of noctalia: in `session.slice` that app escapes oomd and dies whenever noctalia restarts. `/etc/skel`'s `settings.toml` sets `true`, but only for new accounts, so `desktop/noctalia.bst` carries `patches/noctalia/launch-apps-as-systemd-services-by-default.patch`, which flips the struct default. The schema loader keeps the struct default for a missing key, and an explicit `false` still wins. noctalia only honours the setting when `/proc/self/cgroup` contains `/user@<uid>.service/` (`runningUnderSystemdUserManager`), which both the old scopes and the new service satisfy.
-- **Old accounts.** `config/niri-skel.bst` *copies* `startup.kdl`, so accounts created before #1253 still have `spawn-at-startup "noctalia"`. That spawn runs right after niri's READY, racing the service. `ExecCondition=/usr/bin/sh -c '! pgrep -x -U %U noctalia'` makes the service step aside cleanly when the spawn wins. Otherwise noctalia's single-instance lock makes one of the two exit 1 ("noctalia is already running"). Those accounts stay on the `app.slice` instance until the line is deleted. umbriel accounts are unaffected: `/etc/skel/.config/umbriel/config.toml` includes the system tier rather than copying it.
+- **`ExecCondition=/usr/bin/sh -c '! pgrep -x -U %U noctalia'`** makes the service step aside cleanly when noctalia is already running; otherwise its single-instance lock makes one of the two exit 1 ("noctalia is already running"). It was written for niri accounts created before #1253, whose copied `startup.kdl` still spawned noctalia. That case went with niri (#1567); the condition stays as a harmless guard for any user config that starts noctalia itself. umbriel accounts never had the problem: `/etc/skel/.config/umbriel/config.toml` includes the system tier rather than copying it.
 - **`Restart=on-abnormal`, not `on-failure`.** It restarts after a crash or a kill, a kernel OOM kill included, but not after exit 1, which is also the duplicate-instance exit.
 
-`mise run oomd-test` asserts the placement (`Slice=session.slice`, `UnitFileState=enabled`) for a fresh user. It has no graphical session, so the unit never starts there. Checking it in a real session: `systemctl --user status noctalia.service`, `cat /proc/$(pgrep -x noctalia)/cgroup` (should end in `session.slice/noctalia.service`), and `journalctl --user -u noctalia -g 'logind session lock monitor active'`. Running as a service also means noctalia's own log reaches the journal for the first time. Under niri's spawn it went nowhere visible, and that hid a skel bug from #306 until #1253: `files/noctalia-skel/settings.toml` enabled the `cava` theme template, but the image ships no cava. The template's `apply.sh` exits 1 without `~/.config/cava/config`, so every account from skel logged `hook failed with exit code 1` on each theme apply. **Only list a `builtin_ids` template whose target app the image ships.** Check with `podman run --rm localhost/krytis:latest sh -c 'command -v <app>'` and read `/usr/share/noctalia/assets/templates/<id>/apply.sh` for what it requires. Not every template has an `apply.sh`. `luciole` (in skel since the Luciole file manager shipped, #1649) is output-only: `builtin.toml` `[templates.luciole]` has just `output_path = "$XDG_CONFIG_HOME/luciole/colors.toml"` and an `undo_hook`. The template engine creates the output's parent directory (`src/theme/template_engine.cpp`, `create_directories(outputPath.parent_path())`), so it can't fail on a fresh account that has no `~/.config/luciole`. Verified on melog 2026-11-25: adding the id to a live `settings.toml` made noctalia hot-reload and write the palette within a second. A template shaped like that needs only the `command -v` check.
+`mise run oomd-test` asserts the placement (`Slice=session.slice`, `UnitFileState=enabled`) for a fresh user. It has no graphical session, so the unit never starts there. Checking it in a real session: `systemctl --user status noctalia.service`, `cat /proc/$(pgrep -x noctalia)/cgroup` (should end in `session.slice/noctalia.service`), and `journalctl --user -u noctalia -g 'logind session lock monitor active'`. Running as a service also means noctalia's own log reaches the journal for the first time. Under the compositor's spawn it went nowhere visible, and that hid a skel bug from #306 until #1253: `files/noctalia-skel/settings.toml` enabled the `cava` theme template, but the image ships no cava. The template's `apply.sh` exits 1 without `~/.config/cava/config`, so every account from skel logged `hook failed with exit code 1` on each theme apply. **Only list a `builtin_ids` template whose target app the image ships.** Check with `podman run --rm localhost/krytis:latest sh -c 'command -v <app>'` and read `/usr/share/noctalia/assets/templates/<id>/apply.sh` for what it requires. Not every template has an `apply.sh`. `luciole` (in skel since the Luciole file manager shipped, #1649) is output-only: `builtin.toml` `[templates.luciole]` has just `output_path = "$XDG_CONFIG_HOME/luciole/colors.toml"` and an `undo_hook`. The template engine creates the output's parent directory (`src/theme/template_engine.cpp`, `create_directories(outputPath.parent_path())`), so it can't fail on a fresh account that has no `~/.config/luciole`. Verified on melog 2026-11-25: adding the id to a live `settings.toml` made noctalia hot-reload and write the palette within a second. A template shaped like that needs only the `command -v` check.
 
 Testing the `ExecCondition` skip path with a transient unit needs the numeric UID. `systemd-run -p ExecCondition=…` does **not** expand specifiers, so `%U` reaches `pgrep` literally, `pgrep` errors with exit 2, `!` turns that into 0, and the unit starts: a false pass. With `$(id -u)` and noctalia running, the unit ends `inactive` with `ConditionResult=no` ("Skipped due to 'exec-condition'"), not failed. The shipped file is loaded from disk, where `%U` does expand (`pgrep -x -U 60339` in `systemctl status`). Verified on adora on 2026-10-14.
 
@@ -3359,10 +3273,10 @@ alone doesn't help, because the fallback source still reads the wrong PCM.
   `pactl load-module module-alsa-source device=hw:<card>,6` and make that the default source.
   The workaround is lost at logout.
 
-## noctalia config paths — no /etc fallback, unlike niri
+## noctalia config paths — no /etc fallback
 
-Unlike niri (`$XDG_CONFIG_HOME/niri/config.kdl` → `/etc/niri/config.kdl` fallback, see
-`config/niri-config.bst`), noctalia has **no system-wide `/etc` config path**. Verified by
+Unlike Umbriel (`/etc/xdg/umbriel/` as a live tier-2 fallback, see
+`config/umbriel-config.bst`), noctalia has **no system-wide `/etc` config path**. Verified by
 inspecting the live binary (`strings /usr/bin/noctalia`) and checking `/etc/xdg/noctalia`
 (absent). It only reads `$XDG_CONFIG_HOME` (default `~/.config`) for shell config, and its
 mutable *state* — including `settings.toml`, the `.setup-complete` first-run marker, and
@@ -3372,13 +3286,13 @@ the usual XDG config/state convention — check state dir first when looking for
 
 Because there's no live `/etc` fallback, seeding defaults for new accounts means
 `/etc/skel` (`config/noctalia-skel.bst`), copied at account-creation time only —
-a one-shot copy, not a synced default like niri's. Existing users are unaffected; new users'
+a one-shot copy, not a synced default like Umbriel's. Existing users are unaffected; new users'
 copy diverges from image updates immediately, since it's just a plain file in their homedir
 after that. This applies equally to `useradd` and to the `homectl firstboot`-created
 initial user (`docs/design/first-boot-setup.md`): `homectl`'s `--skel=` defaults to
 `/etc/skel/` when unset, same as `useradd`'s. Verified on a real first boot
 (2026-08-06), not just from the man page — the homed-created account's encrypted
-home contained `.bashrc`, `.profile`, `.local/state/noctalia` and all seven
+home contained `.bashrc`, `.profile`, `.local/state/noctalia` and the then-shipped
 `.config/niri/*.kdl` files, matching `/etc/skel` exactly.
 
 `settings.toml` is a **partial override** — noctalia merges missing keys against its own
@@ -3413,18 +3327,21 @@ running** — enabling the plugin alone only makes the *launcher provider* avail
 not start whatever backs it. `bazaarsearch` (issue #763) queries Bazaar's
 `org.gnome.Shell.SearchProvider2` D-Bus interface via `busctl`; Bazaar ships a D-Bus-
 activatable `io.github.kolunmi.Bazaar.SearchProvider.service`, but upstream's own plugin
-docs don't rely on that activation — they call out `spawn-at-startup` as the supported way
-for niri-based DEs to guarantee the daemon is up, so krytis follows that instead of betting
-on the exported flatpak service file being visible on the session bus's `XDG_DATA_DIRS`.
-`files/niri/startup.kdl` spawns it explicitly:
+docs don't rely on that activation — they call out explicit session startup as the supported
+way to guarantee the daemon is up, so krytis follows that instead of betting on the exported
+flatpak service file being visible on the session bus's `XDG_DATA_DIRS`.
+`files/umbriel/config.toml` starts it explicitly:
 
-```kdl
-spawn-at-startup "flatpak" "run" "--command=bazaar-daemon" "io.github.kolunmi.Bazaar" "--no-window"
+```toml
+[general]
+autostart = [
+  "flatpak run --command=bazaar-daemon io.github.kolunmi.Bazaar --no-window",
+]
 ```
 
 Bazaar itself is a `--system` flatpak (`files/flatpak-preinstall/flatpak-preinstall.sh`,
 #66), not a BST element — nothing to add to the dependency graph for this class of plugin,
-just the settings.toml enable + the niri-side daemon spawn.
+just the settings.toml enable + the compositor-side daemon autostart.
 
 ### Hardware-backed plugins: read what the plugin executes, not `dependencies`
 
@@ -3784,8 +3701,8 @@ in #1319. Measured on a booted image on 2026-10-20 (Flatpak `v1.24.2`, commit `1
 - **There's no `zed` command.** `/var/lib/flatpak/exports/bin` is not on PATH in krytis's
   login shell, so neither `zed` nor `dev.zed.Zed` resolves. Use
   `flatpak run dev.zed.Zed`. That was the owner's call too: no `/usr/bin/zed` wrapper.
-- **The Wayland app_id is `dev.zed.Zed`** (`niri msg windows`). `files/niri/rules.kdl`'s
-  `match app-id="zed"` still matches, because niri matches app-id as an unanchored regex.
+- **The Wayland app_id is `dev.zed.Zed`** (read with `niri msg windows`, before #1567). A
+  window rule written for the native `zed` app_id has to match it too.
 - **`agent refused operation?` on a Git-panel commit is not the Flatpak.** Once it showed up
   while another session was waiting on the same FIDO2 key for its PIN and touch, and the
   retry succeeded. Diagnose it as for any commit: `docs/skills/workflow.md` § `agent refused
@@ -3795,7 +3712,8 @@ in #1319. Measured on a booted image on 2026-10-20 (Flatpak `v1.24.2`, commit `1
 
 By default (`launch_apps_as_systemd_services = false`) noctalia `fork`+`exec`s launcher,
 dock, and taskbar launches, so every app it starts stays in noctalia's own transient
-scope — `app-niri-noctalia-<pid>.scope`, created by niri's `spawn-at-startup`. That
+scope — `app-niri-noctalia-<pid>.scope` under niri's `spawn-at-startup` (where this was
+found, before #1253 and #1567). That
 scope is a single systemd unit with `OOMPolicy=stop` (the `DefaultOOMPolicy`), so:
 
 1. Kernel OOM-kills *any* process in the scope (the app, not noctalia).
@@ -3864,38 +3782,18 @@ fixing that reporter's exit trigger, not the double-clear. Any clean noctalia sh
 the launcher panel has been constructed can still dump a core on the way out; it is cosmetic,
 but it makes `coredumpctl` blame noctalia for someone else's OOM.
 
-## noctalia's niri template silently orphans /etc/niri/config.kdl if no user config exists
+## A noctalia theme template can orphan the system compositor config (#490, #982)
 
-noctalia's `theme.templates` niri integration (`assets/templates/niri/apply.sh`
-in noctalia-dev/noctalia, active when `theme.templates.builtin_ids` contains
-`"niri"`) writes theme colors to `~/.config/niri/noctalia.kdl` and, in its
-`apply` post-hook: if `~/.config/niri/config.kdl` does not already exist, it
-creates one containing **only** `include "noctalia.kdl"`; if it already
-exists, it only *appends* that include line (checked via `grep`, not
-duplicated on repeat runs).
-
-Krytis used to ship niri's config as a system-wide fallback only
-(`config/niri-config.bst` → `/etc/niri/config.kdl`, consulted via niri's own
-`$XDG_CONFIG_HOME/niri/config.kdl` → `/etc/niri/config.kdl` lookup order) with
-no per-user config ever seeded. That meant noctalia's "doesn't exist" branch
-always fired the first time its niri template ran, creating a one-line stub
-`~/.config/niri/config.kdl` that niri then preferred forever — permanently
-hiding `/etc/niri/config.kdl` (and every keybind, window rule, and the
-`GTK_IM_MODULE=simple` compose-key fix in it) behind a file containing nothing
-but an `include` of the noctalia colors fragment. Silent: no error, no log
-line, the session just came up with almost none of krytis's niri config.
-
-Fixed by `config/niri-skel.bst` (#490): it ships the identical `files/niri/`
-source tree to `/etc/skel/.config/niri/` instead. Every new account now starts
-with a real `config.kdl` in place — `useradd --create-home` and `homectl
-firstboot` (`docs/design/first-boot-setup.md`) both default their skel
-directory to `/etc/skel/` (confirmed `SKEL=/etc/skel` in the shipped
-`/etc/default/useradd`; `homectl`'s `--skel=` default per `man homectl`) — so
-noctalia's template always hits the *append* branch, not the *create* one.
-`config/niri-config.bst`'s `/etc/niri/config.kdl` fallback is kept as-is
-alongside this, for any account-creation path that bypasses skel copy; it is
-not removed.
-
+noctalia's compositor theme templates create the compositor's user config when it
+doesn't exist yet, holding nothing but an include of the palette. Because the
+compositor's config lookup is first-match, that stub then hides the system-wide
+config for good: every krytis keybind, window rule and environment variable goes
+silently, with no error or log line. It first hit niri (#490: `assets/templates/niri/apply.sh`
+wrote a one-line `~/.config/niri/config.kdl`, fixed by seeding `/etc/skel`), and then
+Umbriel (#982). The live fix is `config/umbriel-skel.bst`: § The niri port, and the
+tier-1 seed that makes it reachable (#982). Any new compositor template enabled in
+`files/noctalia-skel/settings.toml` needs the same check: read its `apply.sh` for a
+"create if missing" branch, and seed the file it would create.
 
 ## seance: omp (oh-my-pi) sessions through the carried kitten-lily/seance patch (#1018)
 

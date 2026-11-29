@@ -1,13 +1,10 @@
 kind: manual
 
 # Ships /etc/xdg/umbriel/{config,input,layout,colors,rules,binds}.toml -- the
-# system-wide Umbriel config, parallel to config/niri-config.bst's /etc/niri/
-# role, and split the same way files/niri/*.kdl is. NOT a reuse of that
-# element: Umbriel uses TOML, not KDL, and its config lookup order is entirely
-# different (see PACKAGING.md's "Configuration lookup" section and
-# files/umbriel/config.toml's header comment).
+# system-wide Umbriel config, split into one file per concern. Its config
+# lookup order: see PACKAGING.md's "Configuration lookup" section and
+# files/umbriel/config.toml's header comment.
 #
-# Unlike niri (which ships no usable default binds/config of its own),
 # Umbriel's own examples/config.toml is a complete, Noctalia-integrated
 # default -- installed automatically by desktop/umbriel.bst's own meson
 # install to the datadir fallback (/usr/share/umbriel/config.toml, tier 3 of

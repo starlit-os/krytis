@@ -70,7 +70,7 @@ config:
       # Mesa installs libgbm, libEGL, and DRI drivers under
       # %{libdir}/GL/default/lib — a non-standard path that ldconfig
       # does not search by default. Without this, any binary linking
-      # against mesa libs (niri, future noctalia-greeter, etc.) fails
+      # against mesa libs (umbriel, noctalia-greeter, etc.) fails
       # at runtime with "cannot open shared object file". The same
       # applies to config/codecs-extra-ldconfig.bst, which drops an
       # /etc/ld.so.conf.d entry for codecs-extra's H.264-enabled ffmpeg.

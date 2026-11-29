@@ -37,7 +37,7 @@ depends:
 - gnome-build-meta.bst:sdk/gtk.bst
 # libgcr-4.so.4: GcrSecretExchange does the sx-aes-1 handshake over FFI, so
 # krytis carries no crypto of its own. gcr-4, not sdk/gcr-3.bst
-# (docs/skills/pam.md § Manual unlock on niri needs a GCR SystemPrompter).
+# (docs/skills/pam.md § Manual unlock needs a GCR SystemPrompter).
 - gnome-build-meta.bst:sdk/gcr.bst
 # Linked by the gtk4-layer-shell crate directly; no introspection needed
 # (docs/skills/pam.md § A Rust prompter … passes against oo7 and gcr's client).

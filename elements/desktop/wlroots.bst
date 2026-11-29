@@ -58,9 +58,10 @@ depends:
 - freedesktop-sdk.bst:components/libdrm.bst
 - freedesktop-sdk.bst:components/pixman.bst
 # Use fdsdk's libdisplay-info — gnome-build-meta also ships it and the two
-# overlap. niri.bst (already in the image) also uses the fdsdk version, so
-# using gnome-build-meta's copy would produce a non-whitelisted overlap at
-# oci/krytis/runtime.bst. Same story for hwdata: pciutils (in base-system)
+# overlap, so using gnome-build-meta's copy would produce a non-whitelisted
+# overlap at oci/krytis/runtime.bst. fdsdk's is 0.4.0 since the 0.3.0 hold
+# (overrides/libdisplay-info.bst, which only niri needed, #305) went with
+# niri (#1567). Same story for hwdata: pciutils (in base-system)
 # ships pci.ids which overlaps gnome-build-meta:core-deps/hwdata.bst.
 - freedesktop-sdk.bst:components/libdisplay-info.bst
 - freedesktop-sdk.bst:components/xorg-lib-xcb.bst
@@ -98,7 +99,7 @@ variables:
   # above — under -Drenderers=auto gles2 was silently skipped because egl.pc is
   # not in the sandbox pkgconfig path. This does not change what the greeter
   # renders with: elements/config/greetd-config.bst pins WLR_RENDERER=pixman on
-  # the session command, and niri is smithay, not wlroots.
+  # the session command.
   # xwayland=enabled, not auto: desktop/umbriel.bst hard-requires
   # WLR_HAS_XWAYLAND (#1040), and auto hid the missing xwayland.pc for the
   # element's whole life. Its xcb libs add no element: xcb-composite/-res are

@@ -277,7 +277,7 @@ the release tarball):**
 - **No** `libcanberra`, `libhandy` or `gtk+-3` dependency anywhere.
 - `-Dgsd_plugin=false` stays. In 51 the notifier is GTK4 and a systemd user unit,
   `gnome-disk-utility-notify.service`, with `PartOf=gnome-session.target` and no
-  `[Install]`, so it still cannot start under niri. #726's decision stands.
+  `[Install]`, so it still cannot start under Umbriel. #726's decision stands.
 
 **Change `elements/desktop/gnome-disk-utility.bst`:**
 
@@ -377,7 +377,7 @@ mirrors in steps 4–5, not eight near-identical `*-check` tasks.
 - the `%{vars}` diff is clean apart from the intended flag;
 - `mise run build`, then `mise boot-test`. On the VM:
   - Nautilus opens and thumbnails;
-  - a Flatpak or portal file chooser opens (niri routes FileChooser to xdp-gnome, which
+  - a Flatpak or portal file chooser opens (Umbriel routes FileChooser to xdp-gnome, which
     links `libgnome-desktop-4`);
   - seance launches (it links plain `libcanberra.so.0`, confirmed with `readelf`);
   - gnome-disks still opens.
@@ -457,13 +457,14 @@ a parented request gets a GTK4 dialog, but a parentless one is delegated to `org
 the source read):
 
 - **Inhibit.** xdp-gnome's `gnome.portal` doesn't list it. xdp-gtk's `src/inhibit.c` tries
-  `org.gnome.SessionManager` and falls back to `org.freedesktop.ScreenSaver`, which niri owns.
+  `org.gnome.SessionManager` and falls back to `org.freedesktop.ScreenSaver`, which the
+  session owns (niri did; under Umbriel it is noctalia, from source).
 - **Notification.** xdp-gnome's `src/notification.c:158` talks only to `org.gtk.Notifications`
   (gnome-shell); nothing on the krytis bus owns that name. xdp-gtk uses
-  `org.freedesktop.Notifications`, which noctalia owns. That is why niri pins
+  `org.freedesktop.Notifications`, which noctalia owns. That is why krytis pins
   `Notification=gtk`.
 - **Access, parentless requests.** For example, device or camera prompts from apps that pass
-  no parent window. niri's upstream `niri-portals.conf` already pins `Access=gtk`.
+  no parent window. krytis's `umbriel-portals.conf` pins `Access=gtk`.
 - **Email.** Only gtk and kde implement it. Losing it may be acceptable.
 
 **Candidates.** Starting point: the Arch Wiki [XDG Desktop Portal § List of backends and
@@ -512,7 +513,8 @@ gap was found later; #181's own table adds an Access column for each candidate.
 
 ## Why xdg-desktop-portal-gtk stays
 
-Routing in the built image, and live on a krytis host:
+Routing in the built image, and live on a krytis host (written while niri still shipped;
+niri and its routing file went in #1567, so only the Umbriel rows apply now):
 
 - **niri session:** `niri-portals.conf` (niri upstream) is `default=gnome;gtk;` and pins
   `Access=gtk` and `Notification=gtk`. `gnome.portal` implements neither `Inhibit` nor `Email`,
@@ -525,8 +527,8 @@ Routing in the built image, and live on a krytis host:
   noctalia) and `Inhibit` to `org.freedesktop.ScreenSaver` (owned by niri). Nothing else in the
   image implements `org.freedesktop.impl.portal.Inhibit`.
 
-Removing it needs a non-GTK3 backend for Inhibit and Notification that works under both
-sessions, plus one for parentless Access. Step 6 evaluates the options. Picking one is a
+Removing it needs a non-GTK3 backend for Inhibit and Notification that works under
+Umbriel, plus one for parentless Access. Step 6 evaluates the options. Picking one is a
 Design Gate decision.
 
 ## Solaar: a floor consumer through GObject introspection

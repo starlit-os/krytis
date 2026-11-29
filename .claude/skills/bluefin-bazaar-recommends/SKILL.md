@@ -137,7 +137,7 @@ Edit `docs/design/bazaar-curated-candidates.md` in place:
   changes, or `blocklist.yaml` changes. Don't append a new point beside a stale one.
 
 Then give the user a short summary of the new, removed and renamed apps, each with its
-Flathub link and one line on how it fits krytis (niri, not GNOME; no Homebrew;
+Flathub link and one line on how it fits krytis (Umbriel, not GNOME; no Homebrew;
 proprietary or free). The doc is the candidate pool, but its rows that aren't struck
 through are also exactly what `files/bazaar/curated.yaml` ships. So don't pre-select:
 ask the user about each new pick before committing, strike the ones they drop, and leave

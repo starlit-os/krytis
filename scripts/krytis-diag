@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# krytis-diag — collect Umbriel/niri/greetd session failure diagnostics
+# krytis-diag — collect Umbriel/greetd session failure diagnostics
 #
 # Run from tty2 (Ctrl+Alt+F2) after a failed or hung desktop session.
 # Saves output to ~/krytis-diag-YYYYMMDD-HHMMSS.txt and also prints to
@@ -82,18 +82,6 @@ sep "UMBRIEL SESSION STATE"
 # `status` exits 3 for an inactive unit, so its exit code says nothing here;
 # print whatever it says, errors included.
 systemctl --user --no-pager status umbriel.service umbriel-session.target 2>&1 || :
-
-# ── niri ────────────────────────────────────────────────────────────────────
-sep "NIRI SESSION LOG — system journal (this boot)"
-journalctl -b --no-pager 2>/dev/null \
-  | grep -E "niri" \
-  || try_sudo journalctl -b --no-pager | grep -E "niri" \
-  || echo "(none)"
-
-sep "NIRI SERVICE LOG — user journal (this boot)"
-# Requires an active systemd --user session for uid 1000.
-journalctl --user -u niri -b --no-pager 2>/dev/null \
-  || echo "(user journal not available — niri logs go here when session is active)"
 
 # ── crash dumps ─────────────────────────────────────────────────────────────
 sep "COREDUMPS (recent)"

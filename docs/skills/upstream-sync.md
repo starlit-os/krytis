@@ -8,7 +8,7 @@ Background and design rationale: [issue #141](https://github.com/starlit-os/kryt
 
 ## What It Is
 
-Krytis shares its foundation (Freedesktop SDK, BST, bootc, niri/greetd) with two upstream
+Krytis shares its foundation (Freedesktop SDK, BST, bootc, greetd) with two upstream
 projects, and forked its live-ISO pipeline out of a third. All of them regularly solve
 problems krytis will hit too. Rather than manually watching each repo, `docs/upstreams.yml`
 tracks a "last checked" ref per repo, and the `upstream-lessons` skill diffs from there to

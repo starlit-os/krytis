@@ -20,8 +20,7 @@
 # /etc/xdg/umbriel/config.toml is never read again -- every krytis default
 # (autostart, binds, rules, input) disappears silently, and so does upstream's
 # own packaged config, because the /etc/xdg overlay is what included it. This
-# is the same trap krytis#490 hit with niri, which is why config/niri-skel.bst
-# exists; see krytis#982.
+# is the same trap krytis#490 hit with niri; see krytis#982.
 #
 # When the file DOES exist, apply.sh instead leaves every user-owned entry in
 # the required include.files alone and adds its own to include.optional.files,

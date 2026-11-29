@@ -1,13 +1,12 @@
 # Umbriel -- wlroots-based Wayland compositor built by the noctalia-dev team.
-# Added opt-in alongside desktop/niri.bst (design decision: #774, tracked
-# implementation: #775), and the default session since #1566: the greeter
-# preselects it where no session is saved, and the live ISO autologins into
-# it. niri stays selectable until its removal (#1567).
+# Added opt-in alongside niri (design decision: #774, tracked
+# implementation: #775), the default session since #1566, and the only one
+# since niri was removed (#1567): the greeter preselects it where no session
+# is saved, and the live ISO autologins into it.
 #
 # umbrielfx (Umbriel's own hard fork of SceneFX -- scene graph + GLES2
 # renderer) builds in-tree via `subdir('umbrielfx')` in meson.build as a
-# static archive. No external scenefx package is involved, no cargo-style
-# vendoring step (unlike niri.bst).
+# static archive. No external scenefx package is involved.
 #
 # jemalloc: optional upstream dep (`-Djemalloc=<auto|enabled|disabled>`), not
 # packaged anywhere in the fdsdk/gnome-build-meta closure. Disabled explicitly
