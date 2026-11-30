@@ -219,7 +219,6 @@ element does, its row's text is a review question.
 | `overrides/btrfs-progs.bst` | `freedesktop-sdk.bst:components/btrfs-progs.bst` | Patched so `mkfs.btrfs` erases old signatures, such as LUKS headers, on a disk that ignores TRIM (#1294). |
 | `overrides/libdecor.bst` | `freedesktop-sdk.bst:components/libdecor.bst` | Built without its GTK3 plugin (#1075). |
 | `overrides/plymouth.bst` | `freedesktop-sdk.bst:components/plymouth.bst` | Built without its GTK3 X11 renderer (#1035). |
-| `overrides/python3-pil.bst` | `freedesktop-sdk.bst:components/python3-pil.bst` | Pillow 13.0.0, one release ahead of the junction, for a Critical JPEG decoder overflow (GHSA-8g5g-8vmr-9782). |
 | `core/openssh.bst` | `freedesktop-sdk.bst:components/openssh.bst` | Config under `/etc/ssh/` with an `Include` for drop-ins (#408). |
 | `desktop/mesa-all-codecs.bst` | `freedesktop-sdk.bst:extensions/mesa/mesa.bst` | Mesa built with `video_codecs: all`. |
 | `overrides/libportal.bst` | `gnome-build-meta.bst:sdk/libportal.bst` | Built without its GTK3 backend (#1074). |

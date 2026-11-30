@@ -75,8 +75,5 @@ config:
     # renderers/x11.so it builds; drm.so and frame-buffer.so are unchanged. On the
     # boot path (initramfs). Drift and exit condition: `mise run gtk3-mirror-check`.
     components/plymouth.bst: overrides/plymouth.bst
-    # Pillow 13.0.0 ahead of the junction for GHSA-8g5g-8vmr-9782 (Critical,
-    # JPEG decoder heap overflow). Drift and exit condition: `mise run python3-pil-check`.
-    components/python3-pil.bst: overrides/python3-pil.bst
     components/openssh.bst: core/openssh.bst
     extensions/mesa/mesa.bst: desktop/mesa-all-codecs.bst
