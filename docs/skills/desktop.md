@@ -507,6 +507,24 @@ as the default. What an agent may still meet:
 
 - **Existing accounts keep `~/.config/niri/`.** Nothing reads it any more; it is
   harmless and the image doesn't delete it.
+- **Accounts created before #1566 (2026-11-10) get no noctalia colours in Umbriel.**
+  Their `~/.config/noctalia/settings.toml` still has the old skel's
+  `builtin_ids = [ "gtk3", "gtk4", "niri" ]`, and they have no
+  `~/.config/umbriel/config.toml`. Nothing fails: in noctalia v5.6.0 the `niri`
+  template's `apply.sh` just keeps appending its include to the dead
+  `~/.config/niri/config.kdl`. The image doesn't migrate these accounts (owner
+  decision on #1809, 2026-11-30). Fix one by hand, as that user, in this order:
+
+  ```sh
+  # 1. Seed the tier-1 config first; never overwrite one that exists.
+  [ -e ~/.config/umbriel/config.toml ] || install -Dm644 /etc/skel/.config/umbriel/config.toml ~/.config/umbriel/config.toml
+  # 2. Then swap the template. noctalia hot-reloads settings.toml.
+  sed -i '/builtin_ids/s/"niri"/"umbriel"/' ~/.config/noctalia/settings.toml
+  ```
+
+  The order matters. v5.6.0's `umbriel/apply.sh` exits 1 with a warning when
+  `config.toml` is missing, so swapping first logs a failed hook on every theme apply
+  until the file exists.
 - **A greeter whose saved session is `niri` still lands in Umbriel.**
   noctalia-greeter v1.7.1's `loadPreferences()` (`src/greeter/greeter_surface.cpp`)
   looks the saved name up with `findSessionIndex()`; with no match it keeps its
