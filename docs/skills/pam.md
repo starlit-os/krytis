@@ -790,7 +790,7 @@ logind cannot attribute them:
 $ loginctl show-session 8 -p Scope -p Type
 Scope=session-8.scope
 Type=wayland
-$ cat /proc/$(pgrep -x niri)/cgroup
+$ cat /proc/$(pgrep -x niri)/cgroup     # measured under niri, before #1567
 0::/user.slice/user-1000.slice/user@1000.service/session.slice/niri.service
 $ busctl --system call org.freedesktop.login1 /org/freedesktop/login1 \
     org.freedesktop.login1.Manager GetSessionByPID u $(pgrep -x niri)
@@ -798,7 +798,7 @@ Call failed: PID 39347 does not belong to any known session
 ```
 
 Measured on a booted krytis system: the lookup succeeds **only** for PIDs inside
-`session-8.scope` (greetd's `--session-worker`, → `"wayland"`) and fails for `niri`,
+`session-8.scope` (greetd's `--session-worker`, → `"wayland"`) and fails for the compositor (`niri` then, `umbriel.service` now: same `session.slice` placement),
 `noctalia` and `oo7-daemon` alike. `SessionType::from_logind` returns `None`,
 `.unwrap_or(SessionType::Unspecified)` makes it non-graphical, and the CLI prompter is chosen
 again. There is no environment fallback left in `server/src/` — the rework deleted every
@@ -952,9 +952,9 @@ Full reproduction, source references and the effect on the #84 decision:
 
 **Shipped anyway, deliberately (2026-08-14).** krytis moved to oo7 with this bug accepted, on the basis that FIDO2 login is disabled so `pam_oo7 auto_start` unlocks at login and the collection is never locked in normal use. That removes the *usual* route to a locked collection, not the only one: a mid-session `systemctl --user restart oo7-daemon`, an explicit `secret-tool lock`, or an oo7 crash all re-lock it, and from that point every read is a silent "no such secret" until the session restarts. **When triaging "my saved passwords vanished", check `Locked` on the collection first.** See `docs/design/secrets-service.md` § *Decision* — for the accepted-risk table and the exit conditions.
 
-## Manual unlock on niri needs a GCR SystemPrompter — and since #594 nothing upstream provides one
+## Manual unlock needs a GCR SystemPrompter — and since #594 nothing upstream provides one
 
-Traced through `linux-credentials/oo7`'s prompter backend selection (`server/src/service/mod.rs::prompter_type`, 2026-08-12) to answer "what shows the unlock dialog on niri, a non-GNOME/non-KDE compositor, when PAM auto-unlock doesn't apply?" (secondary/locked collections, `CreateCollection`, `ChangePassword`, or any manual `Unlock()` call).
+Traced through `linux-credentials/oo7`'s prompter backend selection (`server/src/service/mod.rs::prompter_type`, 2026-08-12) to answer "what shows the unlock dialog on niri (then the session compositor; Umbriel since #1567 is in the same position), a non-GNOME/non-KDE compositor, when PAM auto-unlock doesn't apply?" (secondary/locked collections, `CreateCollection`, `ChangePassword`, or any manual `Unlock()` call).
 
 **The backend choice is display-presence, not desktop-identity:**
 ```rust
@@ -965,7 +965,7 @@ if has_display {
 }
 PrompterType::Cli                 // ← only when there is NO display at all (headless/TTY)
 ```
-niri sets `WAYLAND_DISPLAY`, so oo7 always resolves to `PrompterType::GNOME` there — **not** the `Cli`/`org.freedesktop.secrets.CliPrompter` fallback. There is no niri-native or generic-wlroots prompter upstream; "GNOME" is the only GUI path offered to any Wayland session that isn't detected as Plasma.
+The compositor sets `WAYLAND_DISPLAY`, so oo7 always resolves to `PrompterType::GNOME` there — **not** the `Cli`/`org.freedesktop.secrets.CliPrompter` fallback. There is no compositor-native or generic-wlroots prompter upstream; "GNOME" is the only GUI path offered to any Wayland session that isn't detected as Plasma.
 
 **"GNOME" here means `gcr-prompter`, not GNOME Shell.** The GNOME path calls `org.gnome.keyring.SystemPrompter` (`server/src/gnome/prompter.rs`), which is a D-Bus-activated well-known name owned by `gcr-prompter` — a standalone GTK binary shipped by GCR, not part of gnome-shell. It works on any Wayland compositor, D-Bus-activates on demand (no `no_autostart` on this proxy, unlike the CLI one), and shows a plain GTK dialog. Confirmed by community reports for Sway/Hyprland: it works, but fails with "No Gcr System Prompter available" if `WAYLAND_DISPLAY`/`DISPLAY` aren't visible to the D-Bus session when it activates.
 
@@ -973,13 +973,13 @@ niri sets `WAYLAND_DISPLAY`, so oo7 always resolves to `PrompterType::GNOME` the
 
 **`gcr-4` (`sdk/gcr.bst`) is not a substitute for `gcr-3` here — by upstream design, not by accident.** GCR's own `NEWS` file says it outright: `gcr 3.90.0` — *"All deprecated API has been removed, as well as most UI-related code."* / `gcr 3.92.0` — *"gcr4 will no longer ship UI libraries, i.e. gcr-gtk3 or gcr-gtk4."* Confirmed by diffing the actual tarballs krytis's junction pins (`gcr-4.4.0.1.tar.xz` vs `gcr-3.41.2.tar.xz`): GCR3 has a `ui/` directory that builds `executable('gcr-prompter', 'gcr-prompter-tool.c', …)` plus `gcr/org.gnome.keyring.SystemPrompter.service.in` (`Exec=@libexecdir@/gcr-prompter`) — a generic, D-Bus-activatable, desktop-agnostic prompter binary. **GCR4 dropped the `ui/` directory and the `.service.in` file entirely**, keeping only the library-side base class (`gcr-system-prompter.c`/`.h`, exposed as `Gcr.SystemPrompter`) and the D-Bus interface XML.
 
-**The prompter didn't disappear in GCR4 — it moved into each desktop shell, which is the part that matters for niri.** `gnome-shell`'s `js/ui/components/keyring.js` subclasses `Gcr.SystemPrompter` directly: `class KeyringPrompter extends Gcr.SystemPrompter`, and `enable()` calls `Gio.DBus.session.own_name('org.gnome.keyring.SystemPrompter', …)` itself — gnome-shell *is* the D-Bus service under real GNOME, built on top of GCR4 as a library, not a separate process. KDE Plasma has its own equivalent (this is exactly why oo7's `Plasma` prompter type is a separate code path from `GNOME` in `prompt/mod.rs`). **niri has no such component.** There is no third-party or generic shell-level `Gcr.SystemPrompter` implementation for wlroots/smithay compositors — the only thing standing in for it is the legacy GCR3 `gcr-prompter` binary, which upstream GNOME itself no longer builds by default (GCR4 is what ships in current GNOME; GCR3 survives only as a compatibility package for consumers like gnome-keyring that still need the old prompter binary — krytis was one of those until #594, and is not any more).
+**The prompter didn't disappear in GCR4 — it moved into each desktop shell, which is the part that matters for a non-shell compositor.** `gnome-shell`'s `js/ui/components/keyring.js` subclasses `Gcr.SystemPrompter` directly: `class KeyringPrompter extends Gcr.SystemPrompter`, and `enable()` calls `Gio.DBus.session.own_name('org.gnome.keyring.SystemPrompter', …)` itself — gnome-shell *is* the D-Bus service under real GNOME, built on top of GCR4 as a library, not a separate process. KDE Plasma has its own equivalent (this is exactly why oo7's `Plasma` prompter type is a separate code path from `GNOME` in `prompt/mod.rs`). **niri has no such component.** There is no third-party or generic shell-level `Gcr.SystemPrompter` implementation for wlroots/smithay compositors — the only thing standing in for it is the legacy GCR3 `gcr-prompter` binary, which upstream GNOME itself no longer builds by default (GCR4 is what ships in current GNOME; GCR3 survives only as a compatibility package for consumers like gnome-keyring that still need the old prompter binary — krytis was one of those until #594, and is not any more).
 
 **This is not a theoretical risk — it is a confirmed, still-open failure mode on a structurally similar non-shell compositor** (re-checked 2026-10-11). [pop-os/cosmic-epoch#3453](https://github.com/pop-os/cosmic-epoch/issues/3453) (COSMIC, wlroots-adjacent, no gnome-shell) reports exactly this: `gcr-prompter` (GCR3) *is* installed and its `.service` file *is* present, login-time PAM auto-unlock works fine, but a **mid-session** daemon restart (e.g. a package upgrade) leaves the login keyring locked with no path back — the prompter fails to activate in COSMIC's session D-Bus environment (reporter's suspected cause: missing `WAYLAND_DISPLAY`/`DISPLAY` in the D-Bus activation environment, unconfirmed), `gnome-keyring-daemon` times out after ~25s waiting on `create system prompt`, then **crashes**, leaving the libsecret caller wedged forever rather than returning a clean error. This downgrades the "Low risk" framing in the section above — the env-timing hazard is real and reproduced in the wild on a peer environment, not just theoretically low-probability from `import-environment` timing. **krytis passes this scenario (2026-11-04, booted published image `26.08.202611032058`, Umbriel session, nothing owning the name until activation):** `systemctl --user restart oo7-daemon` left Login locked, and the next `secret-tool store` activated `krytis-prompter.service` through the image's own activation file. The dialog appeared, a wrong password was rejected (`incorrect secret`) and re-prompted, and the right one unlocked Login and stored the item. The day before, `WAYLAND_DEBUG=client` in the journal showed the activated dialog as an overlay layer surface with keyboard focus, so the user manager's activation environment carries the display. **Still owed:** the same under niri.
 
 **Longer-term architectural question, since answered by building one — twice.** The reasoning above lands on "krytis would depend indefinitely on a component upstream GNOME has already deprecated in favour of shell-owned prompters", and the answer krytis took was to stop depending on it: noctalia's fork reimplemented the small `org.gnome.keyring.SystemPrompter` D-Bus surface and linked only `GcrSecretExchange` from gcr-4 — see § *Writing an `org.gnome.keyring.SystemPrompter` provider* below. What stays true is the *diagnosis*: there is still no third-party or generic shell-level `Gcr.SystemPrompter` implementation for wlroots/smithay compositors. A prompter inside the shell left nothing to fall back to whenever noctalia was down, and upstream declined it anyway, so #1502 replaced it with a standalone one: `desktop/krytis-prompter.bst`, D-Bus-activated (`docs/design/secrets-service.md` § *A standalone prompter: krytis-prompter*).
 
-**The env-timing risk documented in `docs/skills/desktop.md` § *Toolkit Vulkan / Wayland Environment* does not reach krytis-prompter.** That section warns `niri-session`'s `systemctl --user import-environment` fires too late for *early* D-Bus-activated services (pipewire, xdg-desktop-portal). krytis-prompter is D-Bus-activated through its `systemd --user` unit (`SystemdService=krytis-prompter.service`), so it gets the user manager's environment, but lazily, on the first `BeginPrompting`. That is the same timing that kept the old `gcr-prompter` safe: long after `import-environment`. Verified under Umbriel (above); niri is still owed.
+**The env-timing risk documented in `docs/skills/desktop.md` § *Toolkit Vulkan / Wayland Environment* does not reach krytis-prompter.** That section warns the session launcher's import into the user manager fires too late for *early* D-Bus-activated services (pipewire, xdg-desktop-portal). krytis-prompter is D-Bus-activated through its `systemd --user` unit (`SystemdService=krytis-prompter.service`), so it gets the user manager's environment, but lazily, on the first `BeginPrompting`. That is the same timing that kept the old `gcr-prompter` safe: long after `import-environment`. Verified under Umbriel (above); niri is still owed.
 
 ## Writing an `org.gnome.keyring.SystemPrompter` provider: reply ordering is the whole game
 
@@ -1119,8 +1119,8 @@ no plaintext password. What it takes:
   is enough. With `WAYLAND_DEBUG=client` you can see
   `get_layer_surface(…, 3 /* overlay */, "krytis-prompter")`,
   `set_keyboard_interactivity(1)` and a `wl_keyboard.enter` on that surface. This was
-  checked on **umbriel** (the session the spike ran in), not niri. To check a layer surface,
-  use `WAYLAND_DEBUG=client`; `niri msg` needs `NIRI_SOCKET` and only works under niri.
+  checked on **umbriel** (the session the spike ran in). To check a layer surface,
+  use `WAYLAND_DEBUG=client`.
 - **Footprint.** With the gcr FFI, `Cargo.lock` has 113 crates (zbus 6.2.1, gtk4 0.11.5,
   gtk4-layer-shell 0.8.1, zeroize). The RustCrypto port needed 147 crates and gave a 3.9 MB
   release binary. zbus 6 doesn't pull in tokio. Those are the crates a `cargo2`-vendored
@@ -1705,11 +1705,11 @@ screen, and vice versa.
 
 krytis ships no separate locker — no swaylock, gtklock, hyprlock or waylock is packaged or
 present on a live machine. **noctalia itself is the lock screen**, an `ext-session-lock-v1`
-client (`src/shell/lockscreen/lock_screen.cpp`), with niri/umbriel as the lock server.
-`noctalia.service` starts it in both sessions (`elements/config/noctalia-service.bst`, #1253), and `elements/config/logind-lid.bst` states
+client (`src/shell/lockscreen/lock_screen.cpp`), with umbriel as the lock server.
+`noctalia.service` starts it (`elements/config/noctalia-service.bst`, #1253), and `elements/config/logind-lid.bst` states
 it outright: *"Krytis ships no swayidle/hypridle/swaylock and needs none."* Lock is
 reached from noctalia's own panel, the `Mod+Alt+L` keybind (`noctalia msg session lock`,
-bound in both niri and umbriel), `loginctl lock-session`, lid close, or an idle action.
+bound in `files/umbriel/binds.toml`), `loginctl lock-session`, lid close, or an idle action.
 
 **The service name is hardcoded `"login"`** in `lock_screen.cpp` (`const std::string
 pamService = "login";`), not a config key. `/etc/pam.d/login` is freedesktop-sdk's (from

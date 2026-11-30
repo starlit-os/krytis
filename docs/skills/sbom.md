@@ -400,7 +400,7 @@ the fix is a version bump, never a `.grype.yaml` rule. What worked:
   layout matches fdsdk's, so `path: patches/<name>/…` is the same string in both, and
   only the `freedesktop-sdk.bst:` prefixes differ.
 - **Gate the exit, not just drift.** `mise run python3-pil-check` diffs everything
-  except `ref:`. Like `libdisplay-info-check`, it also fails once the junction's
+  except `ref:`. It also fails once the junction's
   version reaches the held one. Without that, the override would quietly pin Pillow
   *behind* the next fdsdk bump.
 - **Re-pin the version-pinned rules for that package in the same PR.** The bump made

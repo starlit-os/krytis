@@ -56,7 +56,7 @@ Decided in #1194: no change upstream or in the unit.
 ## Packaging
 
 `desktop/presence-bridge.bst`, a `kind: manual` cargo build in the shape of
-`desktop/xwayland-satellite.bst` (upstream has no Makefile, so `kind: make` does not
+the former `desktop/xwayland-satellite.bst` (removed in #1567; upstream has no Makefile, so `kind: make` does not
 apply), pulled in by `stacks/desktop-apps.bst`:
 
 - A `git_repo` source on `github:kitten-lily/presence-bridge.git` with `track: v*`,

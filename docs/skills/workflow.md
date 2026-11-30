@@ -544,7 +544,8 @@ stages will look complete and still be missing files here.
 ### Zirconium Hawaii — closer analog to Krytis
 
 Zirconium Hawaii also builds from fdsdk from scratch, and its desktop is the same shape as
-krytis's (niri + Wayland; see `docs/skills/zirconium-hawaii.md` § What It Is), so it is
+krytis's (a Wayland compositor session, niri there and Umbriel here; see
+`docs/skills/zirconium-hawaii.md` § What It Is), so it is
 usually the **better reference than Dakota** when both have an element. It is not closer
 on junction-file choices, though: it also keeps C sudo (zirconium-hawaii's
 `stacks/base-system.bst` stages `components/sudo.bst`), so the checklist above applies to

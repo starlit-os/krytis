@@ -1,4 +1,5 @@
-# krytis: window and layer rules, ported from files/niri/rules.kdl (krytis#982).
+# krytis: window and layer rules, ported from niri's
+# files/niri/rules.kdl (krytis#982; removed in #1567).
 # Included by /etc/xdg/umbriel/config.toml.
 #
 # [[window_rule]] and [[layer_rule]] COLLECT across included files rather than

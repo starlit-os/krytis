@@ -58,7 +58,7 @@ These notes come from comparing Bluefin's setup with krytis's. They aren't in th
   `userData` (`$XDG_CONFIG_HOME/equibop`), which flatpak points into `~/.var/app/<id>/`.
 - **GNOME Shell-only apps don't fit.** Anything that assumes a GNOME session
   (a plain GTK app is fine; a shell-extension manager wouldn't be) needs a check
-  under niri.
+  under Umbriel.
 - **Proprietary and paid apps are out**, except Steam. They're struck from the list,
   and they and the exception are recorded under *Decided*.
 - **Blocklist interplay:** Bluefin's `blocklist.yaml` hides `com.visualstudio.code-oss`,
@@ -130,7 +130,7 @@ These were preinstalled on the ISO and have been removed from `live/src/flatpaks
 
 | App | Decision | Links |
 |---|---|---|
-| **Ignition** | Dropped. It manages GNOME-style autostart entries, not niri's `spawn-at-startup`. | [Flathub](https://flathub.org/apps/io.github.flattool.Ignition) · `io.github.flattool.Ignition` |
+| **Ignition** | Dropped. It manages GNOME-style autostart entries, not the compositor's own startup list (niri's `spawn-at-startup` when decided). | [Flathub](https://flathub.org/apps/io.github.flattool.Ignition) · `io.github.flattool.Ignition` |
 | **Smile** | Dropped. | [Flathub](https://flathub.org/apps/it.mijorus.smile) · `it.mijorus.smile` |
 | **Pinta** | Moved to the curated page's Office & Productivity section, beside GIMP, Inkscape and Krita. It's a krytis addition, since Bluefin doesn't curate it. | [Flathub](https://flathub.org/apps/com.github.PintaProject.Pinta) · `com.github.PintaProject.Pinta` |
 

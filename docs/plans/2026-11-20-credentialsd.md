@@ -115,7 +115,8 @@ Other facts the tasks depend on:
 - **No forks, no patches.** If a task seems to need one, stop and ask (it becomes a carry
   with a row in `docs/design/carried-patches.md` and `upstream-ai-policies.md`).
 - **Routing:** an explicit `org.freedesktop.impl.portal.experimental.Credential=credentialsd;`
-  key in krytis's Umbriel and niri `/etc/xdg/xdg-desktop-portal/*-portals.conf`. Every
+  key in krytis's `/etc/xdg/xdg-desktop-portal/umbriel-portals.conf` (the only routing file
+  since niri's removal, #1567). Every
   existing key stays unchanged. Don't rely on `default=` fallthrough: no listed backend
   implements the interface, so lookup would fall to the next file
   (`docs/skills/desktop.md` § xdg-desktop-portal routing).
@@ -304,7 +305,7 @@ app, so it comes from the systemd scope or desktop file: expect `zen-browser` fr
 
 ### Phase 3 tasks
 
-- [ ] Measure Zen's portal app ID under Umbriel and niri.
+- [ ] Measure Zen's portal app ID under Umbriel.
 - [ ] Owner decision: credentialsd upstream change vs. carry vs. accept unprivileged.
 - [ ] `desktop/python-dbus-next.bst` (update path gate (a)).
 - [ ] XPI + native-messaging manifest + `policies.json` `ExtensionSettings` entry.

@@ -949,7 +949,7 @@ greeter on vt1, the wizard prompts on tty5, `homectl firstboot` creates the acco
 (`Successfully created account 'tester'.`), the account lands in `wheel`
 (`uid=60253(tester) gid=60253 groups=…,997(wheel)`), a text-console login on
 kmscon's tty2 decrypts the home, and `/etc/skel` is copied in full — all seven
-`.config/niri/*.kdl` files — confirming `homectl`'s `--skel=` really does default
+`.config/niri/*.kdl` files the image shipped then (niri was removed in #1567) — confirming `homectl`'s `--skel=` really does default
 to `/etc/skel/`. Note the uid is inside systemd-homed's **60001-60513** range, not
 the conventional 1000-60000.
 

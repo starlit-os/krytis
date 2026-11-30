@@ -1,17 +1,18 @@
 #!/usr/bin/env python3
-#MISE description="Assert which xdg-desktop-portal backend serves each portal interface under niri and Umbriel"
+#MISE description="Assert which xdg-desktop-portal backend serves each portal interface under Umbriel"
 #USAGE flag "--tag <tag>" default="localhost/krytis:latest" help="Image to check (must already be built/loaded)"
 """Ratchet for xdg-desktop-portal routing (#1027).
 
 Routing decides which backend serves each org.freedesktop.impl.portal.*
-interface, and a wrong answer is invisible until a Flatpak misbehaves. Three
-inputs move it without anyone touching krytis: niri's niri-portals.conf changes
-with every niri bump, desktop/xdg-desktop-portal-umbriel.bst tracks main and
-ships umbriel-portals.conf, and a backend that grows an interface claims it
-through `default=`.
+interface, and a wrong answer is invisible until a Flatpak misbehaves. Two
+inputs move it without anyone touching krytis:
+desktop/xdg-desktop-portal-umbriel.bst tracks main and ships
+umbriel-portals.conf, and a backend that grows an interface claims it through
+`default=`.
 
 xdg-desktop-portal resolves routing at startup, so this runs headlessly: one
-container start, xdp --verbose under each desktop's XDG_CURRENT_DESKTOP, and
+container start, xdp --verbose under each desktop's XDG_CURRENT_DESKTOP (only
+Umbriel since niri was removed, #1567), and
 its `Using <backend>.portal for <iface>` lines are the answer. An interface
 with no such line has no backend (none).
 
@@ -60,32 +61,8 @@ XDP_NAME = "org.freedesktop.portal.Desktop"
 READY = "@@READY"
 
 # interface (without the org.freedesktop.impl.portal. prefix) -> (backend, why)
-NIRI_UPSTREAM = "niri-portals.conf default=gnome;gtk"
 UMBRIEL_KRYTIS = "krytis umbriel-portals.conf default=umbriel;gnome;gtk"
 EXPECTED = {
-    "niri": {
-        "Access": ("gtk", "niri-portals.conf interface key"),
-        "Account": ("gnome", NIRI_UPSTREAM),
-        "AppChooser": ("gnome", NIRI_UPSTREAM),
-        "Background": ("gnome", NIRI_UPSTREAM),
-        "Clipboard": ("none", "krytis pin: needs Mutter RemoteDesktop, niri lacks it (#1054)"),
-        "DynamicLauncher": ("gnome", NIRI_UPSTREAM),
-        "Email": ("gtk", "gnome.portal lacks it"),
-        "FileChooser": ("gnome", "Nautilus"),
-        "GlobalShortcuts": ("none", "krytis pin: needs org.gnome.Shell, niri lacks it (#1054)"),
-        "Inhibit": ("gtk", "gnome.portal lacks it"),
-        "InputCapture": ("none", "krytis pin: needs Mutter InputCapture, niri lacks it (#1054)"),
-        "Lockdown": ("gnome", NIRI_UPSTREAM),
-        "Notification": ("gtk", "niri-portals.conf interface key"),
-        "Print": ("gnome", NIRI_UPSTREAM),
-        "RemoteDesktop": ("none", "krytis pin: needs Mutter RemoteDesktop, niri lacks it (#1054)"),
-        "ScreenCast": ("gnome", "niri implements Mutter ScreenCast"),
-        "Screenshot": ("gnome", "niri implements org.gnome.Shell.Screenshot"),
-        "Secret": ("oo7-portal", "krytis /etc delta, niri's file says gnome-keyring (#1028)"),
-        "Settings": ("gnome", NIRI_UPSTREAM),
-        "Usb": ("gnome", NIRI_UPSTREAM),
-        "Wallpaper": ("gnome", NIRI_UPSTREAM),
-    },
     "Umbriel": {
         "Access": ("gtk", "krytis pin: xdp-gnome needs org.gnome.Shell for parentless requests"),
         "Account": ("gnome", UMBRIEL_KRYTIS),
@@ -112,10 +89,8 @@ EXPECTED = {
 }
 
 # desktop -> its own portal backend. A krytis `none` pin for an interface this
-# backend's .portal file declares is stale (#1029). niri has no entry: it is
-# not a portal backend, and its gaps close inside niri's own D-Bus services
-# (#1054), which no .portal file shows. gnome is deliberately not checked: it
-# declares every pinned interface, which is why the pins exist.
+# backend's .portal file declares is stale (#1029). gnome is deliberately not
+# checked: it declares every pinned interface, which is why the pins exist.
 OWN_BACKEND = {"Umbriel": "umbriel"}
 
 PREFIX = "org.freedesktop.impl.portal."

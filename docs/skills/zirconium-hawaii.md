@@ -11,13 +11,19 @@ Zirconium Hawaii is the upstream inspiration for Krytis. Same foundation:
 | Build system | BST 2.5+ | BST 2.5+ |
 | Base SDK | Freedesktop SDK | Freedesktop SDK |
 | Extra junction | GNOME Build Meta | GNOME Build Meta |
-| Desktop | Niri + Wayland | Niri + Wayland |
+| Desktop | Niri + Wayland | Umbriel (wlroots) + Wayland; niri until #1567 |
 | Output | bootc OCI image | bootc OCI image |
 | Task runner | `just` (via mise) | `mise` |
 | Kernel | OGC kernel from git (`core/linux.bst`, `track: "v*-ogc*"`, configured from Fedora's `kernel-core` RPM; since `20c1ff2`) | CachyOS kernel (`core/linux-cachyos.bst`) |
 | Secure Boot | Yes — `just generate-keys` | Yes — `mise run generate-keys` + `mise run seal-uki`/`sign` (see `secure-boot.md`, `signing.md`) |
 | composefs | Yes — `--composefs-backend` in install | Yes — `--composefs-backend` in install |
 | Gaming variant | `zirconium-hawaii-jackrabbit` | — |
+
+**Why it is still mined after niri left (#1567).** zirconium's desktop is niri, krytis's is
+Umbriel, so its niri, iio-niri and xwayland-satellite commits are no longer lessons for krytis
+and the `upstream-lessons` triage skips them. It stays in `docs/upstreams.yml` for the rest of
+the shared foundation: fdsdk and gnome-build-meta junction handling, BST element patterns,
+mesa, bootc/composefs, Secure Boot and kernel packaging.
 
 ## Directory Layout (zirconium-hawaii's `elements/`, not krytis's)
 
@@ -315,18 +321,21 @@ zirconium dropped `freedesktop-sdk.bst:extensions/mesa/mesa.bst` from `build-dep
 (kept only in `depends` for runtime linking) across 7 elements that already also had
 `components/mesa-headers.bst`, cutting build-sandbox size with no behavior change. Full
 writeup and the explicit caveat against a blind swap in `docs/skills/bst.md` § C library
-deps and Mesa. Krytis's `desktop/niri.bst`, `desktop/cage.bst`, `desktop/wlroots.bst`, and
+deps and Mesa. Krytis's `desktop/cage.bst`, `desktop/wlroots.bst`, and
 `desktop/noctalia-greeter.bst` all build-depend on full `mesa.bst` per this file's own
 documented "always both" rule — worth a per-element spot-check, not a mechanical change.
 
 ## xwayland-satellite: patch the regression, don't pin behind it
+
+*krytis no longer ships xwayland-satellite: it went with niri in #1567, and Umbriel uses
+wlroots' own Xwayland. The exit-condition lesson below still applies to any carry.*
 
 *Source: zirconium-hawaii `9cf2c6a`, `de344f0` — "Update xwayland-satellite to 0.8.2 with patches"*
 
 **This superseded the earlier "pin to 0.8.1" guidance** (zirconium `4a3f63a`). 0.8.2 carried
 fixes worth having over 0.8.1 and both of its regressions were patchable, so zirconium moved
 to `ref: v0.8.2-0-g8d135d3…`, re-enabled `track: v*`, and added a `kind: patch_queue` source
-on `patches/xwayland-satellite/` holding two patches cherry-picked from upstream `main`:
+on its own xwayland-satellite patch directory, holding two patches cherry-picked from upstream `main`:
 
 | Patch | Fixes |
 |---|---|
@@ -338,9 +347,9 @@ is the #470 DIALOG fix (`src/xstate/mod.rs` now guards the `dialog` branch with
 `forced_size`, as the issue asked). krytis went straight from the v0.8.1 pin to
 `ref: v0.8.3-…` with `track: 'v*'` restored and no cherry-picks at all (#869) — the window
 in which zirconium's patch-don't-pin position bought anything closed when the tag landed.
-`elements/desktop/xwayland-satellite.bst` therefore still has one `kind: patch` source
-(`bump-time-ghsa-r6v5-fh4h-64xc.patch`, kept because upstream's own `Cargo.lock` is still
-on `time` 0.3.44 at v0.8.3) and never needed the `kind: patch_queue` switch this section
+`desktop/xwayland-satellite.bst` therefore kept one `kind: patch` source
+(`bump-time-ghsa-r6v5-fh4h-64xc.patch`, because upstream's own `Cargo.lock` was still
+on `time` 0.3.44 at v0.8.3) until its removal, and never needed the `kind: patch_queue` switch this section
 used to prescribe.
 
 **The lasting lesson is the exit condition.** That element's header used to gate re-enabling
@@ -355,8 +364,8 @@ release. Krytis's surface for this is a tracking issue (#869 under #483), which 
 actually got re-read when v0.8.3 appeared.
 
 **zirconium caught up at v0.8.3 too** (zirconium-hawaii `8d5bfd6`, 2026-09-24): it deleted
-both patches and the `kind: patch_queue` source. As of 2026-10-14 its
-`elements/desktop/xwayland-satellite.bst` carries no patch at all, and krytis differs from it
+both patches and the `kind: patch_queue` source. As of 2026-10-14 zirconium-hawaii's
+`desktop/xwayland-satellite.bst` carries no patch at all, and krytis differed from it
 only by the `time` GHSA patch.
 
 ## Arch-derived kernel configs don't create `/sys/fs/selinux`

@@ -5,7 +5,9 @@
 # directory, once per starting state, and checks which files it writes. What it
 # can't show is noctalia-greeter actually reading the seeded sync.toml; that is
 # the installed-system check in #1566 (a fresh install's greeter preselects
-# Umbriel, and an account whose saved session is niri keeps it).
+# Umbriel, and an account whose saved session is niri keeps it). The `niri`
+# fixtures stand for any saved choice; since #1567 niri itself is gone, and the
+# greeter falls back to Umbriel for that name (greeter-config-seed.sh header).
 
 set -euo pipefail
 

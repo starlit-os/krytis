@@ -12,7 +12,7 @@
 # `build` would overwrite.
 #
 #   mise run warm-cache --pull                      # whole image, pulling from bow
-#   mise run warm-cache --pull desktop/niri.bst     # one element and its deps
+#   mise run warm-cache --pull desktop/umbriel.bst  # one element and its deps
 
 set -euo pipefail
 cd "$(git rev-parse --show-toplevel)"

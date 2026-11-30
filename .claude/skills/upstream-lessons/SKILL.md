@@ -5,7 +5,7 @@ description: Sync the dakota, zirconium-hawaii and dakota-iso upstream repos, mi
 
 # Upstream Lessons
 
-Krytis shares its foundation (Freedesktop SDK, BST, bootc, niri/greetd) with two upstream
+Krytis shares its foundation (Freedesktop SDK, BST, bootc, greetd) with two upstream
 projects — `dakota` (projectbluefin/dakota) and `zirconium-hawaii`
 (zirconium-dev/zirconium-hawaii) — and forked its live-ISO pipeline out of a third,
 `dakota-iso` (projectbluefin/dakota-iso, tracked since #841). All three regularly solve
@@ -51,7 +51,7 @@ For each repo with a nonempty `last_checked_sha..HEAD`:
 
 - `git -C <sibling-dir>/<repo> log <old>..<new> --oneline` for the full commit list.
 - Triage by relevance to krytis: BST element patterns, mesa/GPU config, greetd or
-  compositor (niri/wlroots) behavior, bootc/composefs, PAM, environment/systemd
+  compositor (wlroots; zirconium-hawaii's niri lessons only where they generalise) behavior, bootc/composefs, PAM, environment/systemd
   quirks, CI conventions. Read `git show` on anything that looks substantive rather than
   guessing from the subject line — the interesting part of a fix is usually in the diff or
   commit body, not the title.

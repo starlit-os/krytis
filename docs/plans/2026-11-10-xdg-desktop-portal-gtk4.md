@@ -3,13 +3,13 @@
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Replace xdg-desktop-portal-gtk (GTK3) with a four-interface build of upstream
-xdg-desktop-portal-gtk4 for Access, Notification, Inhibit and Email, under both niri and
-Umbriel. Then remove xdg-desktop-portal-gtk from the image.
+xdg-desktop-portal-gtk4 for Access, Notification, Inhibit and Email, under Umbriel (the
+only session since niri's removal, #1567). Then remove xdg-desktop-portal-gtk from the image.
 
 **Architecture:** There are two PRs. PR 1 adds `desktop/xdg-desktop-portal-gtk4.bst`, built
 with `--no-default-features`, and a krytis-owned `gtk4.portal` that declares only the four
-interfaces. It also moves every gtk-routed interface to `gtk4` in both sessions'
-`/etc/xdg/xdg-desktop-portal/*-portals.conf`. After PR 1 no interface resolves to `gtk`, but
+interfaces. It also moves every gtk-routed interface to `gtk4` in
+`/etc/xdg/xdg-desktop-portal/umbriel-portals.conf`. After PR 1 no interface resolves to `gtk`, but
 xdp-gtk stays installed so that rollback is a routing revert. PR 2 deletes xdp-gtk from
 `stacks/desktop.bst` and from the `gtk3-audit` floor.
 
@@ -28,7 +28,6 @@ Routing semantics: [`docs/skills/desktop.md`](../skills/desktop.md) § xdg-deskt
 - Backend name `gtk4`, D-Bus name `org.freedesktop.impl.portal.desktop.gtk4`, binary `%{libexecdir}/xdg-desktop-portal-gtk4`.
 - `gtk4.portal` declares exactly: `org.freedesktop.impl.portal.Access;org.freedesktop.impl.portal.Notification;org.freedesktop.impl.portal.Inhibit;org.freedesktop.impl.portal.Email;`.
 - Umbriel routing: `default=umbriel;gnome;gtk4;` with `Access=gtk4;` and `Notification=gtk4;`. Inhibit and Email fall through to gtk4 via `default`. Every existing `none` and `Secret` pin is unchanged.
-- niri routing (a delta over niri's upstream `default=gnome;gtk;`): add `Access=gtk4;`, `Notification=gtk4;`, `Inhibit=gtk4;` and `Email=gtk4;`. There's no `default=`, and existing pins are unchanged.
 - FileChooser, Print, AppChooser, Account, DynamicLauncher, Settings, Lockdown and Usb stay on `gnome`. Clipboard stays `none`.
 - `gdk4-x11` stays linked. The image's `libgtk-4.so.1` exports `gdk_x11_display_get_type` (checked 2026-11-10), so it builds. Feature-gating X11 is an optional upstream patch and out of scope.
 - Update path: gate option (a). The element is added to the `track` matrix in `.github/workflows/track-bst-sources.yml` under `group: manual-merge`.
@@ -37,7 +36,7 @@ Routing semantics: [`docs/skills/desktop.md`](../skills/desktop.md) § xdg-deskt
 ## Review Focus
 
 1. **Notification with buttons from a sandboxed app**: noctalia shows the buttons. Clicking a plain-named button emits portal `ActionInvoked`, with the action and target. Clicking an `app.`-prefixed one calls `org.freedesktop.Application.ActivateAction` on the app with the prefix stripped, and emits no signal (`src/portals/notification/dbus.rs:894–902` at v1.6.0). This is the bug PR #1 fixed, and a dependency bump could silently regress it. Task 3 asserts both paths on the wire; Task 4 checks them in a live session.
-2. **Parentless Access request** (`parent_window = ""`): a dialog appears and the answer is returned. The request must not fail, the way xdp-gnome fails without `org.gnome.Shell`. Task 4 covers both sessions.
+2. **Parentless Access request** (`parent_window = ""`): a dialog appears and the answer is returned. The request must not fail, the way xdp-gnome fails without `org.gnome.Shell`. Task 4 covers it.
 3. **Inhibit when `org.freedesktop.ScreenSaver` has no owner**, as in a headless run or a crashed noctalia: the backend answers and keeps its bus name. It must not abort, because the release profile is `panic = "abort"` and an abort would kill every portal it serves. Task 3 has a case for this.
 4. **Upstream renames the D-Bus name or the binary** in a future tag: the build fails. It must not ship a `gtk4.portal` that points at nothing, which xdp only reports as a warning. Task 1's install step enforces this.
 5. **Email with no `mailto:` handler installed**: `ComposeEmail` returns response `2` (other) promptly, so the calling app doesn't hang (`src/portals/email/dbus.rs:61–70`). Task 3 has a case for this, and it first proves that no handler resolves.
@@ -87,23 +86,23 @@ Routing semantics: [`docs/skills/desktop.md`](../skills/desktop.md) § xdg-deskt
 
 - [ ] **Step 6: Commit.** Run `env -u SSH_AUTH_SOCK git commit` in a pty. Message: `feat(portal): package xdg-desktop-portal-gtk4 v1.6.0`.
 
-### Task 2: Route to gtk4 in both sessions
+### Task 2: Route to gtk4
 
 **Files:**
 - Modify: `mise/tasks/portal-routing-check`, the `EXPECTED` table and `UMBRIEL_KRYTIS`
-- Modify: `files/xdg-desktop-portal/niri-portals.conf`, `files/xdg-desktop-portal/umbriel-portals.conf`
+- Modify: `files/xdg-desktop-portal/umbriel-portals.conf`
 - Modify: `elements/config/xdg-desktop-portal-routing.bst`, the header comment only
 - Modify: `docs/skills/desktop.md` § xdg-desktop-portal routing, specifically the "Who ships what" table (around line 1800) and the per-interface rationale table (around line 1835)
 
 **Interfaces:**
 - Consumes: the `gtk4` backend and its `gtk4.portal` from Task 1.
 
-- [ ] **Step 1: Write the expectation first.** In `EXPECTED`, set Access, Notification, Inhibit and Email to `"gtk4"` under both `niri` and `Umbriel`. Set `UMBRIEL_KRYTIS` to `"krytis umbriel-portals.conf default=umbriel;gnome;gtk4"`. Each reason names the pin, for example `("gtk4", "krytis pin: xdp-gnome needs org.gtk.Notifications (#181)")`. For niri Inhibit and Email the reason is `"krytis key: gnome.portal lacks it (#181)"`.
+- [ ] **Step 1: Write the expectation first.** In `EXPECTED`, set Access, Notification, Inhibit and Email to `"gtk4"` under `Umbriel`. Set `UMBRIEL_KRYTIS` to `"krytis umbriel-portals.conf default=umbriel;gnome;gtk4"`. Each reason names the pin, for example `("gtk4", "krytis pin: xdp-gnome needs org.gtk.Notifications (#181)")`.
 
 - [ ] **Step 2: Run the check against the image from Task 1.** Run `mise run build`. It loads the image and then stops at its `portal-routing-check` gate.
-  Expected: FAIL. There are 8 `mismatch` lines (4 interfaces × 2 desktops), each showing `gtk`. Nothing else fails.
+  Expected: FAIL. There are 4 `mismatch` lines (one per interface), each showing `gtk`. Nothing else fails.
 
-- [ ] **Step 3: Edit the routing files.** Follow Global Constraints. In `umbriel-portals.conf`, change `default=` and the two pins, and update their comments, which currently name xdp-gtk. In `niri-portals.conf`, add the four keys under a comment that explains that niri's upstream `Access=gtk`/`Notification=gtk` keys and its `default=gnome;gtk` would otherwise reach xdp-gtk. Rewrite the element header paragraphs that say "Access and Notification on gtk".
+- [ ] **Step 3: Edit the routing files.** Follow Global Constraints. In `umbriel-portals.conf`, change `default=` and the two pins, and update their comments, which currently name xdp-gtk. Rewrite the element header paragraphs that say "Access and Notification on gtk".
 
 - [ ] **Step 4: Rebuild and rerun the check.** Run `mise run build` (this runs `portal-routing-check` as part of the gates).
   Expected: PASS, with no `redundant` lines.
@@ -145,18 +144,18 @@ Impl input signatures at v1.6.0: `AddNotification` `ssa{sv}`, `Inhibit` `ossua{s
 
 - [ ] **Step 4: Commit.** Message: `test(portal): add gtk4-portal-smoke`. Include the `desktop.md` routing section's pointer to the task.
 
-### Task 4: Booted verification under both sessions, then open PR 1
+### Task 4: Booted verification under Umbriel, then open PR 1
 
 This task ticks #181's checklist items 1 and 2 (routing log, parentless Access) against the new backend.
 
 - [ ] **Step 1: Boot-test.** Run `mise run generate-disk` and then `mise run boot-test`, in a pty for the sudo prompts.
   Expected: PASS.
 
-- [ ] **Step 2: Live checks.** In the VM, log in once under niri and once under Umbriel. Record the output of each item in the PR body.
+- [ ] **Step 2: Live checks.** In the VM, log in under Umbriel. Record the output of each item in the PR body.
   - `/usr/libexec/xdg-desktop-portal --replace --verbose 2>&1 | grep 'Using .*portal for'`: the four interfaces are on `gtk4.portal`, and nothing is on `gtk.portal`.
   - Notification: send through the **frontend** `org.freedesktop.portal.Notification.AddNotification` two buttons, one with action `reply` and one with `app.reply`. noctalia shows both. Clicking `reply` produces frontend `ActionInvoked` (`dbus-monitor --session "member='ActionInvoked'"`). Clicking `app.reply` produces `ActivateAction` on the app (`dbus-monitor --session "member='ActivateAction'"`) and no `ActionInvoked`. Then repeat once with a real Flatpak app that uses notification buttons.
   - Parentless Access: `gdbus call` on the impl `org.freedesktop.impl.portal.Access.AccessDialog` with `parent_window ''`. A GTK4 dialog appears, and Allow returns response `0`.
-  - Inhibit: play a video in a Flatpak browser for longer than the idle timeout. The screen stays on, and `busctl --user status org.freedesktop.ScreenSaver` names the owner (niri under niri, noctalia under Umbriel; the latter has only been confirmed from source).
+  - Inhibit: play a video in a Flatpak browser for longer than the idle timeout. The screen stays on, and `busctl --user status org.freedesktop.ScreenSaver` names the owner (noctalia; so far only confirmed from source).
   - FileChooser and Print still open xdp-gnome dialogs, so there's no regression from Task 2.
 
 - [ ] **Step 3: Write the skill entry back.** Write every non-obvious finding from Steps 1–2 into `docs/skills/desktop.md` in the same commit as any fix it caused. Tick #181's checklist items 1–2 in the issue body. Edit the `docs/plans/2026-09-30-gtk3-realistic-floor.md` Step 6 table row from "candidate" to "adopted (PR 1)".
@@ -185,7 +184,7 @@ Start this only after PR 1 has merged and run on a daily-driven machine for a wh
 - [ ] **Step 3: Rerun the audits.** Run `mise run gtk3-audit` and `mise run gtk4-portal-smoke`.
   Expected: both PASS. `podman run --rm --entrypoint ls localhost/krytis:latest /usr/share/xdg-desktop-portal/portals` doesn't list `gtk.portal`.
 
-- [ ] **Step 4: Boot-test, then a one-pass repeat of Task 4 Step 2 under both sessions.**
+- [ ] **Step 4: Boot-test, then a one-pass repeat of Task 4 Step 2 under Umbriel.**
   Expected: same results as PR 1.
 
 - [ ] **Step 5: Commit and open PR 2.** Message: `feat(portal): drop xdg-desktop-portal-gtk`, with `Closes #181`. Archive this plan in the same PR.

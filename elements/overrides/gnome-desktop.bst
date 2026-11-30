@@ -10,7 +10,7 @@ kind: meson
 #   - `-Dlegacy_library=false`. That option builds libgnome-desktop-3, the GTK3
 #     variant. Nothing in the image links it except gnome-desktop's own debug
 #     tests (/usr/libexec/gnome-desktop-debug/test-*). xdg-desktop-portal-gnome,
-#     the FileChooser backend under niri, links libgnome-desktop-4, which stays.
+#     the FileChooser backend under Umbriel, links libgnome-desktop-4, which stays.
 #
 # Everything else is copied verbatim from gnome-build-meta at the junction ref,
 # including the qrcodegen subproject source and the `meson subprojects

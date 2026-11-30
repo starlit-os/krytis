@@ -93,7 +93,7 @@ anything but matter for a future attempt:
   — `gcr-prompter` installed and present, but fails to activate after a mid-session daemon
   restart, hanging every libsecret caller rather than erroring cleanly. Treat this as a
   required boot-test scenario, not a theoretical edge case. Full detail in
-  `docs/skills/pam.md` § *Manual unlock on niri needs a GCR SystemPrompter*.
+  `docs/skills/pam.md` § *Manual unlock needs a GCR SystemPrompter*.
   **Overtaken by events:** krytis answered this by building the missing shell-level
   component rather than carrying GCR3 — noctalia's own `SystemPrompter` (see § Path
   forward below). Since #594 the image ships no `gcr-3` at all and `oo7.bst` never
@@ -163,7 +163,7 @@ and #178 had copied it from the gnome-keyring line unchecked. Fedora's Rawhide
 reverse-engineering upstream source.
 
 **But pursue a native prompter in noctalia independently — it isn't gated on the oo7
-decision.** The `gcr-3`/`gcr-prompter` fragility documented above (§ Manual unlock on niri)
+decision.** The `gcr-3`/`gcr-prompter` fragility documented above (§ Manual unlock needs a GCR SystemPrompter)
 affects the *current* gnome-keyring setup exactly as much as it would affect oo7 — niri has
 no shell-level `org.gnome.keyring.SystemPrompter` provider either way, today. Fixing this is
 valuable regardless of which Secret Service backend krytis ends up on, and de-risks a future
@@ -265,7 +265,7 @@ dependency is real but not structural — traced against upstream gcr's actual
 
 **Correction 2026-08-13: the GTK4 pull is moot for krytis anyway.** The above was worth
 verifying on principle, but krytis's OCI image already carries GTK4 unconditionally through
-several unrelated elements — `elements/desktop/niri.bst` (the compositor itself),
+several unrelated elements — `desktop/niri.bst` (the compositor itself, until #1567),
 `elements/desktop/ghostty.bst`, `elements/desktop/gtk4-layer-shell.bst`, `core/nautilus.bst`
 (`stacks/desktop.bst`), and even **`elements/desktop/noctalia.bst`'s own `depends:` already
 lists `gnome-build-meta.bst:sdk/gtk.bst`** — despite noctalia's C++ source having no GTK4
@@ -720,7 +720,7 @@ through xdg-desktop-portal (`config/xdg-desktop-portal-routing.bst`). Nothing el
 |---|---|---|
 | D1 | Ship oo7-portal? | Yes |
 | D2 | Carry a patch so the portal never creates a `default` collection and fails instead of minting while locked? | **No — ship upstream as-is**, gated by `mise run oo7-portal-test`. The risk the patch targeted (R1a) was measured not to occur |
-| D3 | Which sessions? | niri and Umbriel |
+| D3 | Which sessions? | niri and Umbriel (Umbriel only since #1567) |
 
 ### Risks
 
@@ -788,10 +788,8 @@ workaround?". Re-read this doc when any of these move:
   Phase 3 removed the skel key, repointed `elements/desktop/noctalia.bst` to
   `noctalia-dev/noctalia` `track: v*` and dropped its `sdk/gcr.bst`. gcr stays in the
   image through `desktop/krytis-prompter.bst`.
-- **`desktop/niri.bst` pins a release containing niri `02fdd8e758`** ("portals: add oo7 as
-  secret portal") → delete the Secret key from `files/xdg-desktop-portal/niri-portals.conf`
-  (and the file, if it is the last key). `mise run portal-routing-check` fails with
-  `REDUNDANT` until you do.
+- ~~**`desktop/niri.bst` pins a release containing niri `02fdd8e758`**~~ → **moot
+  2026-11-29:** #1567 removed niri and `niri-portals.conf` with it.
 - **Any oo7 re-pin that touches `portal/` or the client's `default_collection`/`search_items`**
   → run `mise run oo7-portal-test` before merging; it is the only thing that sees R1.
 

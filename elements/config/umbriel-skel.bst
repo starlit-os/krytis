@@ -8,8 +8,8 @@ kind: manual
 # /etc/xdg/umbriel/ as the system-wide tier-2 config -- no content is
 # duplicated, both elements read from files/umbriel/.
 #
-# The niri counterpart is config/niri-skel.bst, and this element exists for the
-# same reason (krytis#982, the Umbriel case of #490). noctalia's Umbriel theme
+# This element exists for the same reason the old niri skel seed did
+# (krytis#982, the Umbriel case of #490). noctalia's Umbriel theme
 # template -- /usr/share/noctalia/assets/templates/umbriel/, registered in
 # builtin.toml as [templates.umbriel], active when theme.templates.builtin_ids
 # contains "umbriel" -- renders the live palette to
@@ -46,8 +46,8 @@ kind: manual
 # mise/tasks/umbriel-config-validate asserts this file's PRESENCE and does not
 # merely validate whatever is there.
 #
-# NOTE this is a DIFFERENT file from the tier-2 config, unlike the niri pair
-# which seeds identical content at both tiers. A copy of /etc/xdg's config.toml
+# NOTE this is a DIFFERENT file from the tier-2 config (the niri pair, removed
+# in #1567, seeded identical content at both tiers). A copy of /etc/xdg's config.toml
 # would work too, but it would freeze that copy in every existing home
 # directory; an include keeps the account tracking the image.
 

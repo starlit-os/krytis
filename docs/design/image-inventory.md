@@ -107,8 +107,7 @@ element does, its row's text is a review question.
 |---|---|
 | `config/greetd-config.bst` | greetd PAM config, `greetd.toml`, sysusers and tmpfiles for the noctalia-greeter login stack. |
 | `config/greeter-config-seed.bst` | First-boot seed of `/var/lib/noctalia-greeter/greeter.toml`, and of `sync.toml` to preselect Umbriel where no session is saved (#1566). |
-| `desktop/niri.bst` | niri, the second Wayland compositor, kept for one release after #1566 (removal: #1567). |
-| `desktop/umbriel.bst` | Umbriel, the default Wayland compositor since #1566 (added opt-in in #774). |
+| `desktop/umbriel.bst` | Umbriel, the Wayland compositor: default since #1566, the only one since #1567 (added opt-in in #774). |
 | `desktop/noctalia.bst` | noctalia shell, upstream releases with one krytis patch. |
 | `config/noctalia-service.bst` | Runs noctalia as a user service in `session.slice`, out of systemd-oomd's reach (#1253). |
 | `config/battery-power-profile-hook.bst` | Battery/AC power-profile switch script for noctalia's hooks. Opt-in. |
@@ -117,14 +116,12 @@ element does, its row's text is a review question.
 | `desktop/seance.bst` | Séance, a GTK4 terminal multiplexer for AI coding agents, built on libghostty. |
 | `config/kmscon.bst` | Enables kmscon on VT2-4. |
 | `desktop/xdg-desktop-portal-umbriel.bst` | Umbriel's Screencast/Screenshot portal backend. |
-| `config/xdg-desktop-portal-routing.bst` | krytis's portal routing for niri and Umbriel (#1028, #1029, #1054). |
+| `config/xdg-desktop-portal-routing.bst` | krytis's portal routing for Umbriel (#1028, #1029). |
 | `desktop/oo7.bst` | oo7 Secret Service daemon, `pam_oo7.so` and Secret portal backend. Replaces gnome-keyring. |
 | `desktop/krytis-prompter.bst` | Standalone D-Bus-activated `org.gnome.keyring.SystemPrompter` for oo7's unlock prompts (#1502). |
 | `config/ssh-agent-env.bst` | fish drop-in pointing `SSH_AUTH_SOCK` at gcr-ssh-agent. |
 | `config/proton-pass-keyring.bst` | Keeps pass-cli's local key in the Secret Service instead of the kernel keyring. |
 | `desktop/luciole.bst` | Luciole, noctalia-dev's native Wayland file manager, shipped next to Nautilus for evaluation (#1649). |
-| `desktop/xwayland-satellite.bst` | Rootless XWayland manager for niri. Carried here instead of gnome-build-meta's (#499). |
-| `config/xwayland-satellite.bst` | xwayland-satellite user service and preset. |
 | `desktop/symbols-nerd-font.bst` | Symbols Nerd Font plus fontconfig fallback rules. |
 | `desktop/papirus-icon-theme.bst` | Papirus icon theme. |
 | `desktop/adw-gtk3.bst` | adw-gtk3, a libadwaita-style GTK3 theme. |
@@ -142,9 +139,7 @@ element does, its row's text is a review question.
 | `desktop/scx-loader.bst` | scx_loader, the D-Bus loader for sched-ext schedulers. |
 | `desktop/scx-scheds.bst` | The scx_lavd, scx_bpfland and scx_cosmos scheduler binaries. |
 | `desktop/ananicy-cpp.bst` | ananicy-cpp with the CachyOS rule set. |
-| `config/niri-config.bst` | System-wide niri config in `/etc/niri/`. |
 | `config/umbriel-config.bst` | System-wide Umbriel config in `/etc/xdg/umbriel/`. |
-| `config/niri-skel.bst` | `/etc/skel` seed for niri's user config. |
 | `config/umbriel-skel.bst` | `/etc/skel` seed for Umbriel's user config (#982). |
 | `config/noctalia-skel.bst` | `/etc/skel` seed for noctalia's state. |
 | `config/noctalia-assets.bst` | Extra images in noctalia's assets directory. |
@@ -224,7 +219,6 @@ element does, its row's text is a review question.
 | `overrides/libdecor.bst` | `freedesktop-sdk.bst:components/libdecor.bst` | Built without its GTK3 plugin (#1075). |
 | `overrides/plymouth.bst` | `freedesktop-sdk.bst:components/plymouth.bst` | Built without its GTK3 X11 renderer (#1035). |
 | `overrides/python3-pil.bst` | `freedesktop-sdk.bst:components/python3-pil.bst` | Pillow 13.0.0, one release ahead of the junction, for a Critical JPEG decoder overflow (GHSA-8g5g-8vmr-9782). |
-| `overrides/libdisplay-info.bst` | `freedesktop-sdk.bst:components/libdisplay-info.bst` | Held at 0.3.0 for niri's bindings. |
 | `core/openssh.bst` | `freedesktop-sdk.bst:components/openssh.bst` | Config under `/etc/ssh/` with an `Include` for drop-ins (#408). |
 | `desktop/mesa-all-codecs.bst` | `freedesktop-sdk.bst:extensions/mesa/mesa.bst` | Mesa built with `video_codecs: all`. |
 | `overrides/libportal.bst` | `gnome-build-meta.bst:sdk/libportal.bst` | Built without its GTK3 backend (#1074). |

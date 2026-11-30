@@ -1,4 +1,5 @@
-# krytis: layout and appearance, ported from files/niri/layout.kdl (krytis#982).
+# krytis: layout and appearance, ported from niri's
+# files/niri/layout.kdl (krytis#982; removed in #1567).
 # Included by /etc/xdg/umbriel/config.toml.
 
 [layout]

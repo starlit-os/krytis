@@ -30,7 +30,7 @@ FORCE=${usage_force:+--force}
 # not implied by the element that ships it (krytis#1001).
 ./mise/tasks/cracklib-dict-check
 # Same cost class (~10s, one podman run). Portal routing changes with every
-# niri bump and every daily xdg-desktop-portal-umbriel bump, and a wrong route
+# daily xdg-desktop-portal-umbriel bump, and a wrong route
 # is invisible until a Flatpak misbehaves — see docs/skills/desktop.md
 # § xdg-desktop-portal routing (krytis#1027).
 ./mise/tasks/portal-routing-check

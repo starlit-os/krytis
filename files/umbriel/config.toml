@@ -44,7 +44,7 @@ files = [
   # prefix=/usr; umbriel-config-validate checks the path against the real image
   # rather than trusting this constant.
   "/usr/share/umbriel/config.toml",
-  # krytis fragments, mirroring the files/niri/*.kdl split. Relative paths
+  # krytis fragments, one per concern. Relative paths
   # resolve against this file's own directory (/etc/xdg/umbriel).
   "input.toml",
   "layout.toml",
@@ -63,8 +63,7 @@ files = [
 # plugin (`/bzr <query>`). Bazaar ships a D-Bus-activatable
 # io.github.kolunmi.Bazaar.SearchProvider.service, but upstream's plugin docs
 # call out explicit session startup as the supported way to guarantee it is
-# running rather than relying on that activation. Mirrors niri's
-# spawn-at-startup in files/niri/startup.kdl. Bazaar itself is a --system
+# running rather than relying on that activation. Bazaar itself is a --system
 # flatpak, not a BST element -- files/flatpak-preinstall/ (#66).
 autostart = [
   "flatpak run --command=bazaar-daemon io.github.kolunmi.Bazaar --no-window",
@@ -79,7 +78,8 @@ show_cheatsheet = false
 focus_on_activate = true
 
 [environment]
-# Ported from files/niri/config.kdl's `environment` block, minus the three
+# Ported from niri's `environment` block (files/niri/config.kdl, removed in
+# #1567), minus the three
 # variables umbriel refuses to let a config set because it owns them:
 # XDG_CURRENT_DESKTOP, XDG_SESSION_DESKTOP and XDG_SESSION_TYPE (upstream
 # docs/user/configuration.md § Environment). umbriel publishes those itself --

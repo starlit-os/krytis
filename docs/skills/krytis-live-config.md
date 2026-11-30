@@ -17,8 +17,8 @@ systems must keep default behavior.
 
 greetd's `[initial_session]` runs `start-umbriel`, the same launcher upstream's
 `data/umbriel.desktop` names (`Exec=start-umbriel`), so the live session and the
-installed greeter's default "Umbriel" entry start the same thing. niri stays in
-the image until #1567 but the live ISO no longer uses it. The claims in the live
+installed greeter's default "Umbriel" entry start the same thing. niri was
+removed from the image in #1567. The claims in the live
 script's comments were re-checked for Umbriel rather than renamed, and two were
 wrong even for niri:
 
@@ -27,29 +27,19 @@ wrong even for niri:
   agent. The rule is still needed because liveuser has no password
   (`passwd --delete`), so noctalia's prompt has nothing to accept.
 - **"niri does not run XDG autostart" was false.** `niri.service` and
-  `umbriel-session.target` both `Wants=xdg-desktop-autostart.target`. The installer
+  `umbriel-session.target` both wanted `xdg-desktop-autostart.target`. The installer
   entry is a launcher entry by choice, so it opens when the user asks.
 
-### niri hotkey-overlay popup (2026-07-02 — settled image-wide 2026-07-06, no live override left)
+### Live-only desktop tweaks go in liveuser's config, not /etc
 
-**Historical.** krytis once shipped `/etc/niri/config.kdl` with
-`hotkey-overlay { // skip-at-startup }` commented out, so the "Important
-Hotkeys" cheat-sheet appeared on first niri login — wanted on installed
-systems, noise on the live ISO installer — and the live script shadowed it for
-`liveuser`. #278 replaced the niri defaults with the dotfiles config, splitting
-it into includes and enabling the skip for *everyone*: `files/niri/startup.kdl`
-now carries a bare `hotkey-overlay { skip-at-startup }` and is staged to
-`/etc/niri/` by `elements/config/niri-config.bst`, pulled in by
-`config.kdl`'s `include "startup.kdl"`. Nothing in
-`live/src/configure-live-krytis.sh` touches niri at all any more.
-
-**What survives, for the next live-only desktop tweak:** niri's config lookup
-order is `$XDG_CONFIG_HOME/niri/config.kdl` → `/etc/niri/config.kdl`
-(fallback), so a live-only override belongs in `liveuser`'s XDG config —
-editing `/etc/niri/config.kdl` in the live script would have to be reverted for
-the installed system. And compose with the shipped config (copy it, `sed` the
-one line) rather than hand-rolling a separate minimal config that can drift
-from it.
+**Historical lesson from niri's hotkey-overlay popup (2026-07-02; niri removed in
+#1567).** The live script once shadowed niri's first-login cheat-sheet for
+`liveuser` until #278 turned it off image-wide. What survives: a live-only override
+belongs in `liveuser`'s XDG config (for Umbriel, tier 1 `~/.config/umbriel/`),
+because editing the `/etc` tier in the live script would have to be reverted for the
+installed system. And compose with the shipped config rather than hand-rolling a
+separate minimal one that can drift from it. Umbriel's own cheat-sheet is off
+image-wide (`show_cheatsheet = false` in `files/umbriel/config.toml`).
 
 ### noctalia welcome/onboarding popup (2026-07-02)
 
