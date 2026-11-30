@@ -223,23 +223,33 @@ unbound rather than approximated.
 **The load-bearing half is `config/umbriel-skel.bst`, not the fragments.**
 noctalia ships an Umbriel theme template
 (`/usr/share/noctalia/assets/templates/umbriel/`, registered in
-`builtin.toml` as `[templates.umbriel]`), and its `apply.sh` is the #490 trap
-again with a different filename:
+`builtin.toml` as `[templates.umbriel]`). It renders the palette to
+`~/.config/umbriel/noctalia.toml`, and its `apply.sh` then needs
+`~/.config/umbriel/config.toml` to exist to include it. Since noctalia v5.4.0
+(noctalia-dev/noctalia `86ab912ea`, 2026-10-21, closing
+[noctalia#4967](https://github.com/noctalia-dev/noctalia/issues/4967)) the
+missing-file branch refuses instead of writing anything:
 
 ```sh
 config_file="$config_dir/config.toml"          # ~/.config/umbriel/config.toml
 if [ ! -f "$config_file" ]; then
-    printf '[include.optional]\n%s\n' 'files = ["noctalia.toml"]' >"$config_file"
-    exit 0
+    printf 'Warning: %s is missing; add the Noctalia theme include ...' ... >&2
+    exit 1
 fi
 ```
 
-Without a seed, enabling that template creates a **tier-1** config holding only
-the palette include. Lookup is first-match, so `/etc/xdg/umbriel/` is never read
-again — every krytis default vanishes, *and so does upstream's packaged
-default*, because the tier-2 overlay is what pulled tier 3 in. The session drops
-to compiled-in defaults plus colours. With the seed present, `apply.sh` takes
-its other branch: it preserves every user-owned entry in the required
+umbriel reads `/etc/xdg/umbriel/config.toml` only while the account has **no**
+`~/.config/umbriel/config.toml`; lookup is first-match, and the tiers don't
+merge. So without a seed, on noctalia ≥ v5.4.0, the account keeps every krytis
+default but never gets noctalia's colours: `noctalia.toml` is rendered and
+nothing includes it. noctalia reports a failed hook on every theme apply, in
+its log and as a transient status in its settings window if that is open.
+**Before v5.4.0 this was the #490 trap**: `apply.sh` created a `config.toml`
+holding only the palette include, so `/etc/xdg/umbriel/` was never read again,
+and every krytis default *and* upstream's packaged default (pulled in by the
+tier-2 overlay) vanished silently (#982). Either way the seed is what makes
+the template work. With
+it present, `apply.sh` preserves every user-owned entry in the required
 `[include]` list and adds its own to the optional one, which umbriel applies
 *after* the required files — so precedence lands correctly with no
 coordination between the two projects:
@@ -261,6 +271,38 @@ palette after the system config: umbriel merges `include.files`, then
 `src/config/config_merge.cpp`, `expandFile`). The optional shape also skips a
 missing palette silently, where a missing required include logs
 `include not found`.)
+
+**v5.4.0 doesn't repair a stub an older noctalia already wrote.** An account
+that had the umbriel template enabled with no seed, under noctalia v5.1.0 to
+v5.3.x, still has a tier-1 `config.toml` that shadows `/etc/xdg/umbriel/`.
+Each of the three shapes it can have passes `umbriel config validate`, so
+nothing flags it:
+
+| Written by | Stub |
+|---|---|
+| v5.1.0 | `[include]` `files = ["noctalia.toml"]` |
+| v5.1.0, then rewritten by v5.2.0+'s `build_required()` | `[include]` `files = []` and `[include.optional]` `files = ["noctalia.toml"]` |
+| v5.2.0 – v5.3.x | `[include.optional]` `files = ["noctalia.toml"]` |
+
+To check an account, run
+`grep -qF /etc/xdg/umbriel/config.toml ~/.config/umbriel/config.toml || echo "no system include"`.
+To fix it, make `/etc/xdg/umbriel/config.toml` the **first** entry of
+`[include]` `files`, adding the table if the file has none, and keep
+everything else in the file:
+
+```toml
+[include]
+files = ["/etc/xdg/umbriel/config.toml"]   # or prepend it to the existing list
+```
+
+The account's own settings stay, because umbriel applies the including file
+after its includes. The palette still comes last, because `[include.optional]`
+is merged after `[include]`. noctalia's next theme apply moves a required
+`"noctalia.toml"` entry into the optional list. Verified 2026-11-30 against
+`localhost/krytis:latest` (umbriel 0.1.0, noctalia v5.6.0): each stub and its
+fix passes `umbriel config validate -c`, and a probe copy of the system config
+in the fixed file's `[include]` is read (its own relative includes show up in
+the `--json` diagnostics).
 
 Unlike niri's old skel seed, which copied the *same* files to both tiers, the
 umbriel seed is a different file — a two-line include. Copying `/etc/xdg`'s config into
@@ -418,6 +460,10 @@ accidental signal that the seed was missing**, which makes
 `config/umbriel-skel.bst` the sole thing standing between a user and a
 silently-default session. A gate that only checks validity would not catch it;
 `umbriel-config-validate` asserts the seed's *presence* for exactly this reason.
+(v5.4.0 then removed the stub altogether: an unseeded account now keeps the
+system config and loses only the palette, with a failed-hook warning. See
+the "load-bearing half" paragraph above. The presence check still matters, because the
+seed is the only way the palette reaches the session.)
 
 **Check the version against the image, not against a log line you read
 earlier.** This entry first said v5.0.1, taken from an `[app] noctalia vX`

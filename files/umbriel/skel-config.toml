@@ -7,20 +7,15 @@
 # noctalia ships an Umbriel theme template
 # (/usr/share/noctalia/assets/templates/umbriel/, registered in builtin.toml as
 # [templates.umbriel] with output_path $XDG_CONFIG_HOME/umbriel/noctalia.toml).
-# Its apply.sh branches on whether this file already exists:
-#
-#   if [ ! -f "$config_file" ]; then
-#       printf '[include.optional]\n%s\n' 'files = ["noctalia.toml"]' >"$config_file"
-#       exit 0
-#   fi
-#
-# With no seed, enabling that template creates a tier-1
-# ~/.config/umbriel/config.toml containing ONLY an include of the palette.
-# umbriel's lookup is first-match, not merged across tiers, so
-# /etc/xdg/umbriel/config.toml is never read again -- every krytis default
-# (autostart, binds, rules, input) disappears silently, and so does upstream's
-# own packaged config, because the /etc/xdg overlay is what included it. This
-# is the same trap krytis#490 hit with niri; see krytis#982.
+# Its apply.sh can only include that palette if this file already exists.
+# Since noctalia v5.4.0 a missing file makes it warn and exit 1 without writing
+# anything: /etc/xdg/umbriel/config.toml still applies, but the palette never
+# does. Older noctalia instead created this file holding ONLY the palette
+# include, and because umbriel's lookup is first-match, not merged across tiers,
+# /etc/xdg/umbriel/config.toml was never read again -- every krytis default
+# (autostart, binds, rules, input) and upstream's own packaged config
+# disappeared silently. This is the same trap krytis#490 hit with niri; see
+# krytis#982.
 #
 # When the file DOES exist, apply.sh instead leaves every user-owned entry in
 # the required include.files alone and adds its own to include.optional.files,
