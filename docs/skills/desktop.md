@@ -238,15 +238,17 @@ if [ ! -f "$config_file" ]; then
 fi
 ```
 
-Without a seed, then, the account keeps reaching `/etc/xdg/umbriel/` and every
-krytis default, but it never gets noctalia's colours: `noctalia.toml` is
-rendered and nothing includes it. noctalia reports a failed hook on every
-theme apply, in its log and as a transient status in its settings window if
-that is open. **Before v5.4.0 this was the #490 trap**: `apply.sh` created a
-`config.toml` holding only the palette include, umbriel's first-match lookup
-never read `/etc/xdg/umbriel/` again, and every krytis default *and*
-upstream's packaged default (pulled in by the tier-2 overlay) vanished
-silently (#982). Either way the seed is what makes the template work. With
+umbriel reads `/etc/xdg/umbriel/config.toml` only while the account has **no**
+`~/.config/umbriel/config.toml`; lookup is first-match, and the tiers don't
+merge. So without a seed, on noctalia ≥ v5.4.0, the account keeps every krytis
+default but never gets noctalia's colours: `noctalia.toml` is rendered and
+nothing includes it. noctalia reports a failed hook on every theme apply, in
+its log and as a transient status in its settings window if that is open.
+**Before v5.4.0 this was the #490 trap**: `apply.sh` created a `config.toml`
+holding only the palette include, so `/etc/xdg/umbriel/` was never read again,
+and every krytis default *and* upstream's packaged default (pulled in by the
+tier-2 overlay) vanished silently (#982). Either way the seed is what makes
+the template work. With
 it present, `apply.sh` preserves every user-owned entry in the required
 `[include]` list and adds its own to the optional one, which umbriel applies
 *after* the required files — so precedence lands correctly with no
@@ -269,6 +271,38 @@ palette after the system config: umbriel merges `include.files`, then
 `src/config/config_merge.cpp`, `expandFile`). The optional shape also skips a
 missing palette silently, where a missing required include logs
 `include not found`.)
+
+**v5.4.0 doesn't repair a stub an older noctalia already wrote.** An account
+that had the umbriel template enabled with no seed, under noctalia v5.1.0 to
+v5.3.x, still has a tier-1 `config.toml` that shadows `/etc/xdg/umbriel/`.
+Each of the three shapes it can have passes `umbriel config validate`, so
+nothing flags it:
+
+| Written by | Stub |
+|---|---|
+| v5.1.0 | `[include]` `files = ["noctalia.toml"]` |
+| v5.1.0, then rewritten by v5.2.0+'s `build_required()` | `[include]` `files = []` and `[include.optional]` `files = ["noctalia.toml"]` |
+| v5.2.0 – v5.3.x | `[include.optional]` `files = ["noctalia.toml"]` |
+
+To check an account, run
+`grep -qF /etc/xdg/umbriel/config.toml ~/.config/umbriel/config.toml || echo "no system include"`.
+To fix it, make `/etc/xdg/umbriel/config.toml` the **first** entry of
+`[include]` `files`, adding the table if the file has none, and keep
+everything else in the file:
+
+```toml
+[include]
+files = ["/etc/xdg/umbriel/config.toml"]   # or prepend it to the existing list
+```
+
+The account's own settings stay, because umbriel applies the including file
+after its includes. The palette still comes last, because `[include.optional]`
+is merged after `[include]`. noctalia's next theme apply moves a required
+`"noctalia.toml"` entry into the optional list. Verified 2026-11-30 against
+`localhost/krytis:latest` (umbriel 0.1.0, noctalia v5.6.0): each stub and its
+fix passes `umbriel config validate -c`, and a probe copy of the system config
+in the fixed file's `[include]` is read (its own relative includes show up in
+the `--json` diagnostics).
 
 Unlike niri's old skel seed, which copied the *same* files to both tiers, the
 umbriel seed is a different file — a two-line include. Copying `/etc/xdg`'s config into
