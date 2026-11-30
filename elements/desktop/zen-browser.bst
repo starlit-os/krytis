@@ -18,7 +18,7 @@ depends:
 - freedesktop-sdk.bst:components/gtk3.bst
 
 variables:
-  version: "1.24.3b"
+  version: "1.25b"
   strip-binaries: ''
 
 config:
@@ -68,8 +68,8 @@ sources:
 - kind: tar
   (?):
   - arch == "x86_64":
-      url: github_files:zen-browser/desktop/releases/download/1.24.3b/zen.linux-x86_64.tar.xz
-      ref: dde4b4e44002128c2ff3efc56074e671c24effe56fd192ab2eee3972541e1a2d
+      url: github_files:zen-browser/desktop/releases/download/1.25b/zen.linux-x86_64.tar.xz
+      ref: 22190b923a53ef564d2372eb03855f327c73612b827dfa9f0a2f958611efaefd
   - arch == "aarch64":
-      url: github_files:zen-browser/desktop/releases/download/1.24.3b/zen.linux-aarch64.tar.xz
-      ref: 77c04bdb0575ab918c1d6f41d04a55996d2263824a0392dc1b3f38deb873a57a
+      url: github_files:zen-browser/desktop/releases/download/1.25b/zen.linux-aarch64.tar.xz
+      ref: 5139ceec61ae8b86e4143e54d78fa8821dc4f83c3f5c34fe45702939939c1481
