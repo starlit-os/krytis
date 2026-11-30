@@ -13,38 +13,33 @@ kind: manual
 # template -- /usr/share/noctalia/assets/templates/umbriel/, registered in
 # builtin.toml as [templates.umbriel], active when theme.templates.builtin_ids
 # contains "umbriel" -- renders the live palette to
-# ~/.config/umbriel/noctalia.toml and then runs apply.sh, which branches on
-# whether ~/.config/umbriel/config.toml already exists:
+# ~/.config/umbriel/noctalia.toml and then runs apply.sh, which needs
+# ~/.config/umbriel/config.toml to exist so it can include that palette.
 #
-#   if [ ! -f "$config_file" ]; then
-#       printf '[include.optional]\n%s\n' 'files = ["noctalia.toml"]' >"$config_file"
-#       exit 0
-#   fi
+# Since noctalia v5.4.0 (noctalia-dev/noctalia 86ab912ea, 2026-10-21) a
+# missing config.toml makes apply.sh print a warning and exit 1; it writes
+# nothing. Without this seed the account keeps reaching
+# /etc/xdg/umbriel/config.toml, but the palette is never included, and noctalia
+# reports a failed hook on every theme apply. Before v5.4.0, apply.sh instead
+# CREATED a config.toml holding only the palette include. Umbriel's lookup is
+# first-match and does NOT merge across tiers, so that stub hid
+# /etc/xdg/umbriel/config.toml for good -- every krytis default (autostart,
+# keybinds, window rules, input) and upstream's packaged /usr/share default
+# went silently. That is the bug this element was written for.
 #
-# Without a seed that stub becomes the account's tier-1 config. Umbriel's
-# lookup is first-match and does NOT merge across tiers, so
-# /etc/xdg/umbriel/config.toml is never consulted again -- every krytis default
-# (general.autostart, the whole keybind port, window rules, input) is silently
-# discarded, and so is upstream's own packaged /usr/share default, because the
-# /etc/xdg overlay is what included it. The session falls back to compiled-in
-# defaults plus noctalia colours.
+# With the seed present, apply.sh preserves every user-owned entry in the
+# required include.files and adds its own to include.optional.files, which
+# umbriel applies AFTER the required list -- so the precedence comes out right
+# with no coordination between the two projects -- system config first, live
+# palette overriding it. Additive, not destructive. (noctalia <= v5.1.0
+# appended to the required list instead and relied on last-entry-wins; v5.2.0
+# moved to the optional section and migrates the old entry out. Both orders
+# are correct for krytis.)
 #
-# With the seed present, apply.sh takes its other branch: it preserves every
-# user-owned entry in the required include.files and adds its own to
-# include.optional.files, which umbriel applies AFTER the required list -- so
-# the precedence comes out right with no coordination between the two projects
-# -- system config first, live palette overriding it. Additive, not
-# destructive. (noctalia <= v5.1.0 appended to the required list instead and
-# relied on last-entry-wins; v5.2.0 moved to the optional section and migrates
-# the old entry out. Both orders are correct for krytis.)
-#
-# The v5.2.0 fix that moved noctalia's scratchpad colours to a [[window_rule]]
-# also REMOVED the accidental signal that this element is missing: under
-# v5.1.0 an unseeded account produced a config `umbriel config validate`
-# rejected, so the breakage was at least loud. It now validates cleanly while
-# silently discarding every krytis default, which is why
-# mise/tasks/umbriel-config-validate asserts this file's PRESENCE and does not
-# merely validate whatever is there.
+# mise/tasks/umbriel-config-validate asserts this file's PRESENCE, not just the
+# validity of whatever is there: an unseeded account validates cleanly. Under
+# v5.2.0-v5.3.x it validated while losing every krytis default; since v5.4.0 it
+# validates while losing only the palette.
 #
 # NOTE this is a DIFFERENT file from the tier-2 config (the niri pair, removed
 # in #1567, seeded identical content at both tiers). A copy of /etc/xdg's config.toml

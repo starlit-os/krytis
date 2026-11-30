@@ -223,23 +223,31 @@ unbound rather than approximated.
 **The load-bearing half is `config/umbriel-skel.bst`, not the fragments.**
 noctalia ships an Umbriel theme template
 (`/usr/share/noctalia/assets/templates/umbriel/`, registered in
-`builtin.toml` as `[templates.umbriel]`), and its `apply.sh` is the #490 trap
-again with a different filename:
+`builtin.toml` as `[templates.umbriel]`). It renders the palette to
+`~/.config/umbriel/noctalia.toml`, and its `apply.sh` then needs
+`~/.config/umbriel/config.toml` to exist to include it. Since noctalia v5.4.0
+(noctalia-dev/noctalia `86ab912ea`, 2026-10-21, closing
+[noctalia#4967](https://github.com/noctalia-dev/noctalia/issues/4967)) the
+missing-file branch refuses instead of writing anything:
 
 ```sh
 config_file="$config_dir/config.toml"          # ~/.config/umbriel/config.toml
 if [ ! -f "$config_file" ]; then
-    printf '[include.optional]\n%s\n' 'files = ["noctalia.toml"]' >"$config_file"
-    exit 0
+    printf 'Warning: %s is missing; add the Noctalia theme include ...' ... >&2
+    exit 1
 fi
 ```
 
-Without a seed, enabling that template creates a **tier-1** config holding only
-the palette include. Lookup is first-match, so `/etc/xdg/umbriel/` is never read
-again — every krytis default vanishes, *and so does upstream's packaged
-default*, because the tier-2 overlay is what pulled tier 3 in. The session drops
-to compiled-in defaults plus colours. With the seed present, `apply.sh` takes
-its other branch: it preserves every user-owned entry in the required
+Without a seed, then, the account keeps reaching `/etc/xdg/umbriel/` and every
+krytis default, but it never gets noctalia's colours: `noctalia.toml` is
+rendered and nothing includes it. noctalia reports a failed hook on every
+theme apply, in its log and as a transient status in its settings window if
+that is open. **Before v5.4.0 this was the #490 trap**: `apply.sh` created a
+`config.toml` holding only the palette include, umbriel's first-match lookup
+never read `/etc/xdg/umbriel/` again, and every krytis default *and*
+upstream's packaged default (pulled in by the tier-2 overlay) vanished
+silently (#982). Either way the seed is what makes the template work. With
+it present, `apply.sh` preserves every user-owned entry in the required
 `[include]` list and adds its own to the optional one, which umbriel applies
 *after* the required files — so precedence lands correctly with no
 coordination between the two projects:
@@ -418,6 +426,10 @@ accidental signal that the seed was missing**, which makes
 `config/umbriel-skel.bst` the sole thing standing between a user and a
 silently-default session. A gate that only checks validity would not catch it;
 `umbriel-config-validate` asserts the seed's *presence* for exactly this reason.
+(v5.4.0 then removed the stub altogether: an unseeded account now keeps the
+system config and loses only the palette, with a failed-hook warning. See
+the "load-bearing half" paragraph above. The presence check still matters, because the
+seed is the only way the palette reaches the session.)
 
 **Check the version against the image, not against a log line you read
 earlier.** This entry first said v5.0.1, taken from an `[app] noctalia vX`

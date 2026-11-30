@@ -80,13 +80,14 @@ for f in $FRAGMENTS; do
     fi
 done
 
-# The seed that keeps noctalia'"'"'s Umbriel theme template additive (krytis#982).
-# Without it, apply.sh writes a tier-1 config.toml holding only the palette
-# include, and every krytis default below tier 1 is silently unreachable.
+# The seed noctalia'"'"'s Umbriel theme template needs (krytis#982). Without it,
+# noctalia >= v5.4.0'"'"'s apply.sh refuses (exit 1) and the palette never reaches
+# the session; older noctalia wrote a tier-1 config.toml holding only the
+# palette include, which hid every krytis default below tier 1.
 if [ ! -f "$SKEL" ]; then
     echo "    FAIL $SKEL missing — is config/umbriel-skel.bst in"
     echo "         stacks/desktop.bst? Without it noctalia'"'"'s theme template"
-    echo "         shadows /etc/xdg/umbriel/ entirely for every new account."
+    echo "         can'"'"'t include its palette for any new account."
     status=1
 fi
 
