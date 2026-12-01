@@ -1116,18 +1116,33 @@ systemd v260 `src/login/logind-button.c`.)
 After a lid close logind installs a post handler, `button_recheck()`, that re-runs the lid
 decision after its event-loop iterations for as long as the lid is closed. It passes
 `is_edge=false`. `manager_handle_action()` (`src/login/logind-action.c`) returns early for
-`HANDLE_LOCK` when `!is_edge`. The suspend path has no such check. So, with the lid already
-shut:
+`HANDLE_LOCK` when `!is_edge`. The suspend path has no such check. A post handler only runs
+after some other event wakes logind's loop, and what wakes it decides each case. Both were
+checked on adora (#1781, 2026-11-25 to 2026-11-27):
 
-- **Unplug AC:** the recheck picks `HandleLidSwitch=suspend` and the laptop suspends, locking
-  through noctalia first.
-- **Undock or unplug the external display while still on AC:** the recheck picks
-  `HandleLidSwitchExternalPower=lock`, which is ignored on a recheck. The session stays in the
-  state it was in while docked, normally unlocked. Before #1774 this case suspended.
+- **Unplug AC, undocked: the laptop does not suspend, at least not promptly.** (Docked, the
+  lid stays ignored whatever the power source.) logind watches input,
+  graphics and DRM devices and seat tags (`manager_connect_udev()` in systemd v260
+  `src/login/logind.c`), not `power_supply`. Unplugging the charger delivers no event of its
+  own, so the recheck waits for some unrelated event to wake logind (a device change, a D-Bus
+  call). Only then does it pick `HandleLidSwitch=suspend` and suspend. Until that happens the
+  laptop stays up on battery with the lid shut, for an unbounded time. On adora logind logged
+  nothing, and did not suspend, for five minutes after the unplug. #1783 tracks the fix: a udev rule on AC going offline that suspends
+  when logind reports the lid closed and not docked.
+- **Undock, or unplug the external display, while still on AC: no lock.** The display going
+  away is a DRM event, so the recheck does run. It picks `HandleLidSwitchExternalPower=lock`,
+  which is ignored on a recheck, so the session stays as it was while docked, normally unlocked.
+  Before #1774 this case suspended. With the skel's idle rules (§ Idle suspends on battery
+  only), noctalia locks 300 s after the last input, so with the lid shut and nothing typing the
+  session stays unlocked for at most 5 min. Input from an external keyboard or mouse restarts
+  that timer, and an account with its own `[idle]` rules gets whatever they say. Open the lid, or lock first, before undocking a
+  laptop that stays on its charger.
 
-Both come from reading the source and have not been watched on hardware. The recheck only runs
-when logind's loop wakes, so it can lag the unplug. Open the lid, or lock first, before undocking
-a laptop that stays on its charger.
+**A lid close within 30 s of resume is deferred, and on AC never locks.** logind holds off lid
+handling for `HoldoffTimeoutSec` (30 s) after boot or resume (`logind-core.c`) and applies the
+lid policy in the recheck when the hold-off ends. That recheck passes `is_edge=false`, so on
+battery it still suspends, but on AC the lock is skipped as above. On adora, on AC, a close a
+few seconds after resume locked nothing.
 
 **To check the live values:**
 
@@ -1181,9 +1196,9 @@ noctalia then hides the overlay, because a `command` rule never hands off to the
 (`willLockSession` is false; `initUi` in `src/app/application_ui.cpp`). By 900 s the session has
 been locked since 300 s and the outputs off since 600 s, so the fade should never be seen. niri
 drew only the lock surface while locked (§ The last frame before sleep is what resume shows).
-This is not checked for Umbriel, and neither is whether an overlay commit can power an output
-back on. Check on hardware that an off panel stays dark through the 900 s mark on AC. A VM has
-no panel power state to watch.
+On Umbriel, an off panel stayed dark through the 900 s mark on AC (adora, 2026-11-25, #1781):
+the fade's overlay commit did not power the output back on. A VM has no panel power state to
+watch, so recheck on hardware if Umbriel's output power handling changes.
 
 **Existing accounts don't get the new rules.** The skel is copied only when an account is
 created (§ noctalia config paths — no /etc fallback), so an update leaves an
