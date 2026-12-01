@@ -4134,7 +4134,7 @@ BST validates `kind: local` paths at resolution time (before any build), so the 
 "apt:patch" = "latest"
 ```
 
-In CI, run `mise bootstrap --yes` (with `experimental: true` on the action) before any `bst` invocation, not just build jobs.
+In CI, run `mise bootstrap --yes --update --only packages,task` (with `experimental: true` on the action) before any `bst` invocation, not just build jobs. The `--only` keeps bootstrap from installing every `[tools]` entry; see [`ci-runner.md`](ci-runner.md) § CI installs only the mise tools a job runs.
 
 ## Meson Builds That Need Mesa (prepend-mesa-env Pattern)
 

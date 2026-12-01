@@ -57,6 +57,11 @@ permissions: read-all
 # without `queue: max` silently drops queued runs, not just cancels
 # in-progress ones).
 
+# A task run must not install missing [tools]: each job's Setup mise
+# step installs only what it needs (install_args).
+env:
+  MISE_TASK_RUN_AUTO_INSTALL: "false"
+
 jobs:
   bench:
     name: Cold build (${{ inputs.runner }}, ${{ inputs.phase }})
@@ -107,13 +112,20 @@ jobs:
           # renovate: datasource=github-releases depName=jdx/mise
           version: 2026.11.16
           experimental: true
+          # Only the [tools] this job runs, so an unused tool's download can't
+          # fail it; task.run_auto_install is off (env above) so `mise run`
+          # doesn't install the rest. docs/skills/ci-runner.md § CI installs only
+          # the mise tools a job runs.
+          install_args: python uv
           # Both runners this targets are persistent boxes with mise's tools
           # already on disk; the actions/cache round trip installs nothing
           # (#1127).
           cache: false
 
       - name: Install system dependencies
-        run: mise bootstrap --yes --update
+        # --only packages,task: `tools` would install all of [tools]; Setup
+        # mise already installed this job's (install_args).
+        run: mise bootstrap --yes --update --only packages,task
 
       - name: Install Python dependencies
         run: uv sync
