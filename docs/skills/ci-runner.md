@@ -1474,6 +1474,37 @@ across 8 workflows), Renovate-tracked — see [`renovate.md`](renovate.md)
   When a tool install fails there for a reason that makes no sense elsewhere,
   read the version line the action prints (`2026.9.11 linux-x64 (…)`) first.
 
+### A `Setup mise` checksum mismatch: compare the `Actual` hash with GitHub's digest before suspecting the release
+
+On 2026-12-01, `Setup mise` failed in two runs with the same `mise.lock`. Checks on
+`main` at `a461b62` ([run 46703673393](https://github.com/starlit-os/krytis/actions/runs/46703673393))
+and #1837's Vulnerability Diff ([run 46704145514](https://github.com/starlit-os/krytis/actions/runs/46704145514))
+both stopped with:
+
+```
+aqua:sharkdp/bat@0.27.0: lockfile entry for bat@0.27.0 on linux-x64 locks https://github.com/sharkdp/bat/releases/download/v0.27.0/...: Checksum mismatch
+Expected: sha256:0ac86f41…
+Actual:   sha256:24219b44…   (the other run: cea9193b…)
+```
+
+The second run also failed `fnox`'s packslip check. Three facts showed this was a
+bad download on the runner, not a re-uploaded release:
+
+- **GitHub's own digest matched the lock.**
+  `gh api repos/sharkdp/bat/releases/tags/v0.27.0 --jq '.assets[] | "\(.name) \(.digest)"'`
+  gave `0ac86f41…`, and a local download hashed the same.
+- **The `Actual` hash differed between the two runs**, and neither matched any bat
+  release asset. A tampered asset gives the same wrong hash every time.
+- **Re-running the failed jobs passed** with no change to the lock.
+
+In the `main` run, bat failed 85 ms in, too fast for a download. That suggests the
+bad file was already on the runner. The cause wasn't found.
+
+So: if the lock matches GitHub's digest and the `Actual` hash moves between runs,
+re-run the job. If the same wrong `Actual` hash appears on every run, or GitHub's
+digest no longer matches the lock, the release asset changed: stop there, because
+that is the Security Gate.
+
 ## Buildbarn CAS (Quadlet)
 
 krytis owns a Buildbarn deployment (`bb-storage` + `bb-remote-asset`) on the
