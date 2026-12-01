@@ -342,12 +342,20 @@ lsinitrd <initrd-path> | grep -E 'erofs|overlay'
 
 **`lsinitrd --unpack` drops mtimes.** Every extracted file gets the current time. To read
 the mtime that actually shipped, which is the whole value of `/usr/lib/clock-epoch` (see
-§ systemd's clock epoch must be on the initrd and the real root), extract with `cpio -m`:
+§ systemd's clock epoch must be on the initrd and the real root), extract with
+`dracut-extractinitrd`, which runs `cpio -i -m`:
 
 ```bash
-/usr/lib/dracut/skipcpio <initrd> | zstd -dc | cpio -idm --quiet usr/lib/clock-epoch
-stat -c %Y usr/lib/clock-epoch
+dracut-extractinitrd -D out <initrd> -- usr/lib/clock-epoch
+stat -c %Y out/usr/lib/clock-epoch
 ```
+
+dracut 113 (fdsdk 26.08.5) removed `/usr/lib/dracut/skipcpio`, which the
+`skipcpio | zstd -dc | cpio -idm` form needed. It also puts compressed kernel modules and
+firmware in uncompressed cpio parts ahead of the compressed one (dracut-ng `5004ba20`), and
+`dracut-extractinitrd` walks all of them. Its manpage says the interface isn't stable
+across versions, so a dracut bump can break this again: `core/initramfs.bst`'s clock-epoch
+assertion fails the build when it does.
 
 ## systemd's clock epoch must be on the initrd and the real root (#1595)
 

@@ -220,11 +220,14 @@ config:
     - |
       # The clock epoch's value is its mtime, so being present isn't enough:
       # check the mtime that actually landed (#1595). lsinitrd --unpack drops
-      # mtimes, so extract with cpio -m instead.
+      # mtimes. dracut-extractinitrd runs `cpio -i -m` when it extracts, so it
+      # keeps them, and it handles the uncompressed cpio parts dracut 113 puts
+      # ahead of the compressed one. dracut 113 (fdsdk 26.08.5) removed the
+      # /usr/lib/dracut/skipcpio this used before.
       KVER=$(find /usr/lib/modules -maxdepth 1 -mindepth 1 -type d | head -1 | xargs basename)
       IMG="%{install-root}/usr/lib/modules/${KVER}/initramfs.img"
       U=$(mktemp -d)
-      (cd "${U}" && /usr/lib/dracut/skipcpio "${IMG}" | zstd -dc | cpio -idm --quiet usr/lib/clock-epoch)
+      dracut-extractinitrd -D "${U}" "${IMG}" -- usr/lib/clock-epoch
       GOT=$(stat -c %Y "${U}/usr/lib/clock-epoch" 2>/dev/null || echo missing)
       rm -rf "${U}"
       if [ "${GOT}" != "%{clock-epoch}" ]; then
