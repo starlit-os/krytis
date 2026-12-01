@@ -396,26 +396,28 @@ The workaround is `"default": [{"type": "reject"}]` plus an explicit
 `atomic`, `containers-storage`, `dir`, `oci`, `oci-archive`, `docker-archive`,
 `tarball`. Semantically identical, "just a lot uglier" in the commit's own words.
 
-**What krytis took.** krytis inherits
+**What krytis took, up to fdsdk 26.08.4.** krytis inherited
 `/etc/containers/{policy.json,registries.conf,registries.conf.d/000-shortnames.conf,registries.d/default.yaml}`
 from `components/containers-common.bst` (`files/fakecap-manifest.tsv`). Only `policy.json`
-shadows anything, so only it is deleted. `registries.d` is merged from `/usr/share` and
-`/etc` rather than overridden, and `registries.conf` plays no part in signature checks, so
-neither is moved.
+shadowed anything, so an integration command deleted only it. `registries.d` is merged from
+`/usr/share` and `/etc` rather than overridden, and `registries.conf` plays no part in
+signature checks, so neither was moved. The old design's sketch, an element writing into
+`/etc/containers`, would have landed on paths fdsdk owned. That is the wrong destination
+per point 1.
 
-**fdsdk 26.08.5 moved all four files to `/usr/share/containers`** and leaves only empty
-`networks`, `systemd`, `registries.conf.d` and `registries.d` directories in
-`/etc/containers`. Its accept-all `policy.json` now lands on the same path as krytis's.
-That fails the build in two ways, one after the other: bst refuses to stage the two
-copies over each other (`Non-whitelisted overlaps detected` on
-`/usr/share/containers/policy.json`, first hit when staging `core/initramfs.bst`), and
-the plain `rm /etc/containers/policy.json` integration command would then fail on a
-missing file. The plain `rm` was deliberate, so that this move would be noticed. The
-element now lists the path in `public: bst: overlap-whitelist:` and has no integration
-command. It depends on `containers-common`, so it stages after it and its copy wins.
-If fdsdk's copy ever won, `sigpolicy-check` would fail on the `insecureAcceptAnything`
-default. Its `shadowed` check still guards `/etc`, which is still searched first. The old design's sketch, an element writing into `/etc/containers`, would
-have landed on paths fdsdk already owns. That is the wrong destination per point 1.
+**Since fdsdk 26.08.5, the overlap-whitelist.** fdsdk 26.08.5 moved all four files to
+`/usr/share/containers` and leaves only empty `networks`, `systemd`, `registries.conf.d`
+and `registries.d` directories in `/etc/containers`. Its accept-all `policy.json` now
+lands on the same path as krytis's. That failed the build in two ways, one after the
+other: bst refused to stage the two copies over each other (`Non-whitelisted overlaps
+detected` on `/usr/share/containers/policy.json`, first hit when staging
+`core/initramfs.bst`), and the plain `rm /etc/containers/policy.json` integration command
+would then have failed on a missing file. The plain `rm` was deliberate, so that this move
+would be noticed. `config/container-sigpolicy.bst` now lists the path in
+`public: bst: overlap-whitelist:` and has no integration command. It depends on
+`containers-common`, so it stages after it and its copy wins. If fdsdk's copy ever won,
+`sigpolicy-check` would fail on the `insecureAcceptAnything` default. Its `shadowed` check
+still guards `/etc`, which is still searched first.
 
 Point 3 is the one thing the design already got right: it uses
 `"default": [{"type": "reject"}]`. What is missing is *why* that is mandatory rather than
