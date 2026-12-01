@@ -2370,6 +2370,8 @@ When two packages each install a `/usr/share/dbus-1/services/*.service` file wit
 
 The fix is to delete the losing package's activation file in its element's `install-commands` (`(>):`) instead of hoping for a particular order. That covers activation only. A process that calls `g_bus_own_name` without `DO_NOT_QUEUE` still queues for the name and takes it whenever the name has no owner. Luciole's normal windows do this, so a Luciole started by hand owns `FileManager1` while it runs if Nautilus wasn't already running.
 
+When switching the default file manager, verify the directory MIME default, FileManager1 cold activation and runtime ownership, and portal FileChooser independently. Portal OpenDirectory can use FileManager1 to reveal an item. A single activation file controls cold start, and either installed app can still claim the name when launched directly. The trial and rollback procedure is in [the Luciole default plan](../plans/2026-12-01-luciole-default-trial.md).
+
 To find duplicates on a booted image:
 
 ```shell
