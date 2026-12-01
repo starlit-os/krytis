@@ -26,6 +26,9 @@ depends:
   # the live ISO autologins into it. See docs/skills/desktop.md's Umbriel
   # section.
   - desktop/umbriel.bst
+  # fdsdk 26.08.5's libseat ships seatd.service and preset-all would enable
+  # it; Umbriel and greetd use logind, so it's disabled. See the element.
+  - config/seatd-disable.bst
 
   # ── Shell ───────────────────────────────────────────────────────────────
   - desktop/noctalia.bst

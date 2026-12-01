@@ -108,6 +108,7 @@ element does, its row's text is a review question.
 | `config/greetd-config.bst` | greetd PAM config, `greetd.toml`, sysusers and tmpfiles for the noctalia-greeter login stack. |
 | `config/greeter-config-seed.bst` | First-boot seed of `/var/lib/noctalia-greeter/greeter.toml`, and of `sync.toml` to preselect Umbriel where no session is saved (#1566). |
 | `desktop/umbriel.bst` | Umbriel, the Wayland compositor: default since #1566, the only one since #1567 (added opt-in in #774). |
+| `config/seatd-disable.bst` | Ships a `disable seatd.service` preset: fdsdk 26.08.5's libseat installs seatd, but Umbriel and greetd use logind and krytis has no `seat` group. |
 | `desktop/noctalia.bst` | noctalia shell, upstream releases with one krytis patch. |
 | `config/noctalia-service.bst` | Runs noctalia as a user service in `session.slice`, out of systemd-oomd's reach (#1253). |
 | `config/battery-power-profile-hook.bst` | Battery/AC power-profile switch script for noctalia's hooks. Opt-in. |
