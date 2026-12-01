@@ -1065,11 +1065,19 @@ mise ERROR  deps is experimental. Enable it with `mise settings experimental=tru
 Add to every job that invokes mise tasks:
 
 ```yaml
-- uses: jdx/mise-action@... # v4.2.0
+env:                                  # workflow level
+  MISE_TASK_RUN_AUTO_INSTALL: "false"
+...
+- uses: jdx/mise-action@... # v5.4.0
   with:
     experimental: true
-- run: mise bootstrap --yes --update
+    install_args: python uv           # only the [tools] this job runs
+- run: mise bootstrap --yes --update --only packages,task
 ```
+
+`install_args`, the `MISE_TASK_RUN_AUTO_INSTALL` switch and `--only packages,task` belong
+together: without the switch or the `--only`, mise installs every `[tools]` entry anyway. See
+[`ci-runner.md`](ci-runner.md) § CI installs only the mise tools a job runs.
 
 ### In CI, always pass `--update`
 
