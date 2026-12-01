@@ -34,6 +34,9 @@
   // Not automerged: the "lockFileMaintenance" update type is absent from the
   // automerge rule below, and the refresh can also move buildstream and its
   // plugins (">=" floors in pyproject.toml), which stay a human call.
+  // minimumReleaseAge does not reach it: Renovate runs a plain
+  // `uv lock --upgrade`. The 24h cutoff comes from pyproject.toml's
+  // `[tool.uv] exclude-newer = "1 day"` instead, which uv applies to every lock.
   "pep621": {
     "lockFileMaintenance": {
       "enabled": true,

@@ -19,3 +19,10 @@ dependencies = [
   # Bump deliberately; re-verify `mise run sbom` after any bump.
   "buildstream-sbom @ git+https://gitlab.com/BuildStream/buildstream-sbom.git@0706fec3bedf6f73bd9d2fed32c2aed585feef8d",
 ]
+
+[tool.uv]
+# Only resolve releases at least a day old, matching Renovate's top-level
+# minimumReleaseAge. Renovate's weekly lockFileMaintenance runs a plain
+# `uv lock --upgrade`, which would otherwise pick any transitive release
+# minutes after it is published. See docs/skills/renovate.md § pep621, not uv.
+exclude-newer = "1 day"
