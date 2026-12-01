@@ -1120,17 +1120,21 @@ decision after its event-loop iterations for as long as the lid is closed. It pa
 after some other event wakes logind's loop, and what wakes it decides each case. Both were
 checked on adora (#1781, 2026-11-25 to 2026-11-27):
 
-- **Unplug AC: the laptop does not suspend.** logind watches input, graphics and DRM devices
-  and seat tags (`manager_connect_udev()` in systemd v260 `src/login/logind.c`), not
-  `power_supply`. Unplugging the charger therefore delivers no event, the recheck never runs,
-  and the laptop stays up on battery with the lid shut. On adora logind logged nothing for five
-  minutes after the unplug. #1783 tracks the fix: a udev rule on AC going offline that suspends
+- **Unplug AC: the laptop does not suspend, at least not promptly.** logind watches input,
+  graphics and DRM devices and seat tags (`manager_connect_udev()` in systemd v260
+  `src/login/logind.c`), not `power_supply`. Unplugging the charger delivers no event of its
+  own, so the recheck waits for some unrelated event to wake logind (a device change, a D-Bus
+  call). Only then does it pick `HandleLidSwitch=suspend` and suspend. Until that happens the
+  laptop stays up on battery with the lid shut, for an unbounded time. On adora logind logged
+  nothing, and did not suspend, for five minutes after the unplug. #1783 tracks the fix: a udev rule on AC going offline that suspends
   when logind reports the lid closed and not docked.
 - **Undock, or unplug the external display, while still on AC: no lock.** The display going
   away is a DRM event, so the recheck does run. It picks `HandleLidSwitchExternalPower=lock`,
   which is ignored on a recheck, so the session stays as it was while docked, normally unlocked.
-  Before #1774 this case suspended. noctalia's idle lock still fires 300 s after the last input,
-  so the unlocked window is at most 5 min. Open the lid, or lock first, before undocking a
+  Before #1774 this case suspended. With the skel's idle rules (§ Idle suspends on battery
+  only), noctalia locks 300 s after the last input, so with the lid shut and nothing typing the
+  session stays unlocked for at most 5 min. Input from an external keyboard or mouse restarts
+  that timer, and an account with its own `[idle]` rules gets whatever they say. Open the lid, or lock first, before undocking a
   laptop that stays on its charger.
 
 **A lid close within 30 s of resume is ignored.** logind holds off lid handling for

@@ -13,8 +13,9 @@
 # laptop on AC still ignores the lid. While the lid stays shut logind
 # re-evaluates (button_recheck()), but only after another event wakes it, and
 # `lock` is skipped on a recheck. So undocking on AC with the lid shut leaves
-# the session as it was, and unplugging AC with the lid shut does NOT suspend:
-# logind does not watch power_supply, so nothing triggers the recheck (#1783).
+# the session as it was, and unplugging AC with the lid shut does NOT suspend
+# promptly: logind does not watch power_supply, so the recheck waits for some
+# unrelated event to wake it (#1783).
 # Both seen on hardware in #1781. See docs/skills/desktop.md § Lid policy per
 # power source.
 #
