@@ -32,7 +32,7 @@ the #1386 error on the unfixed config.
 | Manager | Files | Auto-merge |
 |---|---|---|
 | `github-actions` | `.github/workflows/*.yml` | digest/pin/patch/minor |
-| `pep621` | `pyproject.toml` (+ `uv.lock`) | patch/minor, except the packages listed below |
+| `pep621` | `pyproject.toml` (+ `uv.lock`; weekly `lockFileMaintenance` re-resolves transitive deps) | patch/minor, except the packages listed below; lock maintenance never |
 | `mise` | `mise.toml` `[tools]` (+ `mise.lock`) | digest/pin/patch/minor |
 | `custom.regex` | `RUNNER_VERSION` in `mise.toml` and `Containerfile.runner`; the `version:` pin on every `jdx/mise-action` step | patch/minor |
 
@@ -78,7 +78,16 @@ Subjects are derived from the config's own `matchPackageNames`, `matchDepNames` 
 
 ## `pep621`, not `uv`
 
-There is no `uv` manager — `docs.renovatebot.com/modules/manager/uv/` is a 404. `pep621` owns `pyproject.toml` for pdm/uv/hatch/pixi projects alike and refreshes `uv.lock` by shelling out to `uv lock` when it changes a dependency, so lockfile and manifest stay in step without `lockFileMaintenance`.
+There is no `uv` manager — `docs.renovatebot.com/modules/manager/uv/` is a 404. `pep621` owns `pyproject.toml` for pdm/uv/hatch/pixi projects alike and refreshes `uv.lock` by shelling out to `uv lock` when it changes a dependency, so the *direct* dependencies in the lockfile and manifest stay in step.
+
+**Transitive dependencies in `uv.lock` never move without `lockFileMaintenance`.** A pep621 bump re-locks only the package it bumps, and nothing in `pyproject.toml` names `certifi`, `urllib3`, `idna` and the like (they arrive via `requests`). `certifi` sat on 2026.6.17, with the emSign roots whose intermediate keys were compromised (GHSA-6q48-6c7w-9gw2), until Codacy's Trivy scan of `uv.lock` flagged it on 2026-12-01. The fix is a weekly `lockFileMaintenance` (`uv lock --upgrade`). Three details of the config matter:
+
+- **It is scoped under `"pep621": {…}`, not top level.** The `mise` manager also has `supportsLockFileMaintenance = true` (in the Renovate image, `dist/modules/manager/mise/index.js`), so a top-level setting would start re-resolving `mise.lock` too.
+- **It never automerges.** The update type is `lockFileMaintenance`, which the blanket automerge rule's `matchUpdateTypes` does not list. That matters because `uv lock --upgrade` also moves the `>=` floors: `buildstream` and its plugins, which have their own human-only rule. The PR body carries a note saying so.
+- **`minimumReleaseAge` doesn't apply to it; uv's `exclude-newer` does.** For lock maintenance, Renovate's uv processor runs a plain `uv lock --upgrade` (`dist/modules/manager/pep621/processors/uv.js` in the image), so nothing stops a transitive release published minutes earlier from landing. `pyproject.toml` sets `[tool.uv] exclude-newer = "1 day"`, a relative window that uv ≥ 0.13 accepts. uv records it in `uv.lock` as `[options] exclude-newer-span = "P1D"` and applies it to every `uv lock`, by hand or by Renovate. Codacy's AI reviewer caught the gap on #1836.
+- **`--dry-run` doesn't show what the maintenance branch contains.** It logs only `branch=renovate/lock-file-maintenance`. To fix one package by hand, run `uv lock --upgrade-package <name>`.
+
+**Advisory PRs come from `osvVulnerabilityAlerts`, with the 24h cooldown put back.** `pep621` can fix a transitive `uv.lock` dep from an advisory (`supportsTransitiveRemediation` in the same file), which catches a fix within the day instead of at the next weekly run. GitHub's own alerts are enabled on the repo (`gh api repos/starlit-os/krytis/vulnerability-alerts` returns 204) but never flagged `certifi`, so osv.dev is the source that adds coverage. The option is experimental in Renovate ([renovatebot/renovate#20542](https://github.com/renovatebot/renovate/issues/20542)). **Renovate's `vulnerabilityAlerts` default sets `minimumReleaseAge: null`**: read it in the image's `dist/config/options/index.js`. That silently overrides the top-level `"1 day"` for every advisory PR, at exactly the moment a hijacked "fix" release would be pushed. `"vulnerabilityAlerts": {"minimumReleaseAge": "1 day"}` restores the cooldown. Renovate merges the object key by key (`mergeable: true`), so the other defaults stay: the `[SECURITY]` suffix, immediate PR creation and the lowest fixed version. Automerge then follows the normal rules, including the click/dulwich/buildstream holds.
 
 Two extraction behaviours that need explicit rules:
 
