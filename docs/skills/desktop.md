@@ -1120,7 +1120,8 @@ decision after its event-loop iterations for as long as the lid is closed. It pa
 after some other event wakes logind's loop, and what wakes it decides each case. Both were
 checked on adora (#1781, 2026-11-25 to 2026-11-27):
 
-- **Unplug AC: the laptop does not suspend, at least not promptly.** logind watches input,
+- **Unplug AC, undocked: the laptop does not suspend, at least not promptly.** (Docked, the
+  lid stays ignored whatever the power source.) logind watches input,
   graphics and DRM devices and seat tags (`manager_connect_udev()` in systemd v260
   `src/login/logind.c`), not `power_supply`. Unplugging the charger delivers no event of its
   own, so the recheck waits for some unrelated event to wake logind (a device change, a D-Bus
@@ -1137,10 +1138,11 @@ checked on adora (#1781, 2026-11-25 to 2026-11-27):
   that timer, and an account with its own `[idle]` rules gets whatever they say. Open the lid, or lock first, before undocking a
   laptop that stays on its charger.
 
-**A lid close within 30 s of resume is ignored.** logind holds off lid handling for
-`HoldoffTimeoutSec` (30 s) after boot or resume (`logind-core.c`). The recheck when the
-hold-off ends passes `is_edge=false`, so on AC the lock is skipped as above. On adora a close
-a few seconds after resume locked nothing.
+**A lid close within 30 s of resume is deferred, and on AC never locks.** logind holds off lid
+handling for `HoldoffTimeoutSec` (30 s) after boot or resume (`logind-core.c`) and applies the
+lid policy in the recheck when the hold-off ends. That recheck passes `is_edge=false`, so on
+battery it still suspends, but on AC the lock is skipped as above. On adora, on AC, a close a
+few seconds after resume locked nothing.
 
 **To check the live values:**
 
