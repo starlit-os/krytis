@@ -142,6 +142,36 @@ Likely causes, in order, and what to check:
    `gh workflow run cache-warm.yml --ref <branch>`. A bare `gh workflow run cache-warm.yml`
    warms `main` again and leaves the branch's toolchain missing. On 2026-10-31 the
    26.08.2 → 26.08.4 bump (#1211/#1222) found 65 of 67 toolchain artifacts unpullable.
+   The user may prefer to build it locally instead: for the 26.08.5 bump (#1819,
+   2026-11-30) the owner chose `mise run build --push` on melog ("melog is faster than
+   the VPS"). That full cold build took about 5h30m and left the toolchain in bow, so the
+   PR's CI and the publish build pulled it.
+
+**Building a cold toolchain locally: drop freedesktop-sdk's cache, then check what CI
+needs.** Two things the 26.08.5 build on melog hit:
+
+- **`cache.freedesktop-sdk.io` can stall and then kill the build.** freedesktop-sdk's
+  `project.conf` recommends it, so it is asked before the upstream URL for every source
+  and artifact bow doesn't hold. With `x86_64_v3` its artifacts mostly don't match, and
+  where its index does hit, the blob download can hang for five minutes until gRPC
+  status 4. That turns a fetch failure fatal (`ci-runner.md` § Freedesktop SDK remote
+  cache errors). Drop it for the run with `override-project-caches: true` under both
+  `artifacts:` and `source-caches:`, as `bench-cold-build.yml` does. Without
+  `--config`, `mise/tasks/bst` layers its bow overlay over the user's default config
+  (`scripts/bst-merge-user-config.py`, which reads `$XDG_CONFIG_HOME/buildstream2.conf`
+  first). So scope the override to one run by pointing `XDG_CONFIG_HOME` at a scratch
+  directory holding that `buildstream2.conf`, plus symlinks to everything else in
+  `~/.config` so mise and fnox still find theirs. bst then prints `layered over
+  <dir>/buildstream2.conf`, and the log shows no `cache.freedesktop-sdk.io` line. Don't
+  edit the user's own config for this. It is shared with every other build on the
+  machine.
+- **A local image build doesn't push every toolchain element CI checks.** Afterwards,
+  the PR's `Build changed elements` still failed its toolchain gate on
+  `freedesktop-sdk.bst:bootstrap/build/rsync.bst (not in index)`. The image build never
+  needed that element, so it was neither in the local cache nor in bow. After a local cold
+  build, run `mise run toolchain-cache-check --push`, and build whatever it lists with
+  `mise run bst --push build <element>`. `--repair` can't help
+  there: it restores index entries from the local cache, and the artifact isn't local.
 
 How to spot it:
 

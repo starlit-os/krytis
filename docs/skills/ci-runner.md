@@ -1226,6 +1226,16 @@ OutOfSpaceException: Insufficient storage quota
 
 This is a server-side error on their infrastructure — their CAS is full. BST logs it as `WARNING`/`FAILURE` for the cache pull but falls back to fetching sources from upstream and building locally. The build continues; it's just slower. No action needed on our side.
 
+**A blob timeout on a *source* pull is fatal, not a fallback.** Seen on melog on
+2026-11-30, building the fdsdk 26.08.5 bump (#1819) with `--push`: the index lookup on
+`cache.freedesktop-sdk.io:11001` hit, then the blob download sat until gRPC status 4
+(`Failed to download blob <digest>: 4`, five minutes each). On an *artifact* pull bst
+gave up and built the element. On a *source* pull (`Failed to pull source: Failed to
+download blob …`, `bootstrap/gawk.bst` and `bootstrap/glibc.bst`) the fetch failed
+outright, with no fallback to the upstream URL. The build stopped after 58 minutes without
+compiling anything (`Fetch Queue: … failed 2`). Rerunning with that cache dropped fixed
+it, as `mise.md` § Standard build workflow describes (`override-project-caches`).
+
 ### Publish refuses a cold bow cache
 
 `publish.yml` builds on Blacksmith with `mise run build --pull` and is only cheap
