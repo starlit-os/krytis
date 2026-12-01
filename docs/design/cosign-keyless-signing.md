@@ -205,8 +205,10 @@ Built as `elements/config/container-sigpolicy.bst`. Three things differ from the
 
 - The files go under `/usr/share` (`/usr/share/containers/policy.json`,
   `/usr/share/containers/registries.d/krytis.yaml`, `/usr/share/pki/containers/krytis.pub`),
-  and fdsdk's accept-all `/etc/containers/policy.json` is deleted, because `/etc` is searched
-  first. Existing hosts lose their copy through the `/etc` merge on upgrade (observed).
+  and fdsdk's accept-all `/etc/containers/policy.json` was deleted, because `/etc` is searched
+  first. Existing hosts lose their copy through the `/etc` merge on upgrade (observed). Since
+  fdsdk 26.08.5 that copy ships at `/usr/share/containers/policy.json` instead, and the
+  element overwrites it (`docs/skills/signing.md` § Where a `policy.json` has to live).
 - Every transport is listed with `insecureAcceptAnything`, not only the krytis scope.
 - **There is no adoption path.** bootc's composefs backend applies the policy on every
   pull; `--enforce-container-sigpolicy` is an ostree-path flag. The `bootc switch` below is

@@ -92,7 +92,7 @@ element does, its row's text is a review question.
 | `config/secureboot-loader-conf.bst` | First-boot oneshot that makes systemd-boot auto-enroll secure-boot keys on real hardware. |
 | `config/pcrlock-policy-mask.bst` | Masks `systemd-pcrlock-make-policy.service`, whose TPM NV-index policy goes stale on the first firmware update and fails every measured-UKI boot (#1584). |
 | `config/sysupdate-timer-mask.bst` | Masks the `systemd-sysupdate-update` and `-reboot` timers. bootc does the updates and no `sysupdate.d` transfers ship, so the reboot unit failed on every run (#1794). |
-| `config/container-sigpolicy.bst` | Container signature policy: `bootc` refuses `ghcr.io/starlit-os/krytis` images without the static-key signature (#418). Replaces fdsdk's accept-all `/etc/containers/policy.json`. |
+| `config/container-sigpolicy.bst` | Container signature policy: `bootc` refuses `ghcr.io/starlit-os/krytis` images without the static-key signature (#418). Overwrites fdsdk's accept-all `/usr/share/containers/policy.json` (`/etc` before fdsdk 26.08.5). |
 
 #### `stacks/codecs.bst`
 
@@ -108,6 +108,7 @@ element does, its row's text is a review question.
 | `config/greetd-config.bst` | greetd PAM config, `greetd.toml`, sysusers and tmpfiles for the noctalia-greeter login stack. |
 | `config/greeter-config-seed.bst` | First-boot seed of `/var/lib/noctalia-greeter/greeter.toml`, and of `sync.toml` to preselect Umbriel where no session is saved (#1566). |
 | `desktop/umbriel.bst` | Umbriel, the Wayland compositor: default since #1566, the only one since #1567 (added opt-in in #774). |
+| `config/seatd-disable.bst` | Ships a `disable seatd.service` preset: fdsdk 26.08.5's libseat installs seatd, but Umbriel and greetd use logind and krytis has no `seat` group. |
 | `desktop/noctalia.bst` | noctalia shell, upstream releases with one krytis patch. |
 | `config/noctalia-service.bst` | Runs noctalia as a user service in `session.slice`, out of systemd-oomd's reach (#1253). |
 | `config/battery-power-profile-hook.bst` | Battery/AC power-profile switch script for noctalia's hooks. Opt-in. |
@@ -218,7 +219,6 @@ element does, its row's text is a review question.
 | `overrides/btrfs-progs.bst` | `freedesktop-sdk.bst:components/btrfs-progs.bst` | Patched so `mkfs.btrfs` erases old signatures, such as LUKS headers, on a disk that ignores TRIM (#1294). |
 | `overrides/libdecor.bst` | `freedesktop-sdk.bst:components/libdecor.bst` | Built without its GTK3 plugin (#1075). |
 | `overrides/plymouth.bst` | `freedesktop-sdk.bst:components/plymouth.bst` | Built without its GTK3 X11 renderer (#1035). |
-| `overrides/python3-pil.bst` | `freedesktop-sdk.bst:components/python3-pil.bst` | Pillow 13.0.0, one release ahead of the junction, for a Critical JPEG decoder overflow (GHSA-8g5g-8vmr-9782). |
 | `core/openssh.bst` | `freedesktop-sdk.bst:components/openssh.bst` | Config under `/etc/ssh/` with an `Include` for drop-ins (#408). |
 | `desktop/mesa-all-codecs.bst` | `freedesktop-sdk.bst:extensions/mesa/mesa.bst` | Mesa built with `video_codecs: all`. |
 | `overrides/libportal.bst` | `gnome-build-meta.bst:sdk/libportal.bst` | Built without its GTK3 backend (#1074). |

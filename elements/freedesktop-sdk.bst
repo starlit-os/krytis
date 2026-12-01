@@ -9,7 +9,7 @@ sources:
   - '*rc*'
   - '*alpha*'
   - '*beta*'
-  ref: freedesktop-sdk-26.08.4-0-g114ae909ec9881958bd507c8b4414aa33f758d2b
+  ref: freedesktop-sdk-26.08.5-0-g0687f326122e0389527917335a88d2098530135c
 
 config:
   options:
@@ -75,8 +75,5 @@ config:
     # renderers/x11.so it builds; drm.so and frame-buffer.so are unchanged. On the
     # boot path (initramfs). Drift and exit condition: `mise run gtk3-mirror-check`.
     components/plymouth.bst: overrides/plymouth.bst
-    # Pillow 13.0.0 ahead of the junction for GHSA-8g5g-8vmr-9782 (Critical,
-    # JPEG decoder heap overflow). Drift and exit condition: `mise run python3-pil-check`.
-    components/python3-pil.bst: overrides/python3-pil.bst
     components/openssh.bst: core/openssh.bst
     extensions/mesa/mesa.bst: desktop/mesa-all-codecs.bst

@@ -399,8 +399,8 @@ the fix is a version bump, never a `.grype.yaml` rule. What worked:
   had to be regenerated for 13.0.0, so the junction's copy would not have applied. The
   layout matches fdsdk's, so `path: patches/<name>/…` is the same string in both, and
   only the `freedesktop-sdk.bst:` prefixes differ.
-- **Gate the exit, not just drift.** `mise run python3-pil-check` diffs everything
-  except `ref:`. It also fails once the junction's
+- **Gate the exit, not just drift.** The `python3-pil-check` task diffed everything
+  except `ref:`. It also failed once the junction's
   version reaches the held one. Without that, the override would quietly pin Pillow
   *behind* the next fdsdk bump.
 - **Re-pin the version-pinned rules for that package in the same PR.** The bump made
@@ -417,6 +417,19 @@ A new `overrides:` entry also needs its row in `docs/design/image-inventory.md`:
 `mise run image-inventory --write`, then fill in the empty description cell. CI's
 `image-inventory --check` fails until that's done, and none of the other checks above
 notice the missing row.
+
+**How it ended.** The exit fired on the next junction point release: fdsdk 26.08.5
+(#1819) ships Pillow 13.0.0, and `python3-pil-check` failed with "delete" against the
+bump branch before anyone looked. Upstream's 13.0.0 element dropped the
+`drop-pybind.patch` mirrored here and build-depends on `components/python3-bind11.bst`
+instead, so the junction element is not the mirror minus a `ref:`. Removal took the
+element, its patch directory, the task, the `overrides:` line, the `update-path-check`
+`DERIVED` entry, the rows in `carried-patches.md`, `image-inventory.md` and
+`upstream-ai-policies.md`, and a rename of the element's rows in
+`files/fakecap-manifest.tsv` to `components/python3-pil.bst` (path column included:
+debug-source paths carry the element name). The version-pinned `.grype.yaml` rules stay,
+since the version did not move. Run the cleanup on top of the bump branch, so its
+CI builds against the junction that makes the override redundant.
 
 ### `--fail-on` / severity gating
 

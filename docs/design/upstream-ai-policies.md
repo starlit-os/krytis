@@ -1,6 +1,6 @@
 # Upstream AI-contribution policies
 
-Status: **current as of 2026-11-04**. For every upstream project krytis is holding
+Status: **current as of 2026-11-30**. For every upstream project krytis is holding
 something against, this file records whether that project has written rules about
 AI/LLM-assisted contributions, and what they say. `mise run upstream-policy-check`
 fails when the set of rows and the set of upstreams disagree.
@@ -47,7 +47,7 @@ carry. Other text in Stake is free. **AI policy**: exactly `Yes`, `Partial` or `
 |---|---|---|---|---|
 | vim | `github.com/vim/vim` | Own patch `elements/overrides/vim.bst` (krytis policy, not upstreamable). | Yes | Disclose AI use. An **`Assisted-by: <tool>` trailer is required**. The PR template has "AI involvement is disclosed" / "No AI was used" boxes. No ban. |
 | greetd | `git.sr.ht/~kennylevinsen/greetd`, `github.com/kennylevinsen/greetd` (mirror) | Vuln-remediation patches `elements/desktop/greetd.bst`. | Partial | No project rule. **SourceHut's ToS bans LLM-written or LLM-assisted code, tickets and emails** on the platform. Patches go to `greetd-devel@lists.sr.ht`. |
-| freedesktop-sdk | `gitlab.com/freedesktop-sdk/freedesktop-sdk` | Junction. `elements/overrides/vim.bst`, `elements/overrides/btrfs-progs.bst` and `elements/overrides/python3-pil.bst` mirror its elements; the last also vendors fdsdk's own `patches/python3-pil/drop-pybind.patch` from freedesktop-sdk!35059. `elements/core/efitools.bst` keeps two of its dropped patches. | No | Nothing in the repo, wiki or the freedesktop.org CoC. Commit subjects are capitalised, imperative, ≤ 50 characters. |
+| freedesktop-sdk | `gitlab.com/freedesktop-sdk/freedesktop-sdk` | Junction. `elements/overrides/vim.bst` and `elements/overrides/btrfs-progs.bst` mirror its elements. `elements/core/efitools.bst` keeps two of its dropped patches. | No | Nothing in the repo, wiki or the freedesktop.org CoC. Commit subjects are capitalised, imperative, ≤ 50 characters. |
 | efitools | `git.kernel.org/pub/scm/linux/kernel/git/jejb/efitools.git` | Patches `elements/core/efitools.bst`. | No | Nothing in the tree. Patches go to `sbsigntools@groups.io`, kernel-style with `Signed-off-by` [INFERENCE]. |
 | btrfs-progs | `git.kernel.org/pub/scm/linux/kernel/git/kdave/btrfs-progs.git`, `github.com/kdave/btrfs-progs` (issues, PRs) | Own patch `elements/overrides/btrfs-progs.bst` (#1302). Bug report kdave/btrfs-progs#1198 (open as of 2026-11-04). Its fix kdave/btrfs-progs#1199 was closed unmerged on 2026-11-02 in favour of the maintainer's kdave/btrfs-progs#1200 (open as of 2026-11-15). | No | Nothing in the tree. Patches go to linux-btrfs@vger.kernel.org or as GitHub PRs, and it cites the kernel's DCO. Its own commits carry `Assisted-by: LLM (<role>)` trailers. The kernel's policy (no agent `Signed-off-by`; it dropped `Assisted-by` on 2026-10-14) is context. |
 | ananicy-cpp | `gitlab.com/ananicy-cpp/ananicy-cpp` | Backport `elements/desktop/ananicy-cpp.bst`. | No | No contributor docs at all. |

@@ -54,6 +54,7 @@ The merge runs at *finalize* time (shutdown, or `bootc upgrade --apply`), not at
 `systemctl preset-all` enables every unit that has an `[Install]` section and that no preset rule matches (systemd v262.2 `src/shared/install.c` falls back to enable). A wildcard such as `disable systemd-journal-remote.*` counts as a match, so check the globs too before concluding a unit is covered. That is how the image's own `/etc/systemd/system/timers.target.wants/` came to link `systemd-sysupdate-update.timer` and `systemd-sysupdate-reboot.timer` (symlinks dated 2011-11-11, the build epoch). krytis updates through bootc and ships no `sysupdate.d` transfers, so `systemd-sysupdate-reboot.service` exited 1 with `No transfer definitions found.` every time its timer fired, and left adora `degraded` (30 failures from 2026-09-07 to 2026-11-26). It surfaced only when #1713 checked `systemctl is-system-running` on hardware.
 
 - **Fix an unwanted unit like this with a mask in `/etc`** (`config/sysupdate-timer-mask.bst`, like `config/networkd-mask.bst`). A `disable` preset applied at image build would also work on unmodified installs: it drops the wants symlink from the new image's `/etc`, the old symlink is pristine image content, and bootc carries that removal onto the install (§ `/etc` changes DO reach existing deployments on `bootc upgrade`). It misses any wants symlink a machine has changed or re-created locally, because the merge keeps that. The mask covers both cases: it reaches every install through the same merge, and a wants symlink that survives points at a masked unit and pulls in nothing.
+- **A junction bump can add one.** fdsdk 26.08.5's `components/libseat.bst` started building the seatd server and installing `seatd.service` (`WantedBy=multi-user.target`, no preset; fdsdk enables it only in its own `vm/config/seatd.bst`). preset-all enabled it, it failed on the missing `seat` group, and boot-test's `is-system-running` check reported `degraded`. `krytis-boot-probe.service` failed in the same run, most likely as a knock-on of the degraded state. `config/seatd-disable.bst` uses a `disable` preset, not a mask: the mask exists to defeat wants symlinks an install has re-created locally, and no install had ever had seatd. To catch the next one before booting, list the enabled units offline and diff the list between the old and new image: `podman run --rm <image> systemctl list-unit-files --state=enabled --no-legend` works inside the container (on 2026-12-01 it listed `seatd.service enabled` among 111 units).
 - **Find candidates on a live machine** with `systemctl list-unit-files --state=enabled` and look for units with nothing to do. `systemctl --failed` shows only the ones that fail. `systemd-sysupdate-update.service` exits 0 on the same empty config, so it never shows up there.
 - **`boot-test` can't see a failure that comes from a timer.** The reboot timer fires at a calendar time, long after the VM has shut down. So `mise/tasks/boot-test` checks that both timers are `masked` instead of waiting for them to fail.
 
@@ -342,12 +343,20 @@ lsinitrd <initrd-path> | grep -E 'erofs|overlay'
 
 **`lsinitrd --unpack` drops mtimes.** Every extracted file gets the current time. To read
 the mtime that actually shipped, which is the whole value of `/usr/lib/clock-epoch` (see
-§ systemd's clock epoch must be on the initrd and the real root), extract with `cpio -m`:
+§ systemd's clock epoch must be on the initrd and the real root), extract with
+`dracut-extractinitrd`, which runs `cpio -i -m`:
 
 ```bash
-/usr/lib/dracut/skipcpio <initrd> | zstd -dc | cpio -idm --quiet usr/lib/clock-epoch
-stat -c %Y usr/lib/clock-epoch
+dracut-extractinitrd -D out <initrd> -- usr/lib/clock-epoch
+stat -c %Y out/usr/lib/clock-epoch
 ```
+
+dracut 113 (fdsdk 26.08.5) removed `/usr/lib/dracut/skipcpio`, which the
+`skipcpio | zstd -dc | cpio -idm` form needed. It also puts compressed kernel modules and
+firmware in uncompressed cpio parts ahead of the compressed one (dracut-ng `5004ba20`), and
+`dracut-extractinitrd` walks all of them. Its manpage says the interface isn't stable
+across versions, so a dracut bump can break this again: `core/initramfs.bst`'s clock-epoch
+assertion fails the build when it does.
 
 ## systemd's clock epoch must be on the initrd and the real root (#1595)
 

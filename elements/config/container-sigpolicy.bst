@@ -9,8 +9,13 @@
 #     state, and the image's skopeo 1.24.1 reads /usr/share/containers/policy.json
 #     and /usr/share/containers/registries.d/ (measured, signing.md).
 #   - freedesktop-sdk's components/containers-common.bst ships an accept-all
-#     /etc/containers/policy.json, and /etc is searched first. The integration
-#     command below deletes it, or this policy is silently never read.
+#     policy.json. Up to 26.08.4 it sat in /etc/containers, which is searched
+#     first, so an integration command deleted it. Since 26.08.5 it installs
+#     to the same %{datadir}/containers/policy.json path as this element, so
+#     this element overwrites it (overlap-whitelist below; it stages after
+#     containers-common because it depends on it). If the whitelist goes, the
+#     build stops on "Non-whitelisted overlaps". If fdsdk's copy wins instead,
+#     sigpolicy-check fails on its insecureAcceptAnything default.
 #   - "default" is reject, with every transport listed explicitly. bootc's
 #     ostree path refuses an insecureAcceptAnything default; listing each
 #     transport keeps local ones (containers-storage for installs and
@@ -31,8 +36,8 @@ sources:
 
 depends:
 - freedesktop-sdk.bst:public-stacks/runtime-gnu.bst
-# Owns the /etc/containers/policy.json the integration command removes, so
-# wherever this element is integrated that file has been staged.
+# Ships the accept-all policy.json this element overwrites. The dependency
+# orders this element after it, so this element's copy is the one staged.
 - freedesktop-sdk.bst:components/containers-common.bst
 
 variables:
@@ -51,7 +56,5 @@ config:
 
 public:
   bst:
-    integration-commands:
-    # Plain `rm`, not `rm -f`: if containers-common stops shipping the file,
-    # the build should say so rather than keep a no-op.
-    - rm /etc/containers/policy.json
+    overlap-whitelist:
+    - /usr/share/containers/policy.json
