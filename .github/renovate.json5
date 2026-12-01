@@ -24,6 +24,42 @@
   // jdx/mise#13128 mise no longer enforces it on a pin replayed from
   // mise.lock). GitHub Actions and pep621 bumps automerged within the hour.
   "minimumReleaseAge": "1 day",
+  // pep621 rewrites uv.lock only when it bumps a *direct* dependency, so a
+  // transitive one (certifi, urllib3, idna... via requests) stays at whatever
+  // the last `uv lock` resolved, forever. certifi sat on 2026.6.17 with the
+  // compromised emSign roots (GHSA-6q48-6c7w-9gw2) until Codacy's Trivy scan
+  // flagged it. Weekly maintenance re-resolves the whole lock.
+  // Scoped to pep621: the mise manager supports lock maintenance too, and a
+  // top-level setting would start re-resolving mise.lock as well.
+  // Not automerged: the "lockFileMaintenance" update type is absent from the
+  // automerge rule below, and the refresh can also move buildstream and its
+  // plugins (">=" floors in pyproject.toml), which stay a human call.
+  // minimumReleaseAge does not reach it: Renovate runs a plain
+  // `uv lock --upgrade`. The 24h cutoff comes from pyproject.toml's
+  // `[tool.uv] exclude-newer = "1 day"` instead, which uv applies to every lock.
+  "pep621": {
+    "lockFileMaintenance": {
+      "enabled": true,
+      "schedule": ["before 6am on monday"],
+      "prBodyNotes": [
+        ":warning: If this moves `buildstream`, `buildstream-plugins` or `buildstream-plugins-community`, treat it like their own bump: check the freedesktop-sdk junction and run `mise run build` before merging.",
+      ],
+    },
+  },
+  // Advisory PRs between those weekly runs. GitHub's own alerts (enabled on
+  // the repo) never flagged certifi; osv.dev covers uv.lock transitive deps
+  // (pep621's supportsTransitiveRemediation). Experimental in Renovate
+  // (renovatebot/renovate#20542).
+  "osvVulnerabilityAlerts": true,
+  // Renovate's vulnerabilityAlerts default sets minimumReleaseAge to null,
+  // which overrides the top-level "1 day" for every advisory PR. Put it back:
+  // an advisory is exactly when a hijacked "fix" release would be pushed.
+  // The object merges key by key, so the other defaults ([SECURITY] suffix,
+  // immediate PR creation, lowest fixed version) stay. Automerge then follows
+  // the normal rules, including the click/dulwich/buildstream holds.
+  "vulnerabilityAlerts": {
+    "minimumReleaseAge": "1 day",
+  },
   "customManagers": [
     {
       // The GitHub Actions runner version is pinned in two places that must

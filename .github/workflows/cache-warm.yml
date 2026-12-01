@@ -25,6 +25,11 @@ concurrency:
   group: krytis-cache-warm
   cancel-in-progress: false
 
+# A task run must not install missing [tools]: each job's Setup mise
+# step installs only what it needs (install_args).
+env:
+  MISE_TASK_RUN_AUTO_INSTALL: "false"
+
 jobs:
   warm-cache:
     # The always-on VPS runner (issue #794): an unattended cron job needs an
@@ -82,8 +87,13 @@ jobs:
         uses: jdx/mise-action@3277a0f272901982804abc53abd93520db809be4 # v5.4.0
         with:
           # renovate: datasource=github-releases depName=jdx/mise
-          version: 2026.11.15
+          version: 2026.11.16
           experimental: true
+          # Only the [tools] this job runs, so an unused tool's download can't
+          # fail it; task.run_auto_install is off (env above) so `mise run`
+          # doesn't install the rest. docs/skills/ci-runner.md § CI installs only
+          # the mise tools a job runs.
+          install_args: python uv
           # Off (#1127): the VPS's tools already live in /root/.local/share/mise,
           # so the actions/cache round trip installs nothing. A miss tarred and
           # uploaded the whole directory (5m13s of a 5m19s step, run
@@ -93,7 +103,9 @@ jobs:
       - name: Install system dependencies
         # --update: refresh the apt index first — runner images carry stale
         # package lists, and a superseded .deb 404s on install (#900).
-        run: mise bootstrap --yes --update
+        # --only packages,task: `tools` would install all of [tools]; Setup
+        # mise already installed this job's (install_args).
+        run: mise bootstrap --yes --update --only packages,task
 
       - name: Install Python dependencies
         run: uv sync

@@ -56,6 +56,7 @@ concurrency:
   cancel-in-progress: false
 
 env:
+  MISE_TASK_RUN_AUTO_INSTALL: "false"
   # Every `inputs.*` is null on a `schedule` event, so a bare
   # `if: inputs.publish_sealed` would silently skip the whole sealed
   # half of the publish job on every cron run — republishing :latest and
@@ -199,13 +200,23 @@ jobs:
         uses: jdx/mise-action@3277a0f272901982804abc53abd93520db809be4 # v5.4.0
         with:
           # renovate: datasource=github-releases depName=jdx/mise
-          version: 2026.11.15
+          version: 2026.11.16
           experimental: true
+          # Only the [tools] this job runs, so an unused tool's download can't
+          # fail it; task.run_auto_install is off (env above) so `mise run`
+          # doesn't install the rest. docs/skills/ci-runner.md § CI installs only
+          # the mise tools a job runs.
+          install_args: python uv jq grype oras cosign fnox github:protonpass/pass-cli
+          # Own cache per tool set: a shared key would keep whichever
+          # job's subset saved first.
+          cache_key_prefix: mise-v1-publish
 
       - name: Install system dependencies
         # --update: refresh the apt index first — runner images carry stale
         # package lists, and a superseded .deb 404s on install (#900).
-        run: mise bootstrap --yes --update
+        # --only packages,task: `tools` would install all of [tools]; Setup
+        # mise already installed this job's (install_args).
+        run: mise bootstrap --yes --update --only packages,task
 
       - name: Install Python dependencies
         run: uv sync

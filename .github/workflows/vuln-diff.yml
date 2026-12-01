@@ -65,6 +65,7 @@ concurrency:
   cancel-in-progress: true
 
 env:
+  MISE_TASK_RUN_AUTO_INSTALL: "false"
   # Repository variable (#730): a Grype severity
   # (negligible|low|medium|high|critical) fails the job when the PR
   # introduces a NEW match at/above it. Unset/empty = report only, never
@@ -147,8 +148,16 @@ jobs:
         uses: jdx/mise-action@3277a0f272901982804abc53abd93520db809be4 # v5.4.0
         with:
           # renovate: datasource=github-releases depName=jdx/mise
-          version: 2026.11.15
+          version: 2026.11.16
           experimental: true
+          # Only the [tools] this job runs, so an unused tool's download can't
+          # fail it; task.run_auto_install is off (env above) so `mise run`
+          # doesn't install the rest. docs/skills/ci-runner.md § CI installs only
+          # the mise tools a job runs.
+          install_args: python uv jq grype
+          # Own cache per tool set: a shared key would keep whichever
+          # job's subset saved first.
+          cache_key_prefix: mise-v1-scan
 
       # Restore only: grype-db-cache.yml on main is the one writer. Caches
       # saved by a PR run are visible to that PR alone, so a save here would
@@ -170,7 +179,9 @@ jobs:
       - name: Install system dependencies
         # --update: refresh the apt index first — runner images carry stale
         # package lists, and a superseded .deb 404s on install (#900).
-        run: mise bootstrap --yes --update
+        # --only packages,task: `tools` would install all of [tools]; Setup
+        # mise already installed this job's (install_args).
+        run: mise bootstrap --yes --update --only packages,task
 
       - name: Install Python dependencies
         run: uv sync

@@ -1474,6 +1474,45 @@ across 8 workflows), Renovate-tracked — see [`renovate.md`](renovate.md)
   When a tool install fails there for a reason that makes no sense elsewhere,
   read the version line the action prints (`2026.9.11 linux-x64 (…)`) first.
 
+### CI installs only the mise tools a job runs
+
+Every `jdx/mise-action` step has an `install_args` list of the `[tools]` its job
+actually runs. Before this, all 11 tools were installed in every job, so a bad download
+of a tool the job never runs could fail it. On 2026-12-01 that happened in several runs
+with `bat` (used only by `mise run runner/logs`), `usage` and `fnox`.
+
+| Tool set | Jobs | `install_args` |
+|---|---|---|
+| base | bench, build-changed, build-iso, cache-warm, Static gates, verify-sealed | `python uv` |
+| track | every `track-*` job in `track-bst-sources.yml` | `python uv jq` (`scripts/tracking-*.sh`, `commit-tracking-update.sh`) |
+| scan | vuln-diff, vuln-scan | `python uv jq grype` |
+| publish | publish | `python uv jq grype oras cosign fnox github:protonpass/pass-cli` (`push`, `sign`, `pull-keys`) |
+| (own) | grype-db-cache | `grype` |
+
+`bat`, `gum` and `usage` are installed in no CI job. mise parses a task's `#USAGE`
+flags itself, so the `usage` binary isn't needed. `gum` appears in `track-gum` only as a
+string. `mise/tasks/bst` falls back to `fnox` only when a cache token is missing from the
+environment, and CI always sets it.
+
+**`install_args` alone saves nothing. Two more settings are needed:**
+
+- **`MISE_TASK_RUN_AUTO_INSTALL: "false"`** in each workflow's top-level `env:`. mise's
+  `task.run_auto_install` defaults to `true`, and the first `mise run` then installs every
+  missing `[tools]` entry before the task starts. Verified against an empty `MISE_DATA_DIR`
+  with only `jq` installed: `mise run mise-pin-check` started installing all 11.
+- **`mise bootstrap --yes --update --only packages,task`.** `mise bootstrap` is mise's own
+  command (the repo's `bootstrap` task is its last part), and its `tools` part installs all
+  of `[tools]`. `--only packages,task` keeps the apt packages and the task.
+
+**A job that starts calling a new tool needs that tool added to its `install_args`.**
+Otherwise it fails with `command not found`. Jobs that keep the action cache get their own
+`cache_key_prefix` per tool set (`mise-v1-base`, `-track`, `-scan`, `-publish`). With one
+shared key, whichever job saved first would decide what every other job restores.
+
+**Static gates still resolves every tool.** `mise run mise-lock --check` runs `mise lock`,
+which fetches release metadata for every `[tools]` entry, installed or not; that is the
+check's job. It can still fail on a bad download of a tool no job installs.
+
 ### A `Setup mise` checksum mismatch: compare the `Actual` hash with GitHub's digest before suspecting the release
 
 On 2026-12-01, `Setup mise` failed in two runs with the same `mise.lock`. Checks on
@@ -1499,6 +1538,10 @@ bad download on the runner, not a re-uploaded release:
 
 In the `main` run, bat failed 85 ms in, too fast for a download. That suggests the
 bad file was already on the runner. The cause wasn't found.
+
+Since #1838 a job installs only its own tools (§ CI installs only the mise tools a job
+runs, above), so this now hits only a tool the job needs, or Static gates' `mise-lock
+--check`, which still resolves every tool.
 
 So: if the lock matches GitHub's digest and the `Actual` hash moves between runs,
 re-run the job. If the same wrong `Actual` hash appears on every run, or GitHub's
@@ -2574,6 +2617,6 @@ When running a build phase that doesn't push to CAS (e.g. a validation-only or n
 Each `track-<element>` job in this workflow is hand-written (no shared template), so two requirements don't propagate automatically when copy-pasting a new job:
 
 - **`gh` needs `GH_TOKEN` on the specific step that calls it.** `gh api`/`gh` CLI calls fail with `gh: To use GitHub CLI in a GitHub Actions workflow, set the GH_TOKEN environment variable` if the `env:` block is missing on that step — the job-level `permissions:` block does not supply it. Check whether the underlying `mise run <x>-update` task shells out to `gh` before assuming it's not needed (e.g. `falcond-profiles-update` uses `gh api` to get the latest commit SHA since the upstream repo has no releases; `falcond-update` also needs it now that it reads `PikaOS-Linux/falcond`'s releases via `gh api` — see the Cloudflare bullet below for why it moved off a raw `curl` call to git.pika-os.com).
-- **`bst source track` needs bubblewrap.** Only jobs that run `mise bootstrap --yes` (an "Install system dependencies" step) have `bwrap` on the runner. If a `<x>-update` mise task starts invoking `bst source track` (e.g. `scx-loader-update` added this to refresh a `cargo2` crate list), the job needs that step added — otherwise it fails with `Could not find bubblewrap command "bwrap"`.
+- **`bst source track` needs bubblewrap.** Only jobs that run `mise bootstrap --yes --update --only packages,task` (an "Install system dependencies" step) have `bwrap` on the runner. If a `<x>-update` mise task starts invoking `bst source track` (e.g. `scx-loader-update` added this to refresh a `cargo2` crate list), the job needs that step added — otherwise it fails with `Could not find bubblewrap command "bwrap"`.
 - **git.pika-os.com's Cloudflare 403s GitHub's own hosted-runner IP range, not just a User-Agent.** `falcond-update` sent a real, identifying `curl -A` User-Agent — the same request succeeds from an unrelated network — and still got a persistent (not flaky) 403 on every GitHub-hosted scheduled run, four days running. `bst source track`/fetch of the same host from `blacksmith-8vcpu-ubuntu-2404` (`publish.yml`'s build runner at the time, and `cache-warm.yml`'s Blacksmith fallback) and self-hosted runners is unaffected, which is what points at the GH-hosted runner's IP/ASN rather than the request itself. Don't spend more time tuning the User-Agent if this recurs on another `git.pika-os.com`-sourced element — check whether a verified GitHub mirror exists (same annotated tag object id as the Gitea origin) and route through that instead; `falcond.bst`'s own source and the vendored `falcond-profiles` source in it both do (`github_files:` alias, `elements/desktop/falcond.bst`).
 - **Scope every version-detecting `grep` to the `url:` line, not the whole element.** `mise/tasks/tarball-update`'s `cur=$(grep -oP "..." "$element" | head -1)` originally scanned the whole file. wlroots' header comment still said "0.20.1" after PR #652 hand-bumped the `url:`/`ref:` pair to 0.20.2 (a doc omission, not a script bug by itself) — `head -1` picked up the comment's stale "0.20.1" as `cur`, and the later rewrite then found no `url:` line containing "0.20.1" to replace and failed outright (`no url line matching '0.20.1'`). Fixed by adding a `url_lines()` helper that isolates `^\s*url:\s*` lines first; every provider's `cur=` extraction (and the `gitlab-fdo-tag` tag-prefix sniff) greps that instead of the raw file. `falcond-update`'s own `CURRENT_TAG` extraction does the same.

@@ -30,6 +30,11 @@ concurrency:
   group: verify-sealed
   cancel-in-progress: false
 
+# A task run must not install missing [tools]: each job's Setup mise
+# step installs only what it needs (install_args).
+env:
+  MISE_TASK_RUN_AUTO_INSTALL: "false"
+
 jobs:
   published:
     # Did the publish this run hangs off actually publish? publish.yml's
@@ -88,8 +93,16 @@ jobs:
         uses: jdx/mise-action@3277a0f272901982804abc53abd93520db809be4 # v5.4.0
         with:
           # renovate: datasource=github-releases depName=jdx/mise
-          version: 2026.11.15
+          version: 2026.11.16
           experimental: true
+          # Only the [tools] this job runs, so an unused tool's download can't
+          # fail it; task.run_auto_install is off (env above) so `mise run`
+          # doesn't install the rest. docs/skills/ci-runner.md § CI installs only
+          # the mise tools a job runs.
+          install_args: python uv
+          # Own cache per tool set: a shared key would keep whichever
+          # job's subset saved first.
+          cache_key_prefix: mise-v1-base
 
       - name: Install QEMU, OVMF and virt-firmware
         # python3-virt-firmware provides virt-fw-vars, which the task uses to read
