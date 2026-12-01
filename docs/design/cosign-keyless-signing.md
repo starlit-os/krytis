@@ -137,7 +137,7 @@ existing `mise` tasks — no reinvention of the build/push logic):
 7. `mise run push` — tags and pushes `ghcr.io/starlit-os/krytis:<version>`
    and `:latest`; capture the pushed digest from its output.
 8. `sigstore/cosign-installer@<pinned-sha>`.
-9. `mise run cosign-sign --digest <digest>` (see [mise tasks](#6-mise-tasks))
+9. `mise run cosign-sign --digest <digest>` (see [mise tasks](#6-mise-tasks--sign-and-cosign-generate-keys-were-built))
    — runs both signatures against the digest.
 10. `mise run cosign-verify --digest <digest>` — smoke-test both
     signatures verify against the just-published image. Fails the job
@@ -163,7 +163,7 @@ tag — signing by digest avoids any ambiguity about which build was signed).
   cosign sign --yes --key env://COSIGN_PRIVATE_KEY ghcr.io/starlit-os/krytis@<digest>
   ```
   `COSIGN_PRIVATE_KEY` and `COSIGN_PASSWORD` come from GitHub Actions
-  secrets (see [Key management](#3-key-management-security-gate)).
+  secrets (see [Key management](#3-key-management-security-gate--superseded-by-418)).
 
 **cosign version / bundle-format compatibility note:** a real-world gotcha
 (observed in `ublue-os/image-template#215`) is that cosign v3's default
