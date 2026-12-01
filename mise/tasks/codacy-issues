@@ -1,0 +1,61 @@
+#!/usr/bin/env bash
+#MISE description="List Codacy's open issues on main, one line each, worst first (read-only)"
+#USAGE flag "--severity <levels>" help="Comma-separated: Critical, High, Medium, Minor (default: all)"
+#USAGE flag "--ignored" help="List the issues marked ignored in Codacy instead of the open ones"
+#USAGE flag "--branch <branch>" help="Branch to read (default: the repo's main branch)"
+
+# Codacy (app.codacy.com/gh/starlit-os/krytis) re-scans main and every PR with
+# Trivy, Semgrep, Bandit, ESLint, flawfinder, shellcheck, markdownlint and
+# Agentlinter. Its `codacy issues` table truncates the file and message
+# columns, so this prints the resultDataId, the location, the pattern and the
+# flagged line, which is what a triage decision needs. To ignore one, use
+# `codacy issue <resultDataId> --ignore -R <reason> -m <why>` (it writes to
+# Codacy, so it is not done here).
+# See docs/skills/codacy.md for the triage verdicts and why they were made.
+#
+# The CLI is not a repo tool (CI never needs it): install it with
+# `mise use -g npm:@codacy/codacy-cloud-cli` and authenticate once with
+# `codacy login`.
+
+set -euo pipefail
+cd "$(git rev-parse --show-toplevel)"
+
+if ! command -v codacy >/dev/null 2>&1; then
+    echo "ERROR: codacy CLI not found. Install it with:" >&2
+    echo "  mise use -g npm:@codacy/codacy-cloud-cli && codacy login" >&2
+    exit 1
+fi
+
+args=(-o json issues gh starlit-os krytis -n 1000)
+[[ -n "${usage_severity:-}" ]] && args+=(-s "${usage_severity}")
+[[ "${usage_ignored:-}" == "true" ]] && args+=(-i)
+[[ -n "${usage_branch:-}" ]] && args+=(-b "${usage_branch}")
+
+# The CLI writes a "- Fetching issues..." spinner line to stdout ahead of the
+# JSON, so the parser starts at the first "{".
+codacy "${args[@]}" | python3 -I -c '
+import json, sys
+raw = sys.stdin.read()
+if "{" not in raw:
+    sys.exit("ERROR: no JSON from codacy (not logged in? run: codacy login):\n" + raw)
+data = json.loads(raw[raw.index("{"):])
+# Open issues come back as "issues" keyed by resultDataId; ignored ones as
+# "ignoredIssues" keyed by a hash issueId, with the reason and comment.
+issues = data.get("issues", data.get("ignoredIssues", []))
+rank = {"Error": 0, "High": 1, "Warning": 2, "Info": 3}
+issues.sort(key=lambda i: (rank.get(i["patternInfo"]["severityLevel"], 9),
+                           i["patternInfo"]["id"], i["filePath"], i["lineNumber"]))
+for i in issues:
+    p = i["patternInfo"]
+    rid = i.get("resultDataId", i.get("issueId"))
+    sev, pid = p["severityLevel"], p["id"]
+    where = "%s:%s" % (i["filePath"], i["lineNumber"])
+    msg, line = i["message"].strip(), i["lineText"].strip()[:120]
+    print(f"{rid}  {sev:<7} {where}  {pid}")
+    print(f"    {msg}")
+    print(f"    > {line}")
+    if "reason" in i:
+        reason, why = i["reason"], i.get("comment", "")
+        print(f"    ignored: {reason}: {why}")
+print(f"{len(issues)} issue(s)", file=sys.stderr)
+'

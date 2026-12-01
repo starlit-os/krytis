@@ -1,0 +1,61 @@
+# Codacy
+
+Codacy ([app.codacy.com/gh/starlit-os/krytis](https://app.codacy.com/gh/starlit-os/krytis))
+analyses `main` and every PR (the "Codacy Static Code Analysis" check) with Trivy,
+Semgrep, Bandit, ESLint, PyLint, flawfinder, shellcheck, markdownlint and Agentlinter.
+It runs on Codacy's default coding standard; the repo has no `.codacy.yaml`.
+
+## Reading it: `mise run codacy-issues`
+
+```bash
+mise run codacy-issues                      # open issues on main, worst first
+mise run codacy-issues --severity Critical  # Critical, High, Medium, Minor
+mise run codacy-issues --ignored            # what was ignored, with reason and comment
+```
+
+It wraps the Codacy cloud CLI, which is not a repo tool (CI never runs it). Install it
+with `mise use -g npm:@codacy/codacy-cloud-cli` and run `codacy login` once.
+`codacy issues`' own table truncates the file and message columns. The task prints the
+ID, `file:line`, the pattern and the flagged source line, which a verdict needs. The
+"Security" issues also appear in `codacy findings`, with due dates. Ignored issues
+don't appear there.
+
+**Codacy's severity tells you nothing about how real an issue is.** In the first
+triage (2026-12-01), 13 of the 14 Critical issues were scanner pattern matches. The
+real ones were a High and a Medium alongside the one real Critical, all three Trivy
+results on `uv.lock`.
+
+## Ignoring an issue
+
+```bash
+codacy issue <resultDataId> --ignore -R <reason> -m "<why, in one sentence>"
+codacy repository --reanalyze   # the open list only drops ignored issues after a new analysis
+```
+
+Ignore issues one at a time, by ID. `codacy issues --ignore` ignores **everything that
+matches the filters**, which is too coarse for a per-line verdict. Pick the reason
+that's true: `FalsePositive` means the tool is wrong, `AcceptedUse` means the tool is
+right about the pattern but the use is deliberate, and `TestCode` covers test-only
+fixtures. Ignoring writes to Codacy's shared dashboard, so an agent asks before doing
+it.
+
+**The verdicts live in Codacy, not in the repo.** `--ignored` reads them back, with
+the comment. When an ignored line is rewritten, Codacy may raise it again as a new
+issue, so re-check the table below before ignoring it a second time.
+
+## Triage verdicts, by pattern
+
+| Pattern | Where | Verdict |
+|---|---|---|
+| `Trivy_vulnerability_*` | `uv.lock` | **Real.** Fix with `uv lock --upgrade-package <name>`. `certifi` and `urllib3` were transitive (via `requests`), so pep621 never moved them. Renovate now covers that ([`renovate.md`](renovate.md) § `pep621`, not `uv`). Nothing else scans `uv.lock`: vuln-diff re-runs when it changes only because it pins `buildstream-sbom`, and Grype scans the image SBOM. |
+| `markdownlint_MD051` | `docs/**` | **Real.** A heading was renamed and a same-file `#anchor` link wasn't updated. `mise run docs-links` checks `<path>.md § <heading>` citations, not in-file `#fragment` links, so this is the only check that catches them. GitHub's slug keeps a double hyphen where an em dash was: `## 6. mise tasks — **x**` becomes `#6-mise-tasks--x`. |
+| `Semgrep_codacy.yaml.security.hard-coded-tokens` | workflows | False positive. `id-token: write` is the OIDC permission scope, and `access-token: ${TOKEN_FILE}` is a path to a `chmod 600` file in `$RUNNER_TEMP`. |
+| `Semgrep_codacy.bash.security.hard-coded-password` | `scripts/e2e-lib.sh` | Test code. `live` is the published live-ISO password. |
+| Semgrep `dangerous-subprocess-use-*`, Bandit `B404`/`B603`/`B607` | `scripts/*.py`, `mise/lib/zig_zon.py` | Accepted. Every call is a fixed argv list with no shell (`./mise/tasks/bst`, `tar`, `openssl`). The variable parts are element names or paths passed as list arguments. |
+| Bandit `B310` (`urlopen`) | `mise/lib/zig_zon.py` | Accepted. The URLs come from the pinned upstream's `build.zig.zon`, in a human-run update task. |
+| `flawfinder_strlen` | `files/fakecap/fakecap-restore.c` | False positive. `fgets` terminates `line`, the parser writes `\0` at each tab, and the `interval` default is a literal. |
+| ESLint/Semgrep non-literal `require` and `readFileSync` | `scripts/renovate-explain.mjs` | Accepted. Loading Renovate's own modules from `RENOVATE_HOME` inside the Renovate container is the script's job, and the config path is its CLI argument. |
+| `PyLintPython3_W0102` (mutable default) | `zig_zon.render_sources(preserved=[])` | Accepted. The function only iterates `preserved` and never mutates it. |
+| `shellcheck_SC2034` (unused variable) | `scripts/e2e-lib.sh`, `scripts/qemu-hostfwd.sh` | False positive. These files are *sourced*: `E2E_SSH_WRAP`, `E2E_SSH_AUTH_OPTS` and `SSH_PORT` are read by the tasks that source them (`iso-boot-live`, `mkfs-reformat-test`, `boot-test`). The unused `for i in $(seq …)` counter is a retry loop. |
+| `shellcheck_SC2001` | `scripts/ci-rollup.sh` | Accepted. `sed 's/^/  /'` indents every line, which a single `${var//…}` expansion can't anchor. |
+| `Agentlinter_consistency_referenced-files-exist` | `AGENTS.md` → `AXEL.md` | False positive. `AXEL.md` is a tracked file at the repo root, and the linter still reports it missing. |
