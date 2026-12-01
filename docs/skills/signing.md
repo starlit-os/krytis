@@ -218,8 +218,11 @@ compromise the same steps apply, re-signing whatever `:latest`/`:sealed` should 
 | `/usr/share/containers/registries.d/krytis.yaml` | `use-sigstore-attachments: true` for that scope, so the legacy `.sig` tag is read at all |
 | `/usr/share/pki/containers/krytis.pub` | the repo's `cosign.pub`, the element's second `kind: local` source |
 
-and an integration command that deletes freedesktop-sdk's accept-all
-`/etc/containers/policy.json`, which is searched before `/usr/share`.
+and an `overlap-whitelist` entry for `/usr/share/containers/policy.json`, so the element
+overwrites the accept-all policy freedesktop-sdk's `components/containers-common.bst`
+installs at the same path. Up to fdsdk 26.08.4 that copy lived in `/etc/containers`,
+which is searched before `/usr/share`, and an integration command deleted it instead
+(§ Where a `policy.json` has to live, "What krytis took").
 
 What changes for a user: anything that pulls `ghcr.io/starlit-os/krytis` (`bootc upgrade`,
 `bootc switch`, `podman pull`) needs the static signature. Other images and local transports
@@ -398,7 +401,20 @@ The workaround is `"default": [{"type": "reject"}]` plus an explicit
 from `components/containers-common.bst` (`files/fakecap-manifest.tsv`). Only `policy.json`
 shadows anything, so only it is deleted. `registries.d` is merged from `/usr/share` and
 `/etc` rather than overridden, and `registries.conf` plays no part in signature checks, so
-neither is moved. The old design's sketch, an element writing into `/etc/containers`, would
+neither is moved.
+
+**fdsdk 26.08.5 moved all four files to `/usr/share/containers`** and leaves only empty
+`networks`, `systemd`, `registries.conf.d` and `registries.d` directories in
+`/etc/containers`. Its accept-all `policy.json` now lands on the same path as krytis's.
+That fails the build in two ways, one after the other: bst refuses to stage the two
+copies over each other (`Non-whitelisted overlaps detected` on
+`/usr/share/containers/policy.json`, first hit when staging `core/initramfs.bst`), and
+the plain `rm /etc/containers/policy.json` integration command would then fail on a
+missing file. The plain `rm` was deliberate, so that this move would be noticed. The
+element now lists the path in `public: bst: overlap-whitelist:` and has no integration
+command. It depends on `containers-common`, so it stages after it and its copy wins.
+If fdsdk's copy ever won, `sigpolicy-check` would fail on the `insecureAcceptAnything`
+default. Its `shadowed` check still guards `/etc`, which is still searched first. The old design's sketch, an element writing into `/etc/containers`, would
 have landed on paths fdsdk already owns. That is the wrong destination per point 1.
 
 Point 3 is the one thing the design already got right: it uses
