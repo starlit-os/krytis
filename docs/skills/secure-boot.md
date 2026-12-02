@@ -1516,9 +1516,17 @@ from `LoaderDevicePartUUID` itself and not rely on `/boot` or `/efi` being mount
 The systemd records come from gnome-build-meta's systemd build, not from krytis. A
 systemd or gnome-build-meta bump could drop or change them. `scripts/sbat-check.py` runs
 in both seal steps (`Containerfile` on the signed systemd-boot, `Containerfile.seal-uki`
-on the UKI) and fails the seal unless the header record, six fields per record with an
-integer generation, the component record and a vendor record are all present. Section
-presence alone isn't checked as enough.
+on the UKI). Following shim 16.1's parser (rhboot/shim `sbat.c`), it fails the seal
+unless:
+- the first record is the `sbat,1` header
+- every record has six non-empty fields (shim rejects an empty field in any column)
+- every generation is ASCII digits fitting a UINT16
+- the component record is present
+- the vendor record is present. That one is Krytis's own packaging rule, not a shim
+  requirement.
+
+It can't tell whether a generation is still at or above the `SbatLevel` a given machine
+enforces. That's revocation policy, which shim applies at boot.
 
 **Who enforces what.** Shim applies its SBAT policy (`SbatLevel`, rhboot/shim
 `SbatLevel_Variable.txt`) to what it loads. Firmware applies `dbx` to shim itself. An

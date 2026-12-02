@@ -1,21 +1,30 @@
 #!/usr/bin/env python3
-"""Fail unless a PE image carries SBAT records shim will accept for COMPONENT.
+"""Fail unless a PE image carries the SBAT records Krytis requires for COMPONENT.
 
     sbat-check.py FILE COMPONENT        e.g. sbat-check.py systemd-bootx64.efi systemd-boot
 
 Shim (the first stage of the shim + MOK chain, #1822) applies its SBAT policy to
 every binary it loads: systemd-boot directly, and the UKI through the shim
-protocol. A binary without SBAT, or with records shim can't parse, is refused at
-boot. The seal steps in Containerfile and Containerfile.seal-uki run this before
-an image is sealed, so a systemd bump that loses the records fails the build
+protocol. A binary whose .sbat shim can't parse is refused at boot. The seal
+steps in Containerfile and Containerfile.seal-uki run this before an image is
+sealed, so a systemd bump that loses or breaks the records fails the build
 instead of the first boot.
 
-The check is structural and semantic, not just "has a .sbat section":
+What it checks, following shim 16.1's parser (rhboot/shim sbat.c,
+parse_sbat_section / verify_single_entry):
   - the first record is the `sbat,1,...` header
-  - every record has six comma-separated fields with an integer generation
+  - every record has exactly six fields, none of them empty (shim rejects an
+    empty field in any column)
+  - every generation is ASCII digits only and fits a UINT16 (0-65535), which is
+    what shim's atoi() reads and compares
   - a `COMPONENT,<gen>,...` record exists
-  - a vendor record `COMPONENT.<vendor>,<gen>,...` exists (gnome-build-meta's
-    systemd ships `systemd-boot.gnome-os` / `systemd-stub.gnome-os`)
+  - a vendor record `COMPONENT.<vendor>,<gen>,...` exists. That last rule is
+    Krytis's packaging requirement (gnome-build-meta's systemd ships
+    `systemd-boot.gnome-os` / `systemd-stub.gnome-os`), not something shim
+    itself demands.
+
+What it can't check: whether the generations are at or above the SbatLevel a
+given machine enforces. That's revocation policy, applied by shim at boot.
 
 Runs inside the image (python3-pefile is part of it). Exit 0 on success, 1 with
 a message on stderr otherwise.
@@ -35,26 +44,39 @@ def records(path):
     return None
 
 
+ASCII_DIGITS = frozenset("0123456789")
+
+
+def check_records(lines, component):
+    """Return a problem description, or None when the records meet the rules above."""
+    if not lines:
+        return ".sbat section is empty"
+    rows = [line.split(",") for line in lines]
+    for number, row in enumerate(rows, 1):
+        if len(row) != 6:
+            return f".sbat record {number} has {len(row)} fields, want 6: {lines[number - 1]!r}"
+        empty = [index + 1 for index, field in enumerate(row) if field == ""]
+        if empty:
+            return f".sbat record {number} has empty field(s) {empty}: {lines[number - 1]!r}"
+        generation = row[1]
+        if not set(generation) <= ASCII_DIGITS or int(generation) > 0xFFFF:
+            return f".sbat record {number} generation {generation!r} is not an ASCII integer in 0-65535"
+    if rows[0][:2] != ["sbat", "1"]:
+        return f"first .sbat record is {lines[0]!r}, want the 'sbat,1,...' header"
+    names = [row[0] for row in rows]
+    if component not in names:
+        return f"no '{component},<gen>,...' record (have: {', '.join(names)})"
+    if not any(name.startswith(component + ".") for name in names):
+        return f"no vendor record '{component}.<vendor>,...', which Krytis requires (have: {', '.join(names)})"
+    return None
+
+
 def check(path, component):
     lines = records(path)
     if lines is None:
         return f"{path}: no .sbat section"
-    if not lines:
-        return f"{path}: .sbat section is empty"
-    rows = [line.split(",") for line in lines]
-    for number, row in enumerate(rows, 1):
-        if len(row) != 6:
-            return f"{path}: .sbat record {number} has {len(row)} fields, want 6: {lines[number - 1]!r}"
-        if not row[1].isdigit():
-            return f"{path}: .sbat record {number} generation {row[1]!r} is not an integer"
-    if rows[0][:2] != ["sbat", "1"]:
-        return f"{path}: first .sbat record is {lines[0]!r}, want the 'sbat,1,...' header"
-    names = [row[0] for row in rows]
-    if component not in names:
-        return f"{path}: no '{component},<gen>,...' record (have: {', '.join(names)})"
-    if not any(name.startswith(component + ".") for name in names):
-        return f"{path}: no vendor record '{component}.<vendor>,...' (have: {', '.join(names)})"
-    return None
+    problem = check_records(lines, component)
+    return f"{path}: {problem}" if problem else None
 
 
 def main(argv):
@@ -64,7 +86,8 @@ def main(argv):
     problem = check(argv[1], argv[2])
     if problem:
         print(f"FATAL: {problem}", file=sys.stderr)
-        print("       Shim's SBAT policy would refuse this binary at boot (#1822).", file=sys.stderr)
+        print("       The binary doesn't meet Krytis's SBAT record requirements for the shim chain (#1822).",
+              file=sys.stderr)
         return 1
     print(f"==> {argv[1]}: SBAT records for {argv[2]} present")
     return 0

@@ -1,10 +1,12 @@
 # Fedora's Microsoft-signed shim and MokManager: the first stage of the
 # Secure Boot chain shim → Krytis-signed systemd-boot → sealed UKI (#1822).
 #
-# Stock firmware trusts only Microsoft's keys. This shim is signed by the
-# Microsoft UEFI CA 2011 and 2023, and trusts certificates the user enrolls as a
-# MOK, which is how the Krytis db key becomes trusted without firmware Setup
-# Mode. Shim launches grubx64.efi (and mmx64.efi) from its own directory, so
+# This shim is signed by the Microsoft UEFI CA 2011 and the Microsoft UEFI CA
+# 2023, so it boots on firmware that trusts either of those in db. Factory
+# firmware may carry OEM anchors as well, and some machines (Secured-core PCs)
+# ship with the Microsoft third-party UEFI CA disabled; there shim won't start
+# until it's enabled. Shim then trusts certificates the user enrolls as a MOK,
+# which is how the Krytis db key becomes trusted without firmware Setup Mode. Shim launches grubx64.efi (and mmx64.efi) from its own directory, so
 # krytis-secure-boot installs our signed systemd-boot under that name.
 #
 # Ported from projectbluefin/dakota elements/bluefin/fedora-shim.bst at
