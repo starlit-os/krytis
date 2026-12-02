@@ -110,9 +110,10 @@ depends:
 
   # ── Files ───────────────────────────────────────────────────────────────
   - gnome-build-meta.bst:core/nautilus.bst
-  # Luciole: second file manager, here for evaluation (#1649). Nautilus stays
-  # the default.
+  # Luciole: noctalia-dev's file manager (#1649), on trial as Umbriel's
+  # default (#1845). Nautilus stays installed as the fallback.
   - desktop/luciole.bst
+  - config/file-manager-default.bst
   # gvfs-daemon: GIO volume monitor runtime plugins via D-Bus. Without it Nautilus
   # has no volume monitor (gvfs-udisks2-volume-monitor) so non-boot disks do not
   # appear in the sidebar, and trash:// and network mounts (SMB/NFS/SFTP) are broken.

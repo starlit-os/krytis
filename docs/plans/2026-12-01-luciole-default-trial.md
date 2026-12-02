@@ -6,6 +6,8 @@ Use a test image and a fresh Umbriel login. Keep both file managers installed. P
 
 ## Changes for the test image
 
+Implemented on branch `1845-trial-luciole-as-default`. The MIME default and the Nautilus activation-file deletion live in `elements/config/file-manager-default.bst`. The deletion is a compose-time integration command, not a mirror of gnome-build-meta's `core/nautilus.bst` (`docs/skills/desktop.md` § Two activation files for one D-Bus name).
+
 | Entry point | Change for Luciole | Rollback |
 | --- | --- | --- |
 | Folder MIME default | Ship an `[Default Applications]` entry in `/usr/share/applications/umbriel-mimeapps.list` with `inode/directory=dev.noctalia.luciole.desktop;org.gnome.Nautilus.desktop;`. Stage it through a Krytis config element in the desktop stack. Luciole’s desktop entry already declares `inode/directory`. Existing user and admin settings take precedence. | Remove the trial MIME defaults file or restore its prior entry. Restore any user overrides changed during the trial. |

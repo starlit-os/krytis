@@ -1696,7 +1696,7 @@ The full set is `files/umbriel/binds.toml`, layered over upstream's packaged bin
 | `Mod+Return` | seance (terminal) |
 | `Mod+Space` | noctalia launcher (`noctalia msg panel-toggle launcher`) |
 | `Mod+Alt+L` | lock screen (`noctalia msg session lock`) |
-| `Mod+E` | nautilus (file manager) |
+| `Mod+E` | luciole (file manager; Luciole default trial, #1845) |
 | `XF86AudioMicMute` | toggle the default source's mute (`noctalia msg mic-mute`), usable while locked |
 
 **Laptop mute keys come in two kinds, and each needs its own bind.** Nothing binds
@@ -2063,7 +2063,7 @@ can serve it without gnome-shell. Read from xdp-gnome `a4f6ed6` (2026-09-19) wit
 | Interface | xdp-gnome needs | Under Umbriel |
 |---|---|---|
 | Settings, Lockdown | gsettings only | works; noctalia writes `org.gnome.desktop.interface color-scheme` itself (`src/app/application_services.cpp:134` at the `91c8c02` pin) |
-| AppChooser, Usb, FileChooser, Print, Account, DynamicLauncher | no shell calls; FileChooser forwards to `org.gnome.Nautilus` (`src/filechooser.c`) | works |
+| AppChooser, Usb, FileChooser, Print, Account, DynamicLauncher | no shell calls; FileChooser forwards to `org.gnome.Nautilus` (`src/filechooser.c`) | works; FileChooser is routed to Luciole first during the #1845 trial, with xdp-gnome as its fallback |
 | Wallpaper | writes `org.gnome.desktop.background` | silent no-op: noctalia never reads that key (no `org.gnome.desktop.background`/`picture-uri` in the `kitten-lily/noctalia` pin `91c8c02`, checked 2026-10-12) → `none` |
 | Access | own GTK4 dialog only with a resolvable parent, else `AccessDialog` on `org.gnome.Shell` (`src/access.c`) | pinned to gtk |
 | Notification | `org.gtk.Notifications` (`src/notification.c:158`), gnome-shell only | pinned to gtk; xdp-gtk uses `org.freedesktop.Notifications`, which noctalia owns |
@@ -2164,7 +2164,7 @@ compositor bump.
 
 ### krytis's `default=` hides upstream's per-interface keys (Luciole's FileChooser)
 
-Step 3 above stops the walk at the first file whose `default=` names a backend that implements the interface. Krytis's `/etc/xdg/xdg-desktop-portal/umbriel-portals.conf` sets `default=umbriel;gnome;gtk`, so upstream's `/usr/share` file is never consulted for any interface gnome or gtk implements, **including keys upstream adds later**. Upstream xdg-desktop-portal-umbriel ships `org.freedesktop.impl.portal.FileChooser=luciole;gtk` ("Luciole's chooser when it is installed", in its `data/umbriel-portals.conf` at `116e948`). With `desktop/luciole.bst` installed (#1649), Open/Save under Umbriel still resolves to `gnome`, and `portal-routing-check`'s `FileChooser: gnome` row keeps passing. To hand FileChooser to Luciole, add an explicit `FileChooser=luciole;gnome;` key to the krytis file and change the check's expected row in the same PR. Installing the backend alone does nothing.
+Step 3 above stops the walk at the first file whose `default=` names a backend that implements the interface. Krytis's `/etc/xdg/xdg-desktop-portal/umbriel-portals.conf` sets `default=umbriel;gnome;gtk`, so upstream's `/usr/share` file is never consulted for any interface gnome or gtk implements, **including keys upstream adds later**. Upstream xdg-desktop-portal-umbriel ships `org.freedesktop.impl.portal.FileChooser=luciole;gtk` ("Luciole's chooser when it is installed", in its `data/umbriel-portals.conf` at `116e948`). Installing `desktop/luciole.bst` (#1649) alone left Open/Save under Umbriel on `gnome`. The Luciole default trial (#1845) adds an explicit `FileChooser=luciole;gnome;` key to the krytis file and changes the check's row to `luciole` in the same commit. Removing that key returns FileChooser to `gnome` through `default=`, so the check's redundancy rule keeps it from going stale.
 
 **On a xdp-umbriel bump, diff upstream's `umbriel-portals.conf`.** A new per-interface key there is silently overridden here, which `portal-routing-check` can't flag, because the resolved routing doesn't change.
 
@@ -2368,7 +2368,9 @@ xdg-utils v1.2.x uses `org.freedesktop.portal.OpenURI` (via `gdbus`) to open URL
 
 When two packages each install a `/usr/share/dbus-1/services/*.service` file with the same `Name=`, neither package decides which one the session bus activates. The file names differ, so nothing collides at install time and no gate catches it. `desktop/luciole.bst` (#1649) did this with `org.freedesktop.FileManager1`: Luciole's `dev.noctalia.luciole.FileManager1.service` and Nautilus's `org.freedesktop.FileManager1.service` both claimed it. The bus chose Luciole, so every "open folder" and "show in folder" request from browsers and portals opened Luciole, even though the element said Nautilus stayed the default.
 
-The fix is to delete the losing package's activation file in its element's `install-commands` (`(>):`) instead of hoping for a particular order. That covers activation only. A process that calls `g_bus_own_name` without `DO_NOT_QUEUE` still queues for the name and takes it whenever the name has no owner. Luciole's normal windows do this, so a Luciole started by hand owns `FileManager1` while it runs if Nautilus wasn't already running.
+The fix is to ship exactly one activation file instead of hoping for a particular order. For a krytis element, delete the losing file in its `install-commands` (`(>):`). That is how Nautilus kept the name until #1845. For a junction element, see below. That covers activation only. A process that calls `g_bus_own_name` without `DO_NOT_QUEUE` still queues for the name and takes it whenever the name has no owner. Luciole's normal windows do this, so a Luciole started by hand owns `FileManager1` while it runs if Nautilus wasn't already running.
+
+**Deleting a file a junction element installs, without mirroring the element.** The Luciole default trial (#1845) needed Nautilus's `org.freedesktop.FileManager1.service` gone, and `core/nautilus.bst` belongs to gnome-build-meta. A mirror would rebuild Nautilus in krytis's project scope and bring a drift check, an update-path entry and an inventory row, all for one deleted file. Instead `config/file-manager-default.bst` carries `public: bst: integration-commands: - rm "%{datadir}/dbus-1/services/org.freedesktop.FileManager1.service"` and depends on `core/nautilus.bst`. Integration commands run when `oci/krytis/runtime.bst` composes the stack, after every element is staged, and BuildStream's compose plugin drops from its output any file an integration command removed (`buildstream/plugins/elements/compose.py`, `removed_files`, BuildStream 2). Use plain `rm`, not `rm -f`, so a renamed upstream file fails the build instead of quietly shipping two activators. The dependency on the owning element keeps the command valid wherever the element is integrated, including a `bst artifact checkout` of it alone.
 
 When switching the default file manager, verify the directory MIME default, FileManager1 cold activation and runtime ownership, and portal FileChooser independently. Portal OpenDirectory can use FileManager1 to reveal an item. A single activation file controls cold start, and either installed app can still claim the name when launched directly. The trial and rollback procedure is in [the Luciole default plan](../plans/2026-12-01-luciole-default-trial.md).
 

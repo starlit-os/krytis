@@ -1,7 +1,7 @@
 # Luciole -- native Wayland file manager from noctalia-dev (C++23, direct
 # Wayland + OpenGL ES, a static in-tree copy of Noctalia's UI library, no
-# Qt/GTK). Shipped next to Nautilus for evaluation (#1649); Nautilus stays
-# the default file manager.
+# Qt/GTK). Shipped next to Nautilus for evaluation (#1649), and on trial as
+# Umbriel's default file manager (#1845, config/file-manager-default.bst).
 #
 # Update-path gate: upstream noctalia-dev/luciole has no tags or releases
 # (checked 2026-11-17). kind: git_repo, track: refs/heads/main, same as
@@ -37,23 +37,19 @@
 # gnome-build-meta packages them.
 #
 # Session integration (as of b40c963):
-# - FileChooser: Luciole installs luciole.portal, and upstream
-#   xdg-desktop-portal-umbriel's umbriel-portals.conf prefers it
-#   (FileChooser=luciole;gtk). krytis's /etc/xdg umbriel-portals.conf
-#   (config/xdg-desktop-portal-routing.bst) sets default=umbriel;gnome;gtk
-#   with no FileChooser key, which shadows that, so Open/Save stays on
-#   xdp-gnome. mise run portal-routing-check asserts it. Changing it is a
-#   Design/Breakage Gate decision (#1649 question 3).
-# - org.freedesktop.FileManager1: Nautilus keeps it. Luciole's
-#   dev.noctalia.luciole.FileManager1.service claimed the same bus name as
-#   Nautilus's org.freedesktop.FileManager1.service, and with two activation
-#   files for one name the bus picked Luciole, so "open folder" / "show in
-#   folder" opened Luciole windows. install-commands below deletes Luciole's
-#   file. A Luciole window started by hand still queues for the name
-#   (src/app/file_manager_service.cpp, G_BUS_NAME_OWNER_FLAGS_NONE) and holds
-#   it while it runs if Nautilus isn't already the owner.
-#   docs/skills/desktop.md § Two activation files for one D-Bus name.
-# - inode/directory: installing Luciole doesn't change the MIME default.
+# - FileChooser: Luciole installs luciole.portal and the activation file
+#   for org.freedesktop.impl.portal.desktop.luciole. krytis's /etc/xdg
+#   umbriel-portals.conf (config/xdg-desktop-portal-routing.bst) routes
+#   FileChooser=luciole;gnome for the #1845 trial; its default=umbriel;gnome;gtk
+#   alone would resolve to xdp-gnome. mise run portal-routing-check asserts it.
+# - org.freedesktop.FileManager1: Luciole's
+#   dev.noctalia.luciole.FileManager1.service (`luciole --file-manager-service`)
+#   is the only activation file for the name. config/file-manager-default.bst
+#   deletes Nautilus's at compose time; the two must not ship together
+#   (docs/skills/desktop.md § Two activation files for one D-Bus name).
+#   A Nautilus started by hand still requests the name at runtime.
+# - inode/directory: config/file-manager-default.bst ships Umbriel's
+#   umbriel-mimeapps.list with Luciole first.
 kind: meson
 
 build-depends:
@@ -97,11 +93,6 @@ depends:
 - freedesktop-sdk.bst:components/libxml2.bst
 # Shared library (libtomlplusplus.so.3), so `depends` (desktop/noctalia.bst).
 - freedesktop-sdk.bst:components/tomlplusplus.bst
-
-config:
-  install-commands:
-    (>):
-    - rm "%{install-root}%{datadir}/dbus-1/services/dev.noctalia.luciole.FileManager1.service"
 
 variables:
   meson-local: >-
