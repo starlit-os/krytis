@@ -4,7 +4,7 @@
 
 **Issue:** #1822 (parent #1364) · **Status (2026-12-02):** not started. Blocked on the
 Design and Security Gates (#1822 comment of 2026-11-30). Part 1 of 4; parts 2–4 depend
-on it.
+on it. Revised after entrapta's review of `5136120` (PR #1847).
 
 **Goal:** Ship Fedora's Microsoft-signed shim, MokManager, `mokutil` and Krytis's public
 db certificate in the image, and fail the seal if the signed boot binaries lack SBAT.
@@ -128,15 +128,22 @@ from the Koji RPM, `Containerfile` seal stage, `python3-pefile` (already in the 
   (keys from `mise run pull-keys`). Record its SHA-256 fingerprint in the commit message.
 - [ ] **Step 2: Write the failing assertion first.** In the sealed stage, after the
   `db_key`/`db_crt` match check, add:
-  `cmp /usr/lib/krytis/secure-boot/krytis-db.cer <(openssl x509 -in /run/secrets/db_crt -outform DER)`.
-  Before the element exists, `mise run seal-uki` must fail with `No such file`.
+  `openssl x509 -in /run/secrets/db_crt -outform DER -out /tmp/db-check.der && cmp /usr/lib/krytis/secure-boot/krytis-db.cer /tmp/db-check.der`.
+  Use a temporary file, not process substitution: `RUN` runs under `/bin/sh`. Before the
+  element exists, `mise run seal-uki` must fail with `No such file`.
 - [ ] **Step 3:** Add the element to `stacks/bootc.bst`, rebuild, and run
   `mise run seal-uki`. The `cmp` passes.
-- [ ] **Step 4: SBAT assertion.** After `sbverify` on the signed systemd-boot, assert that
-  `.sbat` exists and its first line is `sbat,1,` in
-  `/usr/lib/systemd/boot/efi/systemd-bootx64.efi` (a `python3 -c` over `pefile`, which the
-  image ships). Add the same check on `/out/krytis.efi` in `Containerfile.seal-uki`'s
-  `uki-builder` stage. Make each failure message say shim would refuse the binary.
+- [ ] **Step 4: SBAT assertion.** After `sbverify` on the signed systemd-boot, check its
+  `.sbat` section in `/usr/lib/systemd/boot/efi/systemd-bootx64.efi` with a
+  `python3 -c` over `pefile`, which the image ships. Section presence is only the
+  structural part. Also parse the CSV records and require all of:
+  - the `sbat,1,` header record
+  - a `systemd-boot,<gen>,…` record
+  - a `systemd-boot.<vendor>,…` record, with integer generations
+
+  Add the same check on `/out/krytis.efi` in `Containerfile.seal-uki`'s `uki-builder`
+  stage, requiring `systemd-stub` records instead. Make each failure message say shim's
+  SBAT policy would refuse the binary.
 - [ ] **Step 5: Prove both assertions bite.** On a scratch branch, flip one byte of
   `krytis-db.cer`, run `mise run seal-uki` and expect the `cmp` failure. Revert. For SBAT,
   run the same `pefile` check against the unsigned `linuxx64.efi.stub` with `.sbat`
@@ -152,9 +159,13 @@ from the Koji RPM, `Containerfile` seal stage, `python3-pefile` (already in the 
 - Create: GitHub issue "Track Fedora shim updates" (≤ 5 words, one `effort:` label and
   one status comment, per AGENTS.md)
 
-- [ ] **Step 1:** Replace "There is no SBAT story" with what's true after Task 3: the
-  shipped SBAT lines (quote both `.sbat` sections from the built image), that shim
-  enforces them against the firmware's `SbatLevel`, and that the seal fails without them.
+- [ ] **Step 1:** Replace "There is no SBAT story" with what's true after Task 3:
+  - The shipped SBAT records. Quote both `.sbat` sections from the built image.
+  - Who enforces what: **shim** applies its SBAT policy (`SbatLevel`, rhboot/shim
+    `SbatLevel_Variable.txt`) to the binaries it loads (systemd-boot, and the UKI through
+    the shim protocol). **Firmware** applies `dbx`, which covers shim itself, and SBAT
+    plays no part there.
+  - The seal fails without the records.
 - [ ] **Step 2:** In `secure-boot.md`, record how a shim bump is noticed: Task 1's update
   path, or the tracking issue if that path is a `PINNED` entry. Also record what an SBAT
   revocation of `systemd-boot`/`systemd-stub` generation 1 would mean (both binaries need

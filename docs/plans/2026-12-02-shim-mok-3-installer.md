@@ -3,70 +3,91 @@
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Issue:** #1822 (parent #1364) · **Status (2026-12-02):** not started. Needs part 2
-(`krytis-secure-boot update --esp`, `status`). Breakage Gate: this touches the install
-path.
+(`krytis-secure-boot update`, `enroll`, `status`). Breakage Gate: this touches the
+install path. Revised after entrapta's review of `5136120` (PR #1847).
 
-**Goal:** A sealed install made from the live ISO has shim at `\EFI\BOOT\BOOTX64.EFI`
-before its first boot, and the Krytis MOK is queued unless the firmware already trusts
-the certificate. That makes the first boot work with Secure Boot on. If either step
-fails, the install still succeeds and the user is told how to enroll later.
+**Goal:** A sealed install made from the live ISO boots shim on its first boot, through
+an explicit firmware entry, and the Krytis MOK is queued unless the firmware already
+trusts the certificate. The user sees the MokManager password, or recovery steps if
+something failed, in the live session itself. A failure here never fails the install.
 
 **Architecture:** Replace the live image's `/usr/local/bin/fisherman` symlink with a
-krytis-owned wrapper that runs the real fisherman and then, on success, calls part 2's
-`krytis-secure-boot update --esp <target ESP> --no-bootorder` and `enroll`. Krytis owns
-that symlink (`live/src/configure-live-krytis.sh`), and the installer flatpak calls that
-path through pkexec. So no change to tuna-os/fisherman or bootc-installer is needed, and
-the Upstream Gate isn't touched.
+krytis-owned wrapper. It runs the real fisherman with the caller's exact arguments, and
+on success it calls part 2's `krytis-secure-boot update --esp <target ESP> --loader <target ESP>/EFI/systemd/systemd-bootx64.efi --disk <disk> --part <n> --boot-next`,
+then `enroll --if-needed`. Krytis owns that symlink (`live/src/configure-live-krytis.sh`),
+and the installer flatpak calls that path through pkexec. So no change to
+tuna-os/fisherman or bootc-installer is needed, and the Upstream Gate isn't touched.
 
-**Tech Stack:** Bash, `jq` or `python3` (both in the live image), `lsblk`, `mount`,
-`mokutil`, polkit `exec.path`.
+**Tech Stack:** Bash, `python3` (JSON), `lsblk`, `findmnt`, `mount`, `efibootmgr`,
+`mokutil`, `notify-send`, polkit `exec.path`.
 
 **Spec:** #1822 Scope item 5. Where the issue says "queue the MOK from fisherman's
 post-install", this plan does it from a wrapper around fisherman, for the reason above.
 
 ## Global Constraints
 
-- **Why install time and not only part 2's first-boot service:** with Secure Boot on and
-  factory keys, the firmware checks `BOOTX64.EFI` against `db`, never MokList. A freshly
-  installed `BOOTX64.EFI` is systemd-boot signed by Krytis, so the firmware refuses it
-  before part 2's service can ever run.
-- Act only when the installed image is sealed: the target ESP has
-  `EFI/Linux/krytis.efi`.
-- The MOK password is part 2's `MOK_PASSWORD` (`For the honor of Grayskull`). Read it
-  from `krytis-secure-boot status --json`'s `mok_password`; don't copy it into the
-  wrapper. Show it in the installer's completion output.
-- A failure here doesn't fail the install. Fisherman's exit status stays the wrapper's
-  exit status, and the Secure Boot step logs to `/var/log/bootc-installer.log` (the
-  recipe's `log_file`).
-- `mokutil --import` writes `MokNew` into the running machine's NVRAM. The live session
-  runs on the target machine, so that is the right place.
-- Don't set BootOrder from the live session (`--no-bootorder`). Part 2's service fixes it
-  on the first boot. `bootc install` already made an entry for `\EFI\systemd\`, and on
-  the first boot shim at `\EFI\BOOT\` covers firmware that only falls back to the
-  removable path.
+- **Why install time and not only part 2's boot-time service:** with Secure Boot on and
+  factory keys, the firmware checks the binary it launches against its own `db`, never
+  MokList. A MOK only helps once shim is running. The entry `bootc install` creates
+  points at `\EFI\systemd\systemd-bootx64.efi`, which factory keys refuse. Relying on the
+  firmware falling back to `\EFI\BOOT\BOOTX64.EFI` after that refusal would leave the
+  first boot up to the firmware.
+- **Boot entry policy, from the live session, after both chain sets are complete**
+  (part 2's procedure, NVRAM last):
+  - Create the `StarlitOS Krytis` entry for `\EFI\krytis\shimx64.efi` on the target disk
+    and ESP partition.
+  - Put it first in `BootOrder`.
+  - Remove the target's `\EFI\systemd\systemd-bootx64.efi` entry.
+  - Set `BootNext` to the shim entry.
+
+  Part 2's service keeps the same order on every later boot.
+- **Bind to the disk fisherman actually used.** Resolve the recipe's `disk` with
+  `realpath` once, before running fisherman, and use that device afterwards. After the
+  install it must have exactly one direct ESP partition (`PARTTYPE`
+  `c12a7328-f81f-11d2-ba4b-00a0c93ec93b`). If there are none, or more than one, skip and
+  report.
+- **Act only on a sealed target:** part 2's sealed check runs on the *mounted target
+  ESP* (`EFI/Linux/krytis.efi` verifies against the certificate), never on the live
+  session's `/boot`.
+- **Exit status:** run `fisherman-real "$@"`, keeping every argument, and save its status
+  immediately. The Secure Boot steps and cleanup (`trap` unmount) never change it.
+- **MOK queue policy:** part 2's, unchanged. The installer always queues unless the
+  certificate is trusted or a request is pending, whatever the live session's Secure Boot
+  state. That gives one MokManager confirmation on the first boot.
+- **Telling the user.** The bootc-installer GUI is upstream, so the wrapper can't add
+  text to its final page. It sends a persistent desktop notification to the live
+  session's user, with `notify-send --urgency=critical` through the user's bus via
+  `systemd-run --user -M liveuser@ --wait`. Either:
+  - Success: `Secure Boot: on the next boot, choose "Enroll MOK" and type the password: For the honor of Grayskull`
+  - Failure: `Secure Boot setup didn't finish. The install is fine. After booting, run: sudo krytis-secure-boot update && sudo krytis-secure-boot enroll`
+
+  The same line goes to `/var/log/bootc-installer.log` (the recipe's `log_file`). Read the
+  password from `krytis-secure-boot status --json`'s `mok_password`; don't copy it into
+  the wrapper.
 
 ## Review Focus
 
-- **The user installs to a disk other than the first one.** Expect the wrapper to find
-  the ESP on the recipe's `disk`, not on whatever is mounted at `/boot` in the live
-  session. Task 1 test with the ESP on partition 2 of `/dev/vdc`.
+- **The user installs to a disk other than the first one,** or one with leftover ESPs.
+  Expect the wrapper to use the recipe's resolved disk and refuse to guess on zero or
+  multiple ESPs. Task 1 tests.
 - **An unsealed payload ISO** (`mise run build-iso` without `--sealed`). Expect no ESP
-  rewrite and no MOK queued. Task 1 test.
-- **The live session booted with Secure Boot off, and the firmware will be switched on
-  later.** Expect the chain installed anyway (one layout) and the MOK still queued.
-  `mokutil --import` works with Secure Boot off, and MokManager acts on the next shim
-  boot. Task 2 asserts `MokNew` exists in the varstore after an SB-off install.
+  rewrite, no NVRAM change and no MOK queued. Task 1 test, plus Task 2 Step 6.
+- **The live session booted with Secure Boot off.** Expect the chain, the entry and
+  `BootNext` installed, and the MOK queued. Task 2 carries the live VM's **own
+  varstore** into the installed boot, so `MokNew` survives.
 - **The user already enrolled the key from the ISO's "Enroll key from disk"** (part 4).
-  Expect no second queue: `enroll --if-needed` sees `mode=mok`. Task 2, second run.
-- **fisherman fails.** Expect the wrapper to touch nothing and pass fisherman's exit
-  code through. Task 1 test with a stub fisherman exiting 3.
+  Expect no second queue (`trust=mok`), and the installed disk to boot with Secure Boot
+  on using that same varstore. Task 2 Step 5.
+- **fisherman fails,** or `update` fails. Expect fisherman's status passed through and
+  untouched NVRAM in the first case. In the second, expect no `enroll` call, the
+  failure notification, and exit 0. Task 1 tests.
 
 ---
 
 ### Task 1: The fisherman wrapper
 
 **Files:**
-- Create: `live/src/krytis-fisherman-wrapper` (bash)
+- Create: `live/src/krytis-fisherman-wrapper` (`#!/usr/bin/bash`, `set -uo pipefail`)
 - Create: `live/src/tests/fisherman-wrapper.bats` (or the repo's existing shell-test
   style)
 - Modify: `live/src/configure-live-krytis.sh`. Keep finding the real binary in the
@@ -77,57 +98,83 @@ post-install", this plan does it from a wrapper around fisherman, for the reason
   context.
 
 **Interfaces:**
-- Consumes: `krytis-secure-boot update --esp DIR --no-bootorder`,
-  `krytis-secure-boot enroll --if-needed`, `krytis-secure-boot status --json` (part 2).
-  The live image is built from the Krytis image, so it has them.
-- Produces: `/usr/local/bin/fisherman <recipe.json> [args…]`. The same CLI as fisherman,
-  with the exit status passed through.
+- Consumes: part 2's `krytis-secure-boot update --esp DIR --loader FILE --disk DEV --part N --boot-next`,
+  `krytis-secure-boot enroll --if-needed` and `krytis-secure-boot status --json`. The live
+  image is built from the Krytis image, so it has them.
+- Produces: `/usr/local/bin/fisherman [args…]`. The same CLI as fisherman, every argument
+  passed through, exit status unchanged.
 
 - [ ] **Step 1: Write the tests,** with stubs on `PATH` (`fisherman-real`, `mount`,
-  `umount`, `lsblk`, `krytis-secure-boot`) that record their calls. Cases:
-  - fisherman exits 0, the recipe names `/dev/vdc`, and its ESP is `/dev/vdc2`
-    (`lsblk -no PARTTYPE` = `c12a7328-f81f-11d2-ba4b-00a0c93ec93b`) holding
-    `EFI/Linux/krytis.efi` → `update --esp <mnt> --no-bootorder`, then
-    `enroll --if-needed`, both called, and the exit is 0
-  - fisherman exits 3 → no Secure Boot calls, exit 3
-  - ESP without `EFI/Linux/krytis.efi` → no Secure Boot calls, exit 0
-  - `update` fails → `enroll` isn't called, one line is logged, exit 0
+  `umount`, `lsblk`, `findmnt`, `krytis-secure-boot`, `systemd-run`) that record their
+  calls. Cases:
+  - **Success path:** extra args (`--debug /tmp/r.json`) reach `fisherman-real`
+    unchanged. It exits 0, the recipe names `/dev/disk/by-id/x` resolving to
+    `/dev/vdc`, and `/dev/vdc2` is the only ESP holding a verifying
+    `EFI/Linux/krytis.efi`. Expect `update --esp <mnt> --loader <mnt>/EFI/systemd/systemd-bootx64.efi --disk /dev/vdc --part 2 --boot-next`,
+    then `enroll --if-needed`, then a success notification containing the password, and
+    exit 0.
+  - fisherman exits 3 → no Secure Boot calls, exit 3.
+  - Two ESP partitions on the disk → no `update`, failure notification, exit 0.
+  - ESP without `EFI/Linux/krytis.efi` (unsealed) → no Secure Boot calls and no
+    notification, exit 0.
+  - `update` exits 1 → no `enroll`, failure notification, exit 0.
+  - The `umount` stub fails during cleanup → exit status still fisherman's.
 - [ ] **Step 2:** Run the tests. They fail.
-- [ ] **Step 3:** Implement the wrapper. Read `disk` from the recipe with
-  `python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["disk"])'`, mount the
-  ESP partition at a `mktemp -d`, and always unmount on exit (`trap`). When the MOK is
-  queued, print `Secure Boot: on the next boot, choose "Enroll MOK" and type the password: For the honor of Grayskull`
-  to stdout, which the installer log shows.
+- [ ] **Step 3:** Implement the wrapper. Find the recipe path among the arguments (the
+  first argument ending in `.json`, which matches the SSH harness and the installer
+  today). If there's none, just `exec fisherman-real "$@"`.
 - [ ] **Step 4:** Run the tests. They pass.
 - [ ] **Step 5: Commit** `feat(live): install the shim chain and queue the MOK after fisherman (#1822)`.
 
 ### Task 2: End-to-end checks in the ISO install tests
 
 **Files:**
-- Modify: `mise/tasks/iso-install-test` (or `scripts/iso-install-fisherman.sh`, which
-  already runs `sudo /usr/local/bin/fisherman /tmp/krytis-recipe.json`)
-- Modify: `docs/skills/krytis-live-config.md` (the wrapper, and why it's at install time)
+- Modify: `scripts/iso-install-fisherman.sh` (it already runs
+  `sudo /usr/local/bin/fisherman /tmp/krytis-recipe.json`)
+- Modify: `mise/tasks/iso-install-test`: add `#USAGE flag "--keep-vars <path>"` to copy
+  the live VM's writable varstore (`iso-boot-live`'s `--ovmf-vars-scratch`) out after
+  the install, and `#USAGE flag "--shim-boot"` to boot the installed disk with part 2's
+  `shim-boot-test --vars <that file>` instead of plain `boot-test`
+- Modify: `docs/skills/krytis-live-config.md` (the wrapper, and why it's at install
+  time)
 
-- [ ] **Step 1: Write the assertions** that run after a sealed install
-  (`mise run build-iso --sealed`, then `iso-install-test`). Mount the target ESP from the
-  live VM and check `EFI/BOOT/BOOTX64.EFI` is byte-identical to
-  `/usr/lib/krytis/secure-boot/shimx64.efi`, and that `EFI/BOOT/grubx64.efi` verifies
-  with `sbverify --cert` against `krytis-db.cer`. Also check `mokutil --list-new` lists
-  the Krytis certificate's fingerprint.
-- [ ] **Step 2:** Run them against an ISO built before Task 1. They fail on
-  `BOOTX64.EFI`.
+- [ ] **Step 1: Write the assertions** that run in the live VM after a sealed install
+  (`mise run build-iso --sealed`, then `iso-install-test`):
+  - The target ESP's `EFI/BOOT/BOOTX64.EFI` and `EFI/krytis/shimx64.efi` are
+    byte-identical to `/usr/lib/krytis/secure-boot/shimx64.efi`.
+  - Both `grubx64.efi` files verify against `krytis-db.cer`.
+  - `efibootmgr` shows the `StarlitOS Krytis` entry first with `BootNext` set to it, and
+    no `\EFI\systemd\` entry for that disk.
+  - `mokutil --list-new` lists the Krytis certificate's fingerprint.
+  - `busctl --user` (or a `dbus-monitor` started before the install) saw the success
+    notification with the password.
+- [ ] **Step 2:** Run them against an ISO built before Task 1. They fail on `BOOTX64.EFI`.
 - [ ] **Step 3:** Rebuild the ISO with Task 1 and run them. They pass.
-- [ ] **Step 4:** Boot the installed disk with `mise run shim-boot-test --leg mok-manager`
-  (part 2), skipping its Secure Boot-off preparation boot because the MOK is already
-  queued. It reaches SSH with `mode=mok`. This is the #1822 requirement "one MokManager
-  confirmation after install".
-- [ ] **Step 5:** Run an unsealed ISO install. `BOOTX64.EFI` is systemd-boot and no MOK
-  is queued.
-- [ ] **Step 6: Commit** `test(live): assert the shim chain and queued MOK after install (#1822)`.
+- [ ] **Step 4: Install with Secure Boot off and boot on the live VM's own varstore.**
+  Run `iso-install-test --keep-vars /var/tmp/krytis-live-vars.fd --shim-boot`. The
+  installed disk boots through `BootNext` to shim, MokManager opens, and it's completed
+  with the password. With Secure Boot then turned on, it reaches SSH with `mode=mok`.
+  This is #1822's "one MokManager confirmation after install".
+- [ ] **Step 5: Install from a Secure Boot-on live session** in which the key was already
+  enrolled from the ISO (part 4's `--enroll-from-disk`). No MOK is queued, and the
+  installed disk boots straight to SSH on the same varstore with `mode=mok`, with no
+  MokManager.
+- [ ] **Step 6:** Run an unsealed ISO install. `BOOTX64.EFI` is systemd-boot, nothing was
+  queued, NVRAM is untouched, and there's no notification.
+- [ ] **Step 7: The graphical path once.** Run `mise run iso-e2e-test` (the GUI
+  installer) and take QEMU `screendump`s after the install. Confirm the notification is
+  visible in the live session. Note whether the installer's final page also shows the
+  wrapper's stdout, and record it in `krytis-live-config.md`.
+- [ ] **Step 8: Commit** `test(live): assert the shim entry, chain and queued MOK after install (#1822)`.
 
 ## Verification for the PR
 
-On melog: `mise run build-iso --sealed`, then `mise run iso-install-test`,
-`mise run shim-boot-test --leg mok-manager --disk <installed disk>` and
-`mise run boot-test`. Then the unsealed `mise run build-iso`, `mise run iso-install-test`
-and `mise run boot-test`. Finally `mise run docs-links`.
+On melog, in this order:
+
+1. `mise run build-iso --sealed`.
+2. `mise run iso-install-test --keep-vars … --shim-boot`, with Secure Boot off.
+3. Step 5's Secure Boot-on install (once part 4 has landed).
+4. `mise run iso-e2e-test`.
+5. The unsealed `mise run build-iso`, then `mise run iso-install-test` and
+   `mise run boot-test`.
+6. `mise run docs-links`.
