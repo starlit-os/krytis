@@ -27,8 +27,10 @@ from the Koji RPM, `Containerfile` seal stage, `python3-pefile` (already in the 
   from Koji and pinned by SHA-256. Port `elements/bluefin/fedora-shim.bst` from
   projectbluefin/dakota; record the Dakota commit the URL and checksum came from in the
   element header.
-- `mokutil` is not in the freedesktop-sdk junction. Build it like Dakota's
-  `elements/bluefin/secure-boot-tools.bst`.
+- `mokutil` comes from the junction: `gnome-build-meta.bst:freedesktop-sdk-extra.bst:components/mokutil.bst`
+  (0.7.2 on 2026-12-02), as Dakota's `secure-boot-tools.bst` uses it. No krytis element is
+  needed; it's listed in `stacks/bootc.bst` and follows the junction (found while
+  implementing, 2026-12-02).
 - Install paths, used by parts 2–4 unchanged:
   `/usr/lib/krytis/secure-boot/shimx64.efi`, `/usr/lib/krytis/secure-boot/mmx64.efi`,
   `/usr/lib/krytis/secure-boot/krytis-db.cer` (DER), `/usr/bin/mokutil`.
@@ -71,7 +73,9 @@ from the Koji RPM, `Containerfile` seal stage, `python3-pefile` (already in the 
   and the SHA-256 for 16.1-7, and change only the install destination to
   `%{indep-libdir}/krytis/secure-boot/`. Don't run `strip` on the EFI binaries
   (`strip-binaries: ''`): stripping breaks the Microsoft signature.
-- [ ] **Step 2:** Choose the update path. Koji RPMs aren't `git_repo` tags, so use option
+- [ ] **Step 2:** Choose the update path. *(Done 2026-12-02: `PINNED` in
+  `update-path-check`, watched in #1850; the `fedora_koji` alias was added to
+  `include/aliases.yml`.)* Koji RPMs aren't `git_repo` tags, so use option
   (b): a row in `TARGETS` in `mise/tasks/tarball-update` if a provider fits the Koji
   layout, or else a `fedora-shim-update` task plus a `track-mise` job. If neither fits in
   this PR, add a `PINNED` entry in `mise/tasks/update-path-check` naming Task 4's tracking
@@ -85,7 +89,11 @@ from the Koji RPM, `Containerfile` seal stage, `python3-pefile` (already in the 
   Both pass.
 - [ ] **Step 5: Commit** `feat(secure-boot): ship Fedora shim 16.1-7 (#1822)`.
 
-### Task 2: `elements/core/mokutil.bst`
+### Task 2: mokutil (from the junction)
+
+**Superseded while implementing (2026-12-02):** gnome-build-meta's freedesktop-sdk-extra
+already builds mokutil, so this task became one line in `stacks/bootc.bst`. The steps
+below are kept as the record of what was planned.
 
 **Files:**
 - Create: `elements/core/mokutil.bst`

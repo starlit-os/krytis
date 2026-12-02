@@ -29,9 +29,16 @@ trust states. `esp-update-test` and `selfenroll-test` are updated for the shim l
 - **One ESP layout on every sealed machine** (#1364 direction). Don't detect a mode
   before installing the chain, and don't build a shim-less layout for fully enrolled
   machines.
-- ESP files, written by `update`. Each directory is one **chain set**:
-  - `\EFI\krytis\{shimx64.efi, mmx64.efi, grubx64.efi}`
+- **ESP files, written by `update`, in two A/B slots plus the removable fallback.**
+  Each directory is one **chain set**, and shim loads `grubx64.efi` and `mmx64.efi` from
+  its own directory:
+  - `\EFI\krytis\a\{shimx64.efi, mmx64.efi, grubx64.efi}`
+  - `\EFI\krytis\b\{shimx64.efi, mmx64.efi, grubx64.efi}`
   - `\EFI\BOOT\{BOOTX64.EFI (= shim), mmx64.efi, grubx64.efi}`
+
+  The **active slot** is the one the first `BootOrder` entry points at, and the other is
+  the **previous slot**. A slot directory is only ever written while no boot entry
+  points first at it.
 - The source of `grubx64.efi` is the signed systemd-boot (`--loader`; by default
   `/usr/lib/systemd/boot/efi/systemd-bootx64.efi`, which the seal step signs). Shim launches the file
   name `grubx64.efi`. Shim and MokManager always come from the same part 1 package; never
@@ -41,27 +48,50 @@ trust states. `esp-update-test` and `selfenroll-test` are updated for the shim l
   `\EFI\BOOT\BOOTX64.EFI` it identifies as another loader (shim), but it enumerates
   sibling `.efi` files in `\EFI\BOOT\` and will refresh `\EFI\BOOT\grubx64.efi`, because
   that file identifies as systemd-boot. That refresh is harmless: it comes from the same
-  `/usr` file, already signed. `update` owns both chain sets and runs after it, so the
-  signed copies are what end up there.
-- **Boot entries and BootOrder:** a firmware entry labelled `StarlitOS Krytis` points at
-  `\EFI\krytis\shimx64.efi` on the ESP's own disk and partition (`efibootmgr --disk
-  --part`) and goes first in `BootOrder`. Remove any entry pointing at
-  `\EFI\systemd\systemd-bootx64.efi`. Part 3 also sets `BootNext` to the shim entry for
-  the first boot. NVRAM is changed **last**, after both chain sets are complete.
+  `/usr` file, already signed. `update` owns all three chain sets and runs after it, so
+  the signed copies are what end up there.
+- **Boot entries and BootOrder:**
+  - Two firmware entries: `StarlitOS Krytis` points at the active slot's `shimx64.efi`,
+    and `StarlitOS Krytis (previous)` at the other slot. Both are on the ESP's own disk
+    and partition (`efibootmgr --disk --part`).
+  - `BootOrder` starts with active, then previous.
+  - Remove only those `\EFI\systemd\systemd-bootx64.efi` entries whose device path
+    names **this ESP's partition** (match the `HD(…)` node's partition GUID against the
+    ESP's `PARTUUID`, not just the file name). Entries for other disks survive.
+  - Part 3 also sets `BootNext` to the active entry for the first boot.
+- **Update procedure,** which must be idempotent and keep a firmware-reachable, complete
+  chain at every instant:
+  1. Write the previous (inactive) slot: each file as `*.new`, verify it (hash against
+     its source; `sbverify` for `grubx64.efi`), `fsync`, rename, then `sync -f` the ESP.
+  2. Change NVRAM: point `StarlitOS Krytis` at that slot and the `(previous)` entry at
+     the old active slot, with BootOrder active-then-previous. The old active slot is now
+     the fallback entry and is left untouched.
+  3. Refresh `\EFI\BOOT\` the same way as step 1. It's only reached when both entries
+     fail.
+
+  A crash in step 1 leaves the active entry's slot intact. A crash in step 3 leaves both
+  slots intact. Part 3, which starts with no slots, writes slot `a`, then `\EFI\BOOT\`,
+  then NVRAM. Per-file rename is atomic while the filesystem runs, but it isn't a
+  crash-durable transaction across a set of FAT files. The slot discipline is what makes
+  the guarantee, and Task 5's `interrupt` leg proves it by booting.
 - The ESP is mounted at `/boot` (gpt-auto's `boot.automount`, or
   `config/esp-automount.bst` on LUKS roots). The os-release `ID` is `krytis`.
 - **Sealed check on the ESP being changed,** not on the running system's `/boot`: the
   target ESP has `EFI/Linux/krytis.efi`, and both it and the source `grubx64.efi` verify
   with `sbverify --cert <PEM>` against `krytis-db.cer`. Convert the DER to a temporary PEM
   first; the script is Bash, but keep it free of process substitution so it reads the
-  same in tests. On an unsealed target, `update` and `enroll` exit 0 and do nothing, and
-  `status` reports `sealed=no`.
+  same in tests. On an unsealed target, `update` exits 0 and does nothing, `enroll`
+  reports `skipped`, and `status` reports `sealed=no`. All three take `--esp DIR` (default
+  `/boot`), so the live session in part 3 always names the target.
 - **Error contract:** `update` and `enroll` exit non-zero on any failure. Only the systemd
   unit swallows it (`ExecStart=-…`), so part 3 sees the real error and skips `enroll`
   when `update` failed.
 - **MOK queue policy:**
   - `enroll --if-needed` queues the certificate unless it's already trusted (in MokList,
-    or in firmware `db`) or a request is already pending (`mokutil --list-new`). The
+    or in firmware `db`) or a request is already pending (`mokutil --list-new`). It
+    prints exactly one result word on stdout and exits 0: `queued`, `trusted`, `pending`
+    or `skipped` (unsealed target). Any failure exits non-zero. Callers decide what to
+    tell the user from that word. The
     Secure Boot state doesn't matter: `mokutil --import` works with Secure Boot off, and
     MokManager acts on the next shim boot.
   - The installer (part 3) calls it. The boot-time service never does, so existing
@@ -79,18 +109,6 @@ trust states. `esp-update-test` and `selfenroll-test` are updated for the shim l
   read it from there (`krytis-secure-boot status --json` exposes it as `mok_password`
   for part 3 and the tests). MokManager reads keys with a US layout, so the docs tell
   users on other layouts to type it as if on a US keyboard.
-- **Update procedure,** which must be idempotent and leave one complete chain bootable
-  at every moment:
-  1. Write every new file as `*.new` in both sets.
-  2. Verify each `*.new` (hash against the source, and `sbverify` for `grubx64.efi`).
-  3. `fsync` each file, then `sync -f` the ESP filesystem.
-  4. Replace `\EFI\krytis\` completely: children first, then shim, then `sync -f`.
-  5. Then do the same for `\EFI\BOOT\`.
-  6. Change NVRAM last.
-
-  Per-file rename is atomic while the filesystem runs, but it isn't a crash-durable
-  transaction across a set of FAT files. The ordering is what guarantees one complete set
-  at any instant.
 - `status` output keys, used by part 3 and by tests:
   - `sealed`
   - `secure_boot` (`enabled` or `disabled`, whether the firmware enforces)
@@ -99,7 +117,13 @@ trust states. `esp-update-test` and `selfenroll-test` are updated for the shim l
   - `krytis_kek` (`yes` or `no`, whether the Krytis KEK is in firmware `KEK`)
   - `mode` (`full` when `trust=db` and `krytis_kek=yes`, `mok` when `trust=mok`,
     otherwise `none`)
-  - `revocation` (`dbx-append` only when `krytis_kek=yes`, otherwise `fwupd`)
+  - `revocation`: a comma-separated set, or `unknown` when none can be established.
+    `dbx-append` when `krytis_kek=yes`. `fwupd` when firmware `KEK` contains a
+    Microsoft KEK (Microsoft Corporation KEK CA 2011 or KEK 2K CA 2023, matched by
+    certificate SHA-256). `files/microsoft-uefi-certs/` holds only the db CAs today, so
+    Task 1 adds both KEK certificates (`mise run fetch-microsoft-certs`, extended) and
+    ships them under `/usr/lib/krytis/secure-boot/microsoft-kek/`. LVFS dbx updates are signed
+    by those. The Krytis KEK being absent doesn't prove the Microsoft one is there.
   - `chain` (`installed`, `missing` or `stale`)
   - `booted_via_shim` (`yes` or `no`, from shim's runtime variables, so tests can tell
     "files present" from "actually launched")
@@ -111,8 +135,8 @@ trust states. `esp-update-test` and `selfenroll-test` are updated for the shim l
 ## Review Focus
 
 - **Power loss in the middle of an update on an ESP that is *already* on shim.** Expect
-  the other set to stay complete and bootable. Task 2 kills the update at each phase,
-  both on a fresh ESP and on an already-migrated one.
+  the first BootOrder entry's slot to stay complete, and the machine to boot. Task 2
+  checks the files, and Task 5's `interrupt` leg boots after each step.
 - **`bootctl update` running before or after us.** Expect shim to stay byte-identical,
   `\EFI\systemd\` to update, and both sets to end up with the signed copies. Task 6
   changes `esp-update-test` to assert exactly that.
@@ -135,13 +159,18 @@ trust states. `esp-update-test` and `selfenroll-test` are updated for the shim l
 - Create: `files/secure-boot-chain/tests/status.bats` (or the shell test style already in
   `mise/tasks`; match whichever the repo has)
 - Create: `elements/config/secure-boot-chain.bst` (`kind: manual`, installs to
-  `/usr/libexec/krytis-secure-boot`, with a symlink at `/usr/bin/krytis-secure-boot`)
+  `/usr/libexec/krytis-secure-boot`, with a symlink at `/usr/bin/krytis-secure-boot`, and
+  the Microsoft KEK certificates to `/usr/lib/krytis/secure-boot/microsoft-kek/`)
+- Modify: `mise/tasks/fetch-microsoft-certs` (also fetch
+  `microsoft-corporation-kek-ca-2011.der` and `microsoft-corporation-kek-2k-ca-2023.der`
+  from Microsoft's published URLs, with SHA-256 pins in the task, as it does for the db
+  CAs)
 
 **Interfaces:**
 - Consumes: `/usr/lib/krytis/secure-boot/{shimx64.efi,mmx64.efi,krytis-db.cer}` and
   `mokutil` (part 1).
-- Produces: `krytis-secure-boot status [--json] [--esp DIR] [--efivars DIR]`. The two
-  directory overrides exist for tests and for part 3.
+- Produces: `krytis-secure-boot status [--json] [--esp DIR] [--efivars DIR]`. `--esp`
+  is for part 3, which names the target. `--efivars` is for tests.
 
 - [ ] **Step 1: Write the tests** against fixture trees: a fake ESP dir and a fake
   efivarfs with `SecureBoot-8be4df61-…`, `db-d719b2cb-…`, `KEK-8be4df61-…` and
@@ -149,8 +178,10 @@ trust states. `esp-update-test` and `selfenroll-test` are updated for the shim l
   - unsealed ESP → `sealed=no`
   - SB off → `secure_boot=disabled`, and trust is still reported
   - certificate in MokList → `trust=mok, mode=mok, revocation=fwupd`
-  - certificate in `db` and Krytis KEK → `mode=full, revocation=dbx-append`
-  - certificate in `db` with an OEM KEK only → `trust=db, krytis_kek=no, mode=none, revocation=fwupd`
+  - certificate in `db`, Krytis KEK and a Microsoft KEK → `mode=full, revocation=dbx-append,fwupd`
+  - certificate in `db`, Krytis KEK only (replace-mode enrollment) → `revocation=dbx-append`
+  - certificate in `db` with an OEM KEK only → `trust=db, krytis_kek=no, mode=none, revocation=unknown`
+  - certificate in MokList, factory KEK with a Microsoft KEK → `revocation=fwupd`
   - chain files match → `chain=installed`; `grubx64.efi` differs from the source → `stale`
 - [ ] **Step 2:** Run the tests. Expected: all fail (the script doesn't exist).
 - [ ] **Step 3:** Implement `status`. Parse the signature lists from efivars (or use
@@ -168,39 +199,52 @@ trust states. `esp-update-test` and `selfenroll-test` are updated for the shim l
 
 **Interfaces:**
 - Produces: `krytis-secure-boot update [--esp DIR] [--loader FILE] [--disk DEV --part N] [--boot-next]`,
-  exit 0 when both sets are current and non-zero on any failure.
+  exit 0 when the active slot and `\EFI\BOOT\` are current, and non-zero on any failure.
   - `--loader` is the signed systemd-boot to install as `grubx64.efi`. The default is
     `/usr/lib/systemd/boot/efi/systemd-bootx64.efi`. From the live session, part 3 passes
     the target ESP's `EFI/systemd/systemd-bootx64.efi`, which `bootctl install` copied
     from the sealed image (the target's composefs deployment isn't a plain `/usr` to read).
   - Without `--disk`/`--part`, the ESP's disk and partition come from
     `findmnt`/`lsblk` on `--esp`.
-  - `--boot-next` sets `BootNext` to the shim entry. Part 3 uses it.
+  - `--boot-next` sets `BootNext` to the active entry. Part 3 uses it.
+  - Test hook: when the file `/run/krytis-sb-test` exists, its content names a step
+    (`slot-files`, `nvram` or `fallback-files`) after which `update` exits 137, or `fail`
+    to make it exit 1 before touching anything. It's a file and not an environment
+    variable, because part 3's wrapper runs under pkexec, which drops the environment.
+    `/run` is tmpfs, so the hook can't survive a reboot or reach a real install. Task 5's
+    `interrupt` leg and part 3's failure test use it.
 
 - [ ] **Step 1: Write the tests.**
   - On a fresh `bootc install` ESP layout (copy the tree from an `iso-install-test` disk
     into a fixture), it writes exactly the Global Constraints files.
   - A second run changes nothing (compare mtimes and hashes).
-  - Interruption at each phase of the update procedure (`*.new` written, `\EFI\krytis\`
-    done, halfway through `\EFI\BOOT\`), on both a fresh ESP and an already-migrated ESP
-    with an older shim. After each kill, at least one set is complete and consistent
-    (shim, mm and grub from the same versions), and a rerun completes.
+  - Interruption after each step of the update procedure, on both a fresh ESP and an
+    already-migrated ESP with an older shim in the active slot. After each kill, the slot
+    the first BootOrder entry (stubbed NVRAM) points at is complete and consistent
+    (shim, mm and grub from one version), and a rerun completes. Whether firmware really
+    reaches it is proven by booting, in Task 5's `interrupt` leg.
+  - A second update flips the slots: the old active slot becomes `(previous)` and isn't
+    written.
   - A failure partway (an unwritable `\EFI\BOOT\` in the fixture) exits non-zero.
   - An unsealed target is left untouched.
-  - The efibootmgr calls (stubbed) come after every file operation, and they name the
-    ESP's disk and partition.
+  - The efibootmgr calls (stubbed) come after the slot's file operations, and they name
+    the ESP's disk and partition.
+  - NVRAM fixture with a `\EFI\systemd\systemd-bootx64.efi` entry on **another** disk
+    (different `HD()` partition GUID): that entry survives, and only this ESP's one is
+    removed.
 - [ ] **Step 2:** Run the tests. They fail.
 - [ ] **Step 3:** Implement the Global Constraints update procedure. Leave `\EFI\systemd\`
   alone: `bootctl` owns it.
 - [ ] **Step 4: fwupd.** Find where this image's fwupd UEFI capsule plugin looks for
   shim: run `fwupdtool esp-list` and `fwupdtool get-devices --plugins uefi_capsule` in a
   booted VM, and read its `fu-uefi-bootmgr` source at the shipped version. If the lookup
-  uses os-release `ID`, `\EFI\krytis\shimx64.efi` already covers it. If it uses
-  `org.gnome.os`, as Dakota's copy suggests, add `\EFI\org.gnome.os\shimx64.efi` as a
-  third, shim-only file, written in phase 4. Record the finding in
+  uses a fixed `\EFI\<id>\shimx64.efi` path (os-release `ID`, so `\EFI\krytis\`, or
+  `org.gnome.os` as Dakota's copy suggests), add that path as a shim-only copy, refreshed
+  after the slot switch. A shim-only copy isn't a chain set, so the slot guarantee
+  doesn't depend on it. Record the finding in
   `docs/skills/secure-boot.md` with the fwupd version.
 - [ ] **Step 5:** Run the tests. They pass.
-- [ ] **Step 6: Commit** `feat(secure-boot): install and refresh the shim chain on the ESP (#1822)`.
+- [ ] **Step 6: Commit** `feat(secure-boot): install and refresh the shim chain on the ESP in A/B slots (#1822)`.
 
 ### Task 3: `krytis-secure-boot-update.service`
 
@@ -234,23 +278,30 @@ trust states. `esp-update-test` and `selfenroll-test` are updated for the shim l
 - Create: `files/secure-boot-chain/tests/enroll.bats`
 
 **Interfaces:**
-- Produces: `krytis-secure-boot enroll [--if-needed]`. It
-  queues `/usr/lib/krytis/secure-boot/krytis-db.cer` with `mokutil --import`
-  and `MOK_PASSWORD`, fed on stdin twice. With `--if-needed` it applies the Global
-  Constraints queue policy, so the Secure Boot state doesn't matter. It exits non-zero if
-  `mokutil` fails. On success, it prints one line saying a reboot will open MokManager,
-  with the password `For the honor of Grayskull`. On an installed system it also writes
-  that line to `/run/motd.d/krytis-secure-boot`.
+- Produces: `krytis-secure-boot enroll [--if-needed] [--esp DIR]`.
+  - It queues `/usr/lib/krytis/secure-boot/krytis-db.cer` with `mokutil --import` and
+    `MOK_PASSWORD`, fed on stdin twice. MokNew lives in the running machine's NVRAM, so
+    from the live session this is the target machine.
+  - `--esp` (default `/boot`) is the target whose sealed check decides `skipped`.
+  - With `--if-needed` it applies the Global Constraints queue policy, so the Secure Boot
+    state doesn't matter.
+  - Stdout is exactly one result word: `queued`, `trusted`, `pending` or `skipped`. It
+    exits non-zero if `mokutil` fails.
+  - When run on an installed system (not with `--esp` pointing elsewhere) and the result
+    is `queued` or `pending`, it writes the MokManager instruction with the password to
+    `/run/motd.d/krytis-secure-boot`.
 
 - [ ] **Step 1: Write the tests** with a stub `mokutil` on `PATH` that records its argv
   and stdin. Cases:
-  - `trust=mok` → no call
-  - `trust=db` → no call
-  - `mok_pending=yes` → no call
-  - `trust=none` with SB off → one `--import` call
+  - `trust=mok` → no call, prints `trusted`
+  - `trust=db` → no call, prints `trusted`
+  - `mok_pending=yes` → no call, prints `pending`
+  - unsealed `--esp` → no call, prints `skipped`
+  - `trust=none` with SB off → one `--import` call, prints `queued`
   - `trust=none` with SB on → one `--import` call with stdin
-    `For the honor of Grayskull\nFor the honor of Grayskull\n` (spaces and case kept)
-  - `mokutil` exits 1 → `enroll` exits non-zero
+    `For the honor of Grayskull\nFor the honor of Grayskull\n` (spaces and case kept),
+    prints `queued`
+  - `mokutil` exits 1 → `enroll` exits non-zero, with nothing on stdout
 - [ ] **Step 2:** Run the tests. They fail.
 - [ ] **Step 3:** Implement it.
 - [ ] **Step 4:** Run the tests. They pass.
@@ -267,10 +318,17 @@ trust states. `esp-update-test` and `selfenroll-test` are updated for the shim l
 **Interfaces:**
 - `#USAGE flag "--disk <path>" default="/var/tmp/krytis-install.img"` (a sealed install
   from `iso-install-test`)
-- `#USAGE flag "--leg <name>"` (`mok-manager|cancel|no-mok|unsigned-uki|full|all`, default `all`)
-- `#USAGE flag "--vars <path>"`: start from this OVMF varstore instead of a fresh
-  Microsoft-keys copy. Part 3 uses it to carry the live VM's own varstore, with `MokNew`
-  or an already enrolled MOK, into the installed boot.
+- `#USAGE flag "--leg <name>"`: `mok-manager|cancel|no-mok|unsigned-uki|full|interrupt|all`
+  (default `all`, which runs these and needs no `--vars`), or one of the two
+  installed-boot legs below, which require `--vars` and are never part of `all`:
+  - `installed-pending`: start from the preserved varstore with MokNew already queued by
+    the installer. Expect MokManager on the first boot, complete it, then Secure Boot on
+    → SSH with `mode=mok`.
+  - `installed-enrolled`: start from a preserved varstore where the MOK is already
+    enrolled (from the ISO). Expect no MokManager, and SSH straight away with
+    `mode=mok`.
+- `#USAGE flag "--vars <path>"`: the starting OVMF varstore. It's used as is: the leg
+  doesn't queue its own MOK, and doesn't toggle Secure Boot except where the leg says.
 - Firmware: Secure Boot OVMF with **factory Microsoft keys** (OVMF's `.secboot` vars or
   `virt-fw-vars --enroll-microsoft`, whichever the host's edk2 provides). It's a fresh copy
   per leg unless `--vars` is given. The real pinned `mokutil` and shim/MokManager from
@@ -305,13 +363,21 @@ trust states. `esp-update-test` and `selfenroll-test` are updated for the shim l
 - [ ] **Step 5: The `unsigned-uki` control.** MOK enrolled as in Step 1, then strip the
   UKI's signature on the disk copy (`sbattach --remove /boot/EFI/Linux/krytis.efi`).
   Assert systemd-boot's rejection on the console and no SSH within 180 s.
+- [ ] **Step 5b: The `interrupt` leg.** On an already-migrated disk, for each hook
+  step: write the step name to `/run/krytis-sb-test`, run `update` over SSH, power the VM
+  off hard, and boot it again with Secure Boot on and the MOK enrolled. Assert SSH comes up each time, and that `status` afterwards reports which
+  slot booted. This is the firmware-level proof Task 2's fixture can't give.
 - [ ] **Step 6: The `full` leg** (the #1364 direction's extra cost). Start from a pristine
   Setup Mode varstore, enroll with `loader/keys/auto` as `selfenroll-test` does, and boot
   through shim. Assert SSH and `mode=full, revocation=dbx-append, chain=installed,
   booted_via_shim=yes`, and that no MOK got queued.
 - [ ] **Step 7:** Run `mise run shim-boot-test --leg all`. All legs pass. Paste the
   summary into the PR.
-- [ ] **Step 8: Commit** `test(secure-boot): shim-boot-test covers MOK, cancel, full and control legs (#1822)`.
+- [ ] **Step 7b:** Part 3 runs the two installed-boot legs (`installed-pending`,
+  `installed-enrolled`) against its preserved varstores. Here, run `installed-pending`
+  once against a varstore saved from the `mok-manager` leg after Step 1.2, to prove the
+  leg itself works.
+- [ ] **Step 8: Commit** `test(secure-boot): shim-boot-test covers MOK, cancel, interrupt, full and control legs (#1822)`.
 
 ### Task 6: Update `esp-update-test` and `selfenroll-test` for the shim layout
 
@@ -324,7 +390,7 @@ trust states. `esp-update-test` and `selfenroll-test` are updated for the shim l
   and currently expects systemd-boot there afterwards. Change the setup to a shim-layout
   ESP with an older systemd-boot at `\EFI\systemd\` and in both `grubx64.efi` files. Then
   assert all three:
-  - `BOOTX64.EFI` and `\EFI\krytis\shimx64.efi` are byte-identical to part 1's shim
+  - `BOOTX64.EFI` and both slots' `shimx64.efi` are byte-identical to part 1's shim
     before and after.
   - `\EFI\systemd\systemd-bootx64.efi` is updated by `systemd-boot-update.service`.
   - Both `grubx64.efi` files end up as the signed copy from `/usr`, after

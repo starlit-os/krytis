@@ -14,7 +14,8 @@ something failed, in the live session itself. A failure here never fails the ins
 **Architecture:** Replace the live image's `/usr/local/bin/fisherman` symlink with a
 krytis-owned wrapper. It runs the real fisherman with the caller's exact arguments, and
 on success it calls part 2's `krytis-secure-boot update --esp <target ESP> --loader <target ESP>/EFI/systemd/systemd-bootx64.efi --disk <disk> --part <n> --boot-next`,
-then `enroll --if-needed`. Krytis owns that symlink (`live/src/configure-live-krytis.sh`),
+then `enroll --if-needed --esp <target ESP>`, and tells the user based on `enroll`'s
+result word. Krytis owns that symlink (`live/src/configure-live-krytis.sh`),
 and the installer flatpak calls that path through pkexec. So no change to
 tuna-os/fisherman or bootc-installer is needed, and the Upstream Gate isn't touched.
 
@@ -32,12 +33,13 @@ post-install", this plan does it from a wrapper around fisherman, for the reason
   points at `\EFI\systemd\systemd-bootx64.efi`, which factory keys refuse. Relying on the
   firmware falling back to `\EFI\BOOT\BOOTX64.EFI` after that refusal would leave the
   first boot up to the firmware.
-- **Boot entry policy, from the live session, after both chain sets are complete**
-  (part 2's procedure, NVRAM last):
-  - Create the `StarlitOS Krytis` entry for `\EFI\krytis\shimx64.efi` on the target disk
-    and ESP partition.
+- **Boot entry policy, from the live session,** done by part 2's `update` on a fresh
+  target: write slot `a` and `\EFI\BOOT\`, then change NVRAM last.
+  - Create the `StarlitOS Krytis` entry for `\EFI\krytis\a\shimx64.efi` on the target
+    disk and ESP partition.
   - Put it first in `BootOrder`.
-  - Remove the target's `\EFI\systemd\systemd-bootx64.efi` entry.
+  - Remove only the `\EFI\systemd\systemd-bootx64.efi` entry whose device path names
+    the target ESP's partition GUID.
   - Set `BootNext` to the shim entry.
 
   Part 2's service keeps the same order on every later boot.
@@ -57,11 +59,18 @@ post-install", this plan does it from a wrapper around fisherman, for the reason
 - **Telling the user.** The bootc-installer GUI is upstream, so the wrapper can't add
   text to its final page. It sends a persistent desktop notification to the live
   session's user, with `notify-send --urgency=critical` through the user's bus via
-  `systemd-run --user -M liveuser@ --wait`. Either:
-  - Success: `Secure Boot: on the next boot, choose "Enroll MOK" and type the password: For the honor of Grayskull`
-  - Failure: `Secure Boot setup didn't finish. The install is fine. After booting, run: sudo krytis-secure-boot update && sudo krytis-secure-boot enroll`
+  `systemd-run --user -M liveuser@ --wait`. What it says depends on `enroll`'s result:
+  - `queued` or `pending`: `Secure Boot: on the next boot, choose "Enroll MOK" and type the password: For the honor of Grayskull`
+  - `trusted`: `Secure Boot is ready: this machine already trusts StarlitOS Krytis.`
+  - `skipped` (unsealed): no notification.
+  - Any failure (no unique ESP, `update` or `enroll` failing): `Secure Boot setup didn't finish. Don't restart yet: run "sudo krytis-install-secure-boot-retry" in a terminal. If it fails again, turn Secure Boot off in your firmware settings before restarting, and run "sudo krytis-secure-boot update && sudo krytis-secure-boot enroll" once booted.`
 
-  The same line goes to `/var/log/bootc-installer.log` (the recipe's `log_file`). Read the
+  The recovery path has to work from the live session, because an ESP or NVRAM failure
+  can stop the installed system from booting under factory Secure Boot. The wrapper
+  records the resolved disk in `/run/krytis-install-target`, and
+  `krytis-install-secure-boot-retry` (Task 1) reruns exactly the post-install steps
+  against it. The same line goes to `/var/log/bootc-installer.log` (the recipe's
+  `log_file`). Read the
   password from `krytis-secure-boot status --json`'s `mok_password`; don't copy it into
   the wrapper.
 
@@ -88,6 +97,11 @@ post-install", this plan does it from a wrapper around fisherman, for the reason
 
 **Files:**
 - Create: `live/src/krytis-fisherman-wrapper` (`#!/usr/bin/bash`, `set -uo pipefail`)
+- Create: `live/src/krytis-install-secure-boot-retry`, installed as
+  `/usr/local/bin/krytis-install-secure-boot-retry`. It reads `/run/krytis-install-target`
+  and reruns the post-install function, which lives in its own file
+  (`live/src/krytis-post-install-secure-boot.sh`) that both scripts source. It prints the
+  same notification text to the terminal.
 - Create: `live/src/tests/fisherman-wrapper.bats` (or the repo's existing shell-test
   style)
 - Modify: `live/src/configure-live-krytis.sh`. Keep finding the real binary in the
@@ -99,7 +113,8 @@ post-install", this plan does it from a wrapper around fisherman, for the reason
 
 **Interfaces:**
 - Consumes: part 2's `krytis-secure-boot update --esp DIR --loader FILE --disk DEV --part N --boot-next`,
-  `krytis-secure-boot enroll --if-needed` and `krytis-secure-boot status --json`. The live
+  `krytis-secure-boot enroll --if-needed --esp DIR` (result word on stdout) and
+  `krytis-secure-boot status --json --esp DIR`. The live
   image is built from the Krytis image, so it has them.
 - Produces: `/usr/local/bin/fisherman [args…]`. The same CLI as fisherman, every argument
   passed through, exit status unchanged.
@@ -111,13 +126,19 @@ post-install", this plan does it from a wrapper around fisherman, for the reason
     unchanged. It exits 0, the recipe names `/dev/disk/by-id/x` resolving to
     `/dev/vdc`, and `/dev/vdc2` is the only ESP holding a verifying
     `EFI/Linux/krytis.efi`. Expect `update --esp <mnt> --loader <mnt>/EFI/systemd/systemd-bootx64.efi --disk /dev/vdc --part 2 --boot-next`,
-    then `enroll --if-needed`, then a success notification containing the password, and
-    exit 0.
+    then `enroll --if-needed --esp <mnt>`, then (stub prints `queued`) a notification
+    containing the password, `/run/krytis-install-target` = `/dev/vdc`, and exit 0.
+  - `enroll` prints `trusted` → the "Secure Boot is ready" notification. It prints
+    `pending` → the password notification.
   - fisherman exits 3 → no Secure Boot calls, exit 3.
   - Two ESP partitions on the disk → no `update`, failure notification, exit 0.
   - ESP without `EFI/Linux/krytis.efi` (unsealed) → no Secure Boot calls and no
     notification, exit 0.
-  - `update` exits 1 → no `enroll`, failure notification, exit 0.
+  - `update` exits 1 → no `enroll`, the failure notification naming
+    `krytis-install-secure-boot-retry`, exit 0.
+  - `krytis-install-secure-boot-retry` with `/run/krytis-install-target` present and the
+    stubs now succeeding → the same `update` and `enroll` calls, and the success text on
+    stdout.
   - The `umount` stub fails during cleanup → exit status still fisherman's.
 - [ ] **Step 2:** Run the tests. They fail.
 - [ ] **Step 3:** Implement the wrapper. Find the recipe path among the arguments (the
@@ -140,7 +161,7 @@ post-install", this plan does it from a wrapper around fisherman, for the reason
 
 - [ ] **Step 1: Write the assertions** that run in the live VM after a sealed install
   (`mise run build-iso --sealed`, then `iso-install-test`):
-  - The target ESP's `EFI/BOOT/BOOTX64.EFI` and `EFI/krytis/shimx64.efi` are
+  - The target ESP's `EFI/BOOT/BOOTX64.EFI` and `EFI/krytis/a/shimx64.efi` are
     byte-identical to `/usr/lib/krytis/secure-boot/shimx64.efi`.
   - Both `grubx64.efi` files verify against `krytis-db.cer`.
   - `efibootmgr` shows the `StarlitOS Krytis` entry first with `BootNext` set to it, and
@@ -151,19 +172,24 @@ post-install", this plan does it from a wrapper around fisherman, for the reason
 - [ ] **Step 2:** Run them against an ISO built before Task 1. They fail on `BOOTX64.EFI`.
 - [ ] **Step 3:** Rebuild the ISO with Task 1 and run them. They pass.
 - [ ] **Step 4: Install with Secure Boot off and boot on the live VM's own varstore.**
-  Run `iso-install-test --keep-vars /var/tmp/krytis-live-vars.fd --shim-boot`. The
+  Run `iso-install-test --keep-vars /var/tmp/krytis-live-vars.fd --shim-boot`, where
+  `--shim-boot` runs `shim-boot-test --leg installed-pending --vars <that file>`. The
   installed disk boots through `BootNext` to shim, MokManager opens, and it's completed
   with the password. With Secure Boot then turned on, it reaches SSH with `mode=mok`.
   This is #1822's "one MokManager confirmation after install".
 - [ ] **Step 5: Install from a Secure Boot-on live session** in which the key was already
-  enrolled from the ISO (part 4's `--enroll-from-disk`). No MOK is queued, and the
-  installed disk boots straight to SSH on the same varstore with `mode=mok`, with no
-  MokManager.
+  enrolled from the ISO (part 4's `--enroll-from-disk`). `enroll` prints `trusted`, no
+  MOK is queued, and the installed disk boots straight to SSH on the same varstore with
+  `mode=mok` and no MokManager (`shim-boot-test --leg installed-enrolled --vars …`).
 - [ ] **Step 6:** Run an unsealed ISO install. `BOOTX64.EFI` is systemd-boot, nothing was
   queued, NVRAM is untouched, and there's no notification.
-- [ ] **Step 7: The graphical path once.** Run `mise run iso-e2e-test` (the GUI
-  installer) and take QEMU `screendump`s after the install. Confirm the notification is
-  visible in the live session. Note whether the installer's final page also shows the
+- [ ] **Step 7: The graphical path once, for success and for failure.** Run
+  `mise run iso-e2e-test` (the GUI installer) and take QEMU `screendump`s after the
+  install. Confirm the password notification is visible in the live session. Then inject
+  a failure: before a second GUI install, write `fail` to `/run/krytis-sb-test` in the
+  live VM (part 2's hook), so `update` fails. Check the recovery notification is visible,
+  run `krytis-install-secure-boot-retry` over SSH after clearing the hook, and confirm the
+  target then has the chain. Note whether the installer's final page also shows the
   wrapper's stdout, and record it in `krytis-live-config.md`.
 - [ ] **Step 8: Commit** `test(live): assert the shim entry, chain and queued MOK after install (#1822)`.
 
