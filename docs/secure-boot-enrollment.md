@@ -190,8 +190,15 @@ What follows from this:
   image carries a newer version. A same-version re-sign would never reach installed
   machines. With a fixed key there is never a reason for one. See #1328 for where that
   update does and doesn't run.
-- **There is no SBAT story.** SBAT revocation is enforced by shim, and krytis's chain has
-  no shim. Revocation goes only through `dbx`.
+- **SBAT applies once shim is in the chain.** Shim applies its SBAT policy
+  (`SbatLevel`) to every binary it loads: systemd-boot directly, and the UKI through the
+  shim protocol. Firmware applies `dbx`, which covers shim itself; SBAT plays no part
+  there. The image ships Fedora's shim 16.1-7 under `/usr/lib/krytis/secure-boot/`
+  (#1822), but until the ESP chain switches to shim (#1822 part 2), installed machines
+  still boot systemd-boot directly, and revocation goes only through `dbx`. The seal
+  already refuses a systemd-boot or UKI without SBAT records (`scripts/sbat-check.py`).
+  Today they are `systemd-boot,1` / `systemd-boot.gnome-os,1` and `systemd-stub,1` /
+  `systemd-stub.gnome-os,1` (systemd 262.2 from gnome-build-meta).
 
 ### If a signing key leaks
 

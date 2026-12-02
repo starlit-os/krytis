@@ -83,7 +83,13 @@ DERIVED = {
 }
 
 # element -> the decision that blocks moving it. Empty is the healthy state.
-PINNED = {}
+PINNED = {
+    "core/fedora-shim.bst": (
+        "a shim bump changes what Secure Boot trusts (Microsoft signatures, SBAT generation), "
+        "so each one is checked by hand; new Bodhi-pushed builds and SBAT revocations are "
+        "watched in #1850"
+    ),
+}
 
 Loader = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
 

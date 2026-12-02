@@ -1501,6 +1501,43 @@ Anything else that has to rewrite the loader, or check it, must still find the E
 from `LoaderDevicePartUUID` itself and not rely on `/boot` or `/efi` being mounted.
 `dbx-append`'s ESP scan already reads the ESP with mtools that way.
 
+## SBAT and shim updates (#1822)
+
+*Shipped with #1822 part 1, 2026-12-02. Shim is in the image but not yet on the ESP.*
+
+**What carries SBAT.** Checked with `pefile` on the built image (2026-12-01/02):
+
+| Binary | Records |
+|---|---|
+| `shimx64.efi`, `mmx64.efi` (Fedora 16.1-7) | `shim,4`, `shim.rh,3`, `shim.redhat,3`, `shim.fedora,3` |
+| `systemd-bootx64.efi` | `systemd-boot,1`, `systemd-boot.gnome-os,1` (systemd 262.2) |
+| `linuxx64.efi.stub` (so every UKI) | `systemd-stub,1`, `systemd-stub.gnome-os,1` |
+
+The systemd records come from gnome-build-meta's systemd build, not from krytis. A
+systemd or gnome-build-meta bump could drop or change them. `scripts/sbat-check.py` runs
+in both seal steps (`Containerfile` on the signed systemd-boot, `Containerfile.seal-uki`
+on the UKI) and fails the seal unless the header record, six fields per record with an
+integer generation, the component record and a vendor record are all present. Section
+presence alone isn't checked as enough.
+
+**Who enforces what.** Shim applies its SBAT policy (`SbatLevel`, rhboot/shim
+`SbatLevel_Variable.txt`) to what it loads. Firmware applies `dbx` to shim itself. An
+SBAT revocation of `systemd-boot` or `systemd-stub` generation 1 would need a systemd
+built with a higher generation, which only gnome-build-meta can provide. A revocation of
+`shim` generation 4 needs a newer Fedora shim.
+
+**How a shim bump is noticed.** `core/fedora-shim.bst` pins a Koji RPM by SHA-256. No
+`tarball-update` provider fits Koji, and a shim bump changes what Secure Boot trusts, so
+the element is `PINNED` in `mise/tasks/update-path-check`, and #1850 is where Bodhi
+releases and SBAT revocations are watched. Pin only Bodhi-pushed builds: Koji
+garbage-collects untagged ones.
+
+**The public db certificate lives in the repo** (`files/secure-boot/krytis-db.cer`,
+installed by `config/secure-boot-cert.bst`; owner decision, 2026-12-02). The sealed stage
+`cmp`s it against the signing certificate, so a rotation (#447) that forgets to
+regenerate it fails the seal rather than shipping a certificate MokManager would enroll
+uselessly.
+
 ## A sealed UKI's frozen cmdline breaks every installer that expects to inject kargs
 
 A UKI measures and signs its kernel cmdline *inside* the image. Nothing at install time

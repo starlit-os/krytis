@@ -46,6 +46,7 @@ ARG SEAL_SECURE_BOOT=false
 
 RUN --mount=type=secret,id=db_key --mount=type=secret,id=db_crt \
     --mount=type=bind,from=localhost/krytis:sealed-base,target=/target \
+    --mount=type=bind,source=scripts/sbat-check.py,target=/run/sbat-check.py \
     if [ "$SEAL_SECURE_BOOT" = "true" ]; then \
         mkdir -p /out && \
         SOURCE_DATE_EPOCH=$(python3 -c 'import ssl, sys; print(int(ssl.cert_time_to_seconds(sys.argv[1])))' \
@@ -57,7 +58,8 @@ RUN --mount=type=secret,id=db_key --mount=type=secret,id=db_crt \
             --signtool systemd-sbsign \
             --sign-kernel \
             --output /out/krytis.efi && \
-        sbverify --cert /run/secrets/db_crt /out/krytis.efi \
+        sbverify --cert /run/secrets/db_crt /out/krytis.efi && \
+        python3 /run/sbat-check.py /out/krytis.efi systemd-stub \
     ; fi
 
 FROM localhost/krytis:sealed-base
