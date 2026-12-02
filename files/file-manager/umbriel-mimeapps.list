@@ -1,0 +1,7 @@
+# krytis: Umbriel's file manager default for the Luciole trial (#1845).
+# GIO reads $XDG_DATA_DIRS/applications/<desktop>-mimeapps.list for
+# XDG_CURRENT_DESKTOP=Umbriel; ~/.config/mimeapps.list and /etc/xdg files
+# still win. Nautilus stays installed as the next candidate.
+# Rollback: docs/plans/2026-12-01-luciole-default-trial.md.
+[Default Applications]
+inode/directory=dev.noctalia.luciole.desktop;org.gnome.Nautilus.desktop;

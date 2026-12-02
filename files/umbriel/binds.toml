@@ -38,7 +38,8 @@
 # stays the command-executing terminal via /etc/xdg/xdg-terminals.list
 # (krytis#1005).
 "Mod+Return" = { action = "spawn seance" }
-"Mod+E" = "spawn nautilus"
+# Luciole default trial (#1845); rollback restores `spawn nautilus`.
+"Mod+E" = "spawn luciole"
 
 # niri: `Mod+Shift+7 { show-hotkey-overlay; }` -- Mod+Shift+/ on a US layout.
 "Mod+Shift+7" = { action = "cheatsheet-toggle", repeat = false }
