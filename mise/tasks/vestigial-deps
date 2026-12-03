@@ -43,7 +43,7 @@ import sys
 
 STACK = "oci/krytis/stack.bst"
 ANSI = re.compile(r"\x1b\[[0-9;]*m")
-SONAME_FILE = re.compile(r"^lib.*\.so(\.\d+)*$")
+SONAME_FILE = re.compile(r"^(lib|ld-linux).*\.so(\.\d+)*$")
 LIBDIR = re.compile(r"^usr/lib(64)?(/[^/]+-linux-gnu)?/")
 # Aggregates by design: their deps are what they ship, not what they link.
 SKIP_ELEMENT = re.compile(r"^(stacks/|oci/|plugins/|freedesktop-sdk\.bst$|gnome-build-meta\.bst$)")
@@ -186,9 +186,12 @@ def main():
     files = contents(closure)
     provides = {}  # soname -> {element}
     libs_of = {}   # element -> {soname}
+    shipped = {}   # element -> {basename of every .so it ships, any directory}
     for el, paths in files.items():
         for p in paths:
             base = p.rsplit("/", 1)[-1]
+            if "/debug/" not in p and SONAME_FILE.match(base):
+                shipped.setdefault(el, set()).add(base)
             if LIBDIR.match(p) and "/debug/" not in p and SONAME_FILE.match(base):
                 provides.setdefault(base, set()).add(el)
                 libs_of.setdefault(el, set()).add(base)
@@ -221,6 +224,13 @@ def main():
         rows = []
         reach = closure_of(e, deps) | {e}
         unreached = sorted(s for s in needed - own if provides.get(s) and not provides[s] & reach)
+        # A soname nothing in the closure ships, in a library directory or anywhere
+        # else (bundled private libraries such as zen-browser's count as the
+        # element's own): either a missing library or a provider whose artifact
+        # isn't cached, so report it rather than drop it.
+        anywhere = set().union(*shipped.values()) if shipped else set()
+        unprovided = sorted(s for s in needed - shipped.get(e, set())
+                            if not provides.get(s) and s not in anywhere)
         for d in deps.get(e, ()):
             if SKIP_DEP.search(d):
                 continue
@@ -236,6 +246,9 @@ def main():
                           if provides.get(s) and not provides[s] & without)
             rows.append(f"    CANDIDATE  {d}" + (f"\n               would lose: {' '.join(lose)}" if lose else ""))
             candidates += 1
+        if unprovided:
+            rows.append(f"    UNPROVIDED {' '.join(unprovided)}\n"
+                        "               linked, but no element in the closure ships it")
         if unreached:
             rows.append(f"    UNDECLARED {' '.join(unreached)}\n"
                         "               linked, but no runtime dep of this element reaches a provider")

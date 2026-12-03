@@ -1188,6 +1188,10 @@ element that ships it. Each line it prints is one of:
   works only because something else ships the library, usually a library that sits in
   `build-depends` only (`core/openssh.bst` and `core/pam-u2f.bst` linked libfido2,
   libpam and libcrypto with all three build-only until #573).
+- **UNPROVIDED**: a linked soname that no element in the closure ships anywhere (a
+  `.so` bundled inside the element itself, like zen-browser's, counts as its own). Either
+  the library is missing from the image or its provider's artifact isn't cached; the
+  `WARNING` line at the top lists uncached elements. None on 2026-12-03.
 
 What the first run (2026-12-03, 37 candidates) taught about reading it:
 
