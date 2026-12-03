@@ -21,7 +21,23 @@ config:
   - ':'
   install-commands:
   - install -Dm644 krytis-db.cer "%{install-root}%{indep-libdir}/krytis/secure-boot/krytis-db.cer"
+  # The public Krytis KEK, so krytis-secure-boot status can tell full enrollment
+  # (Krytis KEK in firmware: dbx-append works) from a machine that only trusts
+  # the db key. Checked against the signing KEK at seal, like the db one.
+  - install -Dm644 krytis-kek.cer "%{install-root}%{indep-libdir}/krytis/secure-boot/krytis-kek.cer"
+  # Microsoft's two KEK certificates (mise run fetch-microsoft-certs), matched
+  # against firmware KEK to say whether Microsoft-signed dbx updates (fwupd/LVFS)
+  # can apply. Never enrolled.
+  - |
+    for cert in microsoft-kek/*.der; do
+      install -Dm644 "$cert" "%{install-root}%{indep-libdir}/krytis/secure-boot/microsoft-kek/$(basename "$cert")"
+    done
 
 sources:
 - kind: local
   path: files/secure-boot/krytis-db.cer
+- kind: local
+  path: files/secure-boot/krytis-kek.cer
+- kind: local
+  path: files/microsoft-kek-certs
+  directory: microsoft-kek

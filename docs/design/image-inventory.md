@@ -90,6 +90,7 @@ element does, its row's text is a review question.
 | `core/efibootmgr.bst` | efibootmgr. |
 | `core/fedora-shim.bst` | Fedora's Microsoft-signed shim 16.1-7 and MokManager, the first stage of the shim + MOK boot chain (#1822). Installed under `/usr/lib/krytis/secure-boot/`; nothing on the ESP uses it until part 2. |
 | `config/secure-boot-cert.bst` | The public Krytis db certificate (DER) at `/usr/lib/krytis/secure-boot/krytis-db.cer`, for MokManager and `mokutil --import` (#1822). The seal refuses to proceed unless it matches the signing certificate. |
+| `config/secure-boot-chain.bst` | `krytis-secure-boot` (`status`, `update`, `enroll`) and `krytis-secure-boot-update.service`, which keep the shim + MOK chain (A/B slots under `\EFI\krytis\` and `\EFI\BOOT\`) on the ESP of sealed installs (#1822). |
 | `config/bootc.bst` | bootc install config, kargs (root rw, plymouth, FIDO2 LUKS) and `prepare-root.conf`. |
 | `config/secureboot-loader-conf.bst` | First-boot oneshot that makes systemd-boot auto-enroll secure-boot keys on real hardware. |
 | `config/pcrlock-policy-mask.bst` | Masks `systemd-pcrlock-make-policy.service`, whose TPM NV-index policy goes stale on the first firmware update and fails every measured-UKI boot (#1584). |

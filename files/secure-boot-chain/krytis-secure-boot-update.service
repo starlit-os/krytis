@@ -1,0 +1,28 @@
+# Keep the shim + MOK boot chain on the ESP in step with the booted image (#1822).
+#
+# bootc never writes ESP loaders, and bootctl update (systemd-boot-update.service)
+# only refreshes \EFI\systemd\. This runs after it, writes the inactive A/B slot,
+# points the "StarlitOS Krytis" boot entry at it, then refreshes \EFI\BOOT\. It
+# also migrates installs made before the shim chain existed. It never queues a
+# MOK: existing installs migrate without a MokManager prompt, and someone who
+# wants Secure Boot later runs `krytis-secure-boot enroll` (docs/secure-boot-enrollment.md).
+#
+# A failed update must not leave the system degraded, so the leading '-' ignores
+# its exit status here and only here; `krytis-secure-boot status` then reports
+# chain=stale or missing. The script itself exits non-zero on failure so the
+# installer wrapper in the live image sees real errors.
+[Unit]
+Description=Install and refresh the shim + MOK boot chain on the ESP
+Documentation=file:///usr/libexec/krytis-secure-boot
+After=systemd-boot-update.service boot.mount
+RequiresMountsFor=/boot
+# bootc puts a composefs install's UKI at EFI/Linux/bootc/bootc_composefs-<digest>.efi.
+# The script checks every UKI there is signed with the Krytis db key.
+ConditionDirectoryNotEmpty=/boot/EFI/Linux
+
+[Service]
+Type=oneshot
+ExecStart=-/usr/libexec/krytis-secure-boot update
+
+[Install]
+WantedBy=multi-user.target

@@ -18,6 +18,7 @@ depends:
   - core/fedora-shim.bst
   - gnome-build-meta.bst:freedesktop-sdk-extra.bst:components/mokutil.bst
   - config/secure-boot-cert.bst
+  - config/secure-boot-chain.bst
   - config/bootc.bst
   - config/secureboot-loader-conf.bst
   # Masks systemd-pcrlock-make-policy.service. Its NV-index policy goes stale

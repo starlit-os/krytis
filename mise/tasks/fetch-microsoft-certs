@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-#MISE description="Fetch Microsoft's five UEFI db certificates into files/microsoft-uefi-certs/ (public, committed)"
+#MISE description="Fetch Microsoft's five UEFI db certificates into files/microsoft-uefi-certs/ and its two KEK certificates into files/microsoft-kek-certs/ (public, committed)"
 #MISE hide=true
 
 set -euo pipefail
@@ -34,30 +34,49 @@ CERTS=(
 
 urlencode() { python3 -c 'import urllib.parse,sys; print(urllib.parse.quote(sys.argv[1]))' "$1"; }
 
-for entry in "${CERTS[@]}"; do
+fetch_set() {  # fetch_set <base url> <dir> <local:upstream:CN>...
+local base="$1" dir="$2" entry local_name rest upstream_name want_cn got
+shift 2
+mkdir -p "$dir"
+for entry in "$@"; do
     local_name="${entry%%:*}"
     rest="${entry#*:}"
     upstream_name="${rest%%:*}"
     want_cn="${rest#*:}"
 
-    curl -sSfL --max-time 120 --retry 3 --retry-delay 10 "${BASE}/$(urlencode "${upstream_name}")" \
-        -o "${CERTS_DIR}/${local_name}"
+    curl -sSfL --max-time 120 --retry 3 --retry-delay 10 "${base}/$(urlencode "${upstream_name}")" \
+        -o "${dir}/${local_name}"
 
-    openssl x509 -inform DER -in "${CERTS_DIR}/${local_name}" -noout 2>/dev/null || {
+    openssl x509 -inform DER -in "${dir}/${local_name}" -noout 2>/dev/null || {
         echo "ERROR: ${local_name} is not a valid DER certificate" >&2; exit 1; }
 
     # A filename is a claim; verify it. The spacing around '=' in openssl's subject
     # output differs between 3.0 and 3.5, so match loosely (docs/skills/bootc-vm.md).
-    got=$(openssl x509 -inform DER -in "${CERTS_DIR}/${local_name}" -noout -subject |
+    got=$(openssl x509 -inform DER -in "${dir}/${local_name}" -noout -subject |
           sed 's/^subject=* *//')
     if ! grep -qE "CN *= *${want_cn}\$" <<<"${got}"; then
         echo "ERROR: ${local_name} should be '${want_cn}' but is:" >&2
         echo "       ${got}" >&2
         echo "       Upstream may have renamed or reissued it — check" >&2
-        echo "       ${BASE}/ before changing this list." >&2
+        echo "       ${base}/ before changing this list." >&2
         exit 1
     fi
 done
+}
+
+# Microsoft's two KEK certificates. They are NOT enrolled anywhere, so they live in their
+# own directory: the Containerfile's sealed stage adds every *.der in
+# files/microsoft-uefi-certs/ to db. krytis-secure-boot status matches firmware KEK
+# against them to say whether Microsoft-signed dbx updates (fwupd/LVFS) can apply (#1822).
+KEK_BASE="https://raw.githubusercontent.com/microsoft/secureboot_objects/main/PreSignedObjects/KEK/Certificates"
+KEK_DIR="files/microsoft-kek-certs"
+KEK_CERTS=(
+  "microsoft-corporation-kek-ca-2011.der:MicCorKEKCA2011_2011-06-24.der:Microsoft Corporation KEK CA 2011"
+  "microsoft-corporation-kek-2k-ca-2023.der:microsoft corporation kek 2k ca 2023.der:Microsoft Corporation KEK 2K CA 2023"
+)
+
+fetch_set "$BASE" "$CERTS_DIR" "${CERTS[@]}"
+fetch_set "$KEK_BASE" "$KEK_DIR" "${KEK_CERTS[@]}"
 
 # The old two-cert set used different names; leave nothing stale behind for the
 # Containerfile's *.der glob to pick up twice.
@@ -69,3 +88,8 @@ for cert in "${CERTS_DIR}"/*.der; do
         "$(openssl x509 -inform DER -in "$cert" -noout -subject | sed 's/^subject=* *//' | sed 's/.*CN *= *//')"
 done
 echo "==> $(ls "${CERTS_DIR}"/*.der | wc -l) certificates — all five of Microsoft's, per #464."
+echo "==> Microsoft KEK certificates in ${KEK_DIR}/ (status only, never enrolled):"
+for cert in "${KEK_DIR}"/*.der; do
+    printf '    %-42s %s\n' "$(basename "$cert")" \
+        "$(openssl x509 -inform DER -in "$cert" -noout -subject | sed 's/^subject=* *//' | sed 's/.*CN *= *//')"
+done

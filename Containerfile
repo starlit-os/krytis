@@ -101,6 +101,13 @@ RUN --mount=type=secret,id=db_key --mount=type=secret,id=db_crt \
             echo "       verifies nothing. Regenerate it from files/boot-keys/db.crt (#1822)." >&2; \
             exit 1; }; } && \
         rm -f /tmp/db-check.der && \
+        openssl x509 -in /run/secrets/kek_crt -outform DER -out /tmp/kek-check.der && \
+        { cmp /usr/lib/krytis/secure-boot/krytis-kek.cer /tmp/kek-check.der || { \
+            echo "FATAL: /usr/lib/krytis/secure-boot/krytis-kek.cer (files/secure-boot/krytis-kek.cer) is not" >&2; \
+            echo "       the KEK this image's keys are enrolled with. krytis-secure-boot status would" >&2; \
+            echo "       misreport full enrollment. Regenerate it from files/boot-keys/KEK.crt (#1822)." >&2; \
+            exit 1; }; } && \
+        rm -f /tmp/kek-check.der && \
         mkdir -p /var/tmp /usr/lib/bootc/install/secureboot-keys/auto && \
         SOURCE_DATE_EPOCH=$(python3 -c 'import ssl, sys; print(int(ssl.cert_time_to_seconds(sys.argv[1])))' \
             "$(openssl x509 -in /run/secrets/db_crt -noout -startdate | cut -d= -f2)") && \

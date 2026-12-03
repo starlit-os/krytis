@@ -1,0 +1,506 @@
+#!/usr/bin/python3
+"""krytis-secure-boot: keep the shim + MOK boot chain on the ESP (#1822).
+
+    krytis-secure-boot status [--json] [--esp DIR] [--efivars DIR]
+    krytis-secure-boot update [--esp DIR] [--loader FILE] [--disk DEV --part N] [--boot-next]
+    krytis-secure-boot enroll [--if-needed] [--esp DIR]
+
+The chain is shim -> Krytis-signed systemd-boot (as grubx64.efi) -> sealed UKI.
+The plan is "shim-mok-2-esp-chain" (PR #1847); this header keeps the
+parts a reader of this file needs.
+
+ESP layout. Each directory is one chain set, and shim loads grubx64.efi and
+mmx64.efi from its own directory:
+
+    \\EFI\\krytis\\a\\{shimx64.efi, mmx64.efi, grubx64.efi}   slot a
+    \\EFI\\krytis\\b\\{shimx64.efi, mmx64.efi, grubx64.efi}   slot b
+    \\EFI\\BOOT\\{BOOTX64.EFI (= shim), mmx64.efi, grubx64.efi}
+
+The active slot is the one the "StarlitOS Krytis" boot entry points at, read
+from NVRAM. update writes the other slot, verifies it, then points the entry at
+it and keeps the old slot as "StarlitOS Krytis (previous)", second in
+BootOrder. So a complete, firmware-reachable chain exists at every step, and a
+power cut can only lose the slot nothing points at first. \\EFI\\BOOT\\ is
+refreshed last; it's only reached when both entries fail. \\EFI\\systemd\\ is
+bootctl's (systemd-boot-update.service) and is never touched here.
+
+Error contract: update and enroll exit non-zero on any failure. Only the
+systemd unit ignores that (ExecStart=-), so the installer wrapper in the live
+image sees a real error.
+
+Test hook: when the file named by $KRYTIS_SB_TEST_HOOK (default
+/run/krytis-sb-test, tmpfs) exists, its content is "fail" (update exits 1 before
+touching anything) or a step name: slot-files, nvram or fallback-files, after
+which update exits 137. It's a file, not an environment variable, because the
+installer wrapper runs under pkexec, which drops the environment.
+"""
+
+import argparse
+import hashlib
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+
+DATA = os.environ.get("KRYTIS_SB_DATA", "/usr/lib/krytis/secure-boot")
+CERT = os.path.join(DATA, "krytis-db.cer")
+SHIM = os.path.join(DATA, "shimx64.efi")
+MOKMANAGER = os.path.join(DATA, "mmx64.efi")
+MS_KEK_DIR = os.path.join(DATA, "microsoft-kek")
+DEFAULT_LOADER = "/usr/lib/systemd/boot/efi/systemd-bootx64.efi"
+TEST_HOOK = os.environ.get("KRYTIS_SB_TEST_HOOK", "/run/krytis-sb-test")
+MOTD = os.environ.get("KRYTIS_SB_MOTD", "/run/motd.d/krytis-secure-boot")
+
+# The MokManager password for the one-time enrollment confirmation. Owner's
+# choice (2026-12-02): it guards nothing secret and is shown on screen.
+MOK_PASSWORD = "For the honor of Grayskull"
+
+LABEL = "StarlitOS Krytis"
+LABEL_PREVIOUS = "StarlitOS Krytis (previous)"
+SLOTS = ("a", "b")
+
+EFI_GLOBAL = "8be4df61-93ca-11d2-aa0d-00e098032b8c"
+EFI_IMAGE_SECURITY_DB = "d719b2cb-3d3a-4596-a3bc-dad00e67656f"
+SHIM_LOCK = "605dab50-e046-4300-abb6-3dd810dd8b23"
+EFI_CERT_X509 = bytes.fromhex("a159c0a5e494a74a87b5ab155c2bf072")  # a5c059a1-94e4-4aa7-87b5-ab155c2bf072, mixed-endian
+
+
+class Failure(Exception):
+    """A failure the caller should see as a non-zero exit."""
+
+
+def sha256_file(path):
+    digest = hashlib.sha256()
+    with open(path, "rb") as handle:
+        for block in iter(lambda: handle.read(1 << 20), b""):
+            digest.update(block)
+    return digest.hexdigest()
+
+
+def run(argv, **kwargs):
+    # No inherited stdin: a tool that unexpectedly reads it would block forever.
+    if "input" not in kwargs:
+        kwargs["stdin"] = subprocess.DEVNULL
+    return subprocess.run(argv, check=False, text=True, capture_output=True, **kwargs)
+
+
+# ---------------------------------------------------------------- efivars
+
+def read_efivar(efivars, name, guid):
+    """Return a variable's data without the 4-byte attribute header, or None."""
+    try:
+        with open(os.path.join(efivars, f"{name}-{guid}"), "rb") as handle:
+            return handle.read()[4:]
+    except FileNotFoundError:
+        return None
+
+
+def x509_hashes(esl):
+    """SHA-256 of every X.509 certificate in an EFI_SIGNATURE_LIST sequence."""
+    hashes = set()
+    offset = 0
+    while esl and offset + 28 <= len(esl):
+        sig_type = esl[offset:offset + 16]
+        list_size, header_size, sig_size = (
+            int.from_bytes(esl[offset + 16 + 4 * i:offset + 20 + 4 * i], "little") for i in range(3)
+        )
+        if list_size < 28 or offset + list_size > len(esl) or sig_size <= 16:
+            break
+        start = offset + 28 + header_size
+        if sig_type == EFI_CERT_X509:
+            for sig in range(start, offset + list_size, sig_size):
+                hashes.add(hashlib.sha256(esl[sig + 16:sig + sig_size]).hexdigest())
+        offset += list_size
+    return hashes
+
+
+def mok_list(efivars, base):
+    """Concatenate MokListRT, MokListRT1, ... (shim splits large lists)."""
+    parts = []
+    for index in range(0, 64):
+        data = read_efivar(efivars, base if index == 0 else f"{base}{index}", SHIM_LOCK)
+        if data is None:
+            break
+        parts.append(data)
+    return b"".join(parts) if parts else None
+
+
+def der_hashes(directory):
+    if not os.path.isdir(directory):
+        return set()
+    return {
+        sha256_file(os.path.join(directory, name))
+        for name in sorted(os.listdir(directory))
+        if name.endswith((".der", ".cer"))
+    }
+
+
+# ---------------------------------------------------------------- sealed check
+
+def verify(path, cert_pem):
+    return os.path.isfile(path) and run(["sbverify", "--cert", cert_pem, path]).returncode == 0
+
+
+class CertPem:
+    """The DER certificate as a temporary PEM file, which sbverify needs."""
+
+    def __enter__(self):
+        handle, self.path = tempfile.mkstemp(prefix="krytis-db.", suffix=".pem")
+        os.close(handle)
+        result = run(["openssl", "x509", "-inform", "DER", "-in", CERT, "-out", self.path])
+        if result.returncode != 0:
+            os.unlink(self.path)
+            raise Failure(f"can't read {CERT}: {result.stderr.strip()}")
+        return self.path
+
+    def __exit__(self, *exc):
+        os.unlink(self.path)
+
+
+def ukis(esp):
+    """Every UKI under EFI/Linux/. A composefs install puts it at
+    EFI/Linux/bootc/bootc_composefs-<digest>.efi, not under the image's name."""
+    found = []
+    for directory, _, names in os.walk(os.path.join(esp, "EFI", "Linux")):
+        found += [os.path.join(directory, n) for n in names if n.lower().endswith(".efi")]
+    return sorted(found)
+
+
+def sealed(esp, cert_pem):
+    """True when the ESP has at least one UKI and every UKI on it is signed with our db key."""
+    found = ukis(esp)
+    return bool(found) and all(verify(path, cert_pem) for path in found)
+
+
+# ---------------------------------------------------------------- NVRAM
+
+ENTRY = re.compile(r"^Boot([0-9A-Fa-f]{4})(\*?)\s+(.*?)\t(.*)$")
+
+
+def boot_entries():
+    """Parse `efibootmgr -v`: list of dicts and the BootOrder."""
+    result = run(["efibootmgr", "-v"])
+    if result.returncode != 0:
+        raise Failure(f"efibootmgr -v failed: {result.stderr.strip()}")
+    entries, order = [], []
+    for line in result.stdout.splitlines():
+        if line.startswith("BootOrder:"):
+            order = [item.strip().upper() for item in line.split(":", 1)[1].split(",") if item.strip()]
+            continue
+        match = ENTRY.match(line)
+        if not match:
+            continue
+        number, _, label, device_path = match.groups()
+        part = re.search(r"HD\(\d+,GPT,([0-9A-Fa-f-]{36})", device_path)
+        path = re.search(r"(\\EFI\\[^)\s]*\.efi)", device_path, re.IGNORECASE)
+        entries.append({
+            "number": number.upper(),
+            "label": label.strip(),
+            "partuuid": part.group(1).lower() if part else None,
+            "path": path.group(1) if path else None,
+        })
+    return entries, order
+
+
+def slot_of(entry):
+    match = re.match(r"\\EFI\\krytis\\([ab])\\shimx64\.efi$", entry["path"] or "", re.IGNORECASE)
+    return match.group(1).lower() if match else None
+
+
+def active_slot(entries, partuuid):
+    for entry in entries:
+        if entry["label"] == LABEL and (partuuid is None or entry["partuuid"] == partuuid):
+            slot = slot_of(entry)
+            if slot:
+                return slot
+    return None
+
+
+# ---------------------------------------------------------------- ESP files
+
+def slot_files(slot, loader):
+    return {
+        f"EFI/krytis/{slot}/shimx64.efi": SHIM,
+        f"EFI/krytis/{slot}/mmx64.efi": MOKMANAGER,
+        f"EFI/krytis/{slot}/grubx64.efi": loader,
+    }
+
+
+def fallback_files(loader):
+    return {"EFI/BOOT/BOOTX64.EFI": SHIM, "EFI/BOOT/mmx64.efi": MOKMANAGER, "EFI/BOOT/grubx64.efi": loader}
+
+
+def current(esp, files):
+    """True when every file exists on the ESP with its source's content."""
+    for relative, source in files.items():
+        target = os.path.join(esp, relative)
+        if not os.path.isfile(target) or sha256_file(target) != sha256_file(source):
+            return False
+    return True
+
+
+def write_set(esp, files, cert_pem):
+    """Stage every file as *.new, verify, fsync, then rename into place."""
+    staged = []
+    for relative, source in files.items():
+        target = os.path.join(esp, relative)
+        os.makedirs(os.path.dirname(target), exist_ok=True)
+        new = target + ".new"
+        shutil.copyfile(source, new)
+        with open(new, "rb") as handle:
+            os.fsync(handle.fileno())
+        if sha256_file(new) != sha256_file(source):
+            raise Failure(f"{new} doesn't match {source} after copying")
+        if relative.endswith("grubx64.efi") and not verify(new, cert_pem):
+            raise Failure(f"{source} isn't signed with the Krytis db key")
+        staged.append((new, target))
+    for new, target in staged:
+        os.replace(new, target)
+    os.sync()
+
+
+def test_hook(step):
+    try:
+        with open(TEST_HOOK) as handle:
+            wanted = handle.read().strip()
+    except FileNotFoundError:
+        return
+    if wanted == "fail" and step == "start":
+        raise Failure(f"test hook {TEST_HOOK} asked for a failure")
+    if wanted == step:
+        print(f"krytis-secure-boot: test hook: stopping after {step}", file=sys.stderr)
+        sys.stdout.flush()
+        os._exit(137)
+
+
+def esp_device(esp):
+    """The ESP's disk and partition number, from its mount.
+
+    /boot is usually an automount (gpt-auto's boot.automount, or krytis's
+    esp-automount generator on LUKS roots), so findmnt lists the autofs
+    placeholder (SOURCE "systemd-1") as well as the vfat mount. Touch the
+    directory so the automount fires, then take the /dev/ source."""
+    os.listdir(esp)
+    sources = run(["findmnt", "-nr", "-o", "SOURCE", "--mountpoint", esp]).stdout.split()
+    devices = [s for s in sources if s.startswith("/dev/")]
+    if not devices:
+        raise Failure(f"can't find the device mounted at {esp} (findmnt said {sources or 'nothing'})")
+    source = devices[-1]
+    fields = run(["lsblk", "-ndo", "PKNAME,PARTN", source]).stdout.split()
+    if len(fields) != 2:
+        raise Failure(f"can't find the disk and partition number of {source}")
+    return f"/dev/{fields[0]}", fields[1]
+
+
+def partuuid_of(disk, part):
+    device = run(["lsblk", "-nro", "PATH,PARTN,PARTUUID", disk]).stdout
+    for line in device.splitlines():
+        fields = line.split()
+        if len(fields) == 3 and fields[1] == str(part):
+            return fields[2].lower()
+    raise Failure(f"can't find the PARTUUID of partition {part} on {disk}")
+
+
+def set_nvram(disk, part, partuuid, new_slot, old_slot, boot_next):
+    entries, order = boot_entries()
+    removed = set()
+    for entry in entries:
+        ours = entry["label"] in (LABEL, LABEL_PREVIOUS) and entry["partuuid"] == partuuid
+        systemd = (
+            entry["partuuid"] == partuuid
+            and (entry["path"] or "").lower() == "\\efi\\systemd\\systemd-bootx64.efi"
+        )
+        if ours or systemd:
+            efibootmgr("-b", entry["number"], "-B")
+            removed.add(entry["number"])
+    created = []
+    if old_slot:
+        created.append(create_entry(disk, part, LABEL_PREVIOUS, old_slot))
+    created.insert(0, create_entry(disk, part, LABEL, new_slot))
+    rest = [number for number in order if number not in removed and number not in created]
+    efibootmgr("-o", ",".join(created + rest))
+    if boot_next:
+        efibootmgr("-n", created[0])
+
+
+def efibootmgr(*args):
+    result = run(["efibootmgr", *args])
+    if result.returncode != 0:
+        raise Failure(f"efibootmgr {' '.join(args)} failed: {result.stderr.strip()}")
+    return result.stdout
+
+
+def create_entry(disk, part, label, slot):
+    before = {entry["number"] for entry in boot_entries()[0]}
+    efibootmgr("-c", "-d", disk, "-p", str(part), "-L", label, "-l", f"\\EFI\\krytis\\{slot}\\shimx64.efi")
+    after = [entry for entry in boot_entries()[0] if entry["number"] not in before and entry["label"] == label]
+    if len(after) != 1:
+        raise Failure(f"couldn't identify the new boot entry {label!r}")
+    return after[0]["number"]
+
+
+# ---------------------------------------------------------------- commands
+
+def cmd_status(args):
+    efivars = args.efivars
+    report = {"mok_password": MOK_PASSWORD}
+    with CertPem() as cert_pem:
+        report["sealed"] = "yes" if sealed(args.esp, cert_pem) else "no"
+    cert = sha256_file(CERT)
+    secure_boot = read_efivar(efivars, "SecureBoot", EFI_GLOBAL)
+    report["secure_boot"] = "enabled" if secure_boot and secure_boot[:1] == b"\x01" else "disabled"
+    in_db = cert in x509_hashes(read_efivar(efivars, "db", EFI_IMAGE_SECURITY_DB))
+    mok_list_rt = mok_list(efivars, "MokListRT")
+    in_mok = cert in x509_hashes(mok_list_rt)
+    report["trust"] = "db" if in_db else "mok" if in_mok else "none"
+    kek = x509_hashes(read_efivar(efivars, "KEK", EFI_GLOBAL))
+    report["krytis_kek"] = "yes" if args.krytis_kek_hash in kek else "no"
+    report["mode"] = (
+        "full" if in_db and report["krytis_kek"] == "yes" else "mok" if report["trust"] == "mok" else "none"
+    )
+    revocation = []
+    if report["krytis_kek"] == "yes":
+        revocation.append("dbx-append")
+    if kek & der_hashes(MS_KEK_DIR):
+        revocation.append("fwupd")
+    report["revocation"] = ",".join(revocation) or "unknown"
+    report["booted_via_shim"] = "yes" if mok_list_rt is not None else "no"
+    report["mok_pending"] = "yes" if cert in x509_hashes(read_efivar(efivars, "MokNew", SHIM_LOCK)) else "no"
+    report["chain"] = chain_state(args.esp, args.loader)
+    if args.json:
+        print(json.dumps(report, sort_keys=True))
+    else:
+        for key in sorted(report):
+            print(f"{key}={report[key]}")
+    return 0
+
+
+def chain_state(esp, loader):
+    try:
+        entries, _ = boot_entries()
+    except Failure:
+        entries = []
+    slot = active_slot(entries, None)
+    present = [
+        os.path.isfile(os.path.join(esp, path))
+        for path in list(slot_files(slot or "a", loader)) + list(fallback_files(loader))
+    ]
+    if not slot or not all(present):
+        return "missing"
+    if current(esp, slot_files(slot, loader)) and current(esp, fallback_files(loader)):
+        return "installed"
+    return "stale"
+
+
+def cmd_update(args):
+    test_hook("start")
+    with CertPem() as cert_pem:
+        if not sealed(args.esp, cert_pem):
+            print(f"krytis-secure-boot: {args.esp} holds no sealed Krytis UKI; nothing to do")
+            return 0
+        if not verify(args.loader, cert_pem):
+            raise Failure(f"{args.loader} isn't signed with the Krytis db key")
+        disk, part = (args.disk, args.part) if args.disk else esp_device(args.esp)
+        partuuid = partuuid_of(disk, part)
+        entries, _ = boot_entries()
+        old = active_slot(entries, partuuid)
+        fallback_ok = current(args.esp, fallback_files(args.loader))
+        if old and current(args.esp, slot_files(old, args.loader)) and fallback_ok:
+            if args.boot_next:
+                number = next(e["number"] for e in entries if e["label"] == LABEL and e["partuuid"] == partuuid)
+                efibootmgr("-n", number)
+            print(f"krytis-secure-boot: slot {old} and \\EFI\\BOOT\\ are current")
+            return 0
+        new = "b" if old == "a" else "a"
+        write_set(args.esp, slot_files(new, args.loader), cert_pem)
+        test_hook("slot-files")
+        set_nvram(disk, part, partuuid, new, old, args.boot_next)
+        test_hook("nvram")
+        write_set(args.esp, fallback_files(args.loader), cert_pem)
+        test_hook("fallback-files")
+    print(f"krytis-secure-boot: installed slot {new}" + (f" (previous: {old})" if old else ""))
+    return 0
+
+
+def cmd_enroll(args):
+    with CertPem() as cert_pem:
+        if not sealed(args.esp, cert_pem):
+            print("skipped")
+            return 0
+    cert = sha256_file(CERT)
+    efivars = args.efivars
+    if args.if_needed:
+        trusted = cert in x509_hashes(read_efivar(efivars, "db", EFI_IMAGE_SECURITY_DB)) or cert in x509_hashes(
+            mok_list(efivars, "MokListRT")
+        )
+        if trusted:
+            print("trusted")
+            return 0
+        if cert in x509_hashes(read_efivar(efivars, "MokNew", SHIM_LOCK)):
+            result = "pending"
+            write_motd(args)
+            print(result)
+            return 0
+    imported = run(["mokutil", "--import", CERT], input=f"{MOK_PASSWORD}\n{MOK_PASSWORD}\n")
+    if imported.returncode != 0:
+        raise Failure(f"mokutil --import failed: {(imported.stderr or imported.stdout).strip()}")
+    # Without this MokManager shows a 10-second "Press any key" countdown and then
+    # continues the boot WITHOUT enrolling (and, having already moved MokNew into
+    # memory and deleted it from NVRAM, loses the request). A negative MokTimeout
+    # makes draw_countdown() skip the countdown and open the menu straight away
+    # (rhboot/shim 16.1 MokManager.c). Dakota's dakota-secure-boot does the same.
+    timeout = run(["mokutil", "--timeout", "-1"])
+    if timeout.returncode != 0:
+        raise Failure(f"mokutil --timeout -1 failed: {(timeout.stderr or timeout.stdout).strip()}")
+    write_motd(args)
+    print("queued")
+    return 0
+
+
+def write_motd(args):
+    if os.path.realpath(args.esp) != "/boot":
+        return
+    os.makedirs(os.path.dirname(MOTD), exist_ok=True)
+    with open(MOTD, "w") as handle:
+        handle.write(
+            "Secure Boot: on the next boot, choose \"Enroll MOK\" and type the password: "
+            f"{MOK_PASSWORD}\n"
+        )
+
+
+def main(argv):
+    parser = argparse.ArgumentParser(prog="krytis-secure-boot", description=__doc__.splitlines()[0])
+    sub = parser.add_subparsers(dest="command", required=True)
+    common = argparse.ArgumentParser(add_help=False)
+    common.add_argument("--esp", default="/boot")
+    common.add_argument("--efivars", default=os.environ.get("KRYTIS_SB_EFIVARS", "/sys/firmware/efi/efivars"))
+    common.add_argument("--loader", default=DEFAULT_LOADER)
+    status = sub.add_parser("status", parents=[common])
+    status.add_argument("--json", action="store_true")
+    update = sub.add_parser("update", parents=[common])
+    update.add_argument("--disk")
+    update.add_argument("--part")
+    update.add_argument("--boot-next", action="store_true")
+    enroll = sub.add_parser("enroll", parents=[common])
+    enroll.add_argument("--if-needed", action="store_true")
+    args = parser.parse_args(argv)
+    if args.command == "update" and bool(args.disk) != bool(args.part):
+        parser.error("--disk and --part go together")
+    args.krytis_kek_hash = krytis_kek_hash()
+    try:
+        return {"status": cmd_status, "update": cmd_update, "enroll": cmd_enroll}[args.command](args)
+    except (Failure, OSError) as error:
+        print(f"krytis-secure-boot: {error}", file=sys.stderr)
+        return 1
+
+
+def krytis_kek_hash():
+    path = os.path.join(DATA, "krytis-kek.cer")
+    return sha256_file(path) if os.path.isfile(path) else None
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

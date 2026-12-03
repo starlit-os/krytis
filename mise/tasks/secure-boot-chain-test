@@ -1,0 +1,443 @@
+#!/usr/bin/env python3
+#MISE description="Fixture tests for krytis-secure-boot (status/update/enroll) with stubbed efibootmgr, sbverify, lsblk and mokutil (#1822)"
+"""Fixture tests for files/secure-boot-chain/krytis-secure-boot.
+
+Runs the real script against a fake ESP, a fake efivarfs and stub tools, so it
+needs no root, no firmware and no VM. What only firmware can prove (that shim
+really boots the slot BootOrder names, that MokManager enrolls) is
+`mise run shim-boot-test`'s job.
+
+Stubs, all on PATH ahead of the real tools:
+  sbverify    passes when the file starts with b"SIGNED"
+  efibootmgr  keeps entries, BootOrder and BootNext in a JSON state file
+  lsblk       reports /dev/vdc2 (PARTUUID ESP_UUID) on /dev/vdc
+  mokutil     records argv and stdin; exits with the code in its control file
+"""
+
+import hashlib
+import json
+import os
+import pathlib
+import shutil
+import stat
+import subprocess
+import sys
+import tempfile
+import textwrap
+
+ROOT = pathlib.Path(__file__).resolve().parents[2]
+SCRIPT = ROOT / "files/secure-boot-chain/krytis-secure-boot"
+ESP_UUID = "11111111-2222-3333-4444-555555555555"
+OTHER_UUID = "99999999-8888-7777-6666-555555555555"
+EFI_GLOBAL = "8be4df61-93ca-11d2-aa0d-00e098032b8c"
+EFI_DB = "d719b2cb-3d3a-4596-a3bc-dad00e67656f"
+SHIM_LOCK = "605dab50-e046-4300-abb6-3dd810dd8b23"
+EFI_CERT_X509 = bytes.fromhex("a159c0a5e494a74a87b5ab155c2bf072")
+
+FAILURES = []
+
+
+def check(name, condition, detail=""):
+    print(("  ok    " if condition else "  FAIL  ") + name + ("" if condition else f": {detail}"))
+    if not condition:
+        FAILURES.append(name)
+
+
+# ---------------------------------------------------------------- fixtures
+
+def make_cert(path, cn):
+    key = path.with_suffix(".key")
+    subprocess.run(
+        ["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1", "-subj", f"/CN={cn}",
+         "-keyout", str(key), "-outform", "DER", "-out", str(path)],
+        check=True, capture_output=True,
+    )
+    key.unlink()
+    return path.read_bytes()
+
+
+def esl(*ders):
+    out = b""
+    for der in ders:
+        sig_size = 16 + len(der)
+        out += EFI_CERT_X509 + (28 + sig_size).to_bytes(4, "little") + (0).to_bytes(4, "little")
+        out += sig_size.to_bytes(4, "little") + b"\x00" * 16 + der
+    return out
+
+
+STUBS = {
+    "sbverify": r'''
+        #!/usr/bin/python3
+        import sys
+        path = sys.argv[-1]
+        with open(path, "rb") as f:
+            sys.exit(0 if f.read(6) == b"SIGNED" else 1)
+    ''',
+    "lsblk": r'''
+        #!/usr/bin/python3
+        import os, sys
+        if "PKNAME,PARTN" in sys.argv and sys.argv[-1] == "/dev/vdc2":
+            print("vdc 2")
+        if "PATH,PARTN,PARTUUID" in sys.argv:
+            print("/dev/vdc 0")
+            print(f"/dev/vdc1 1 aaaaaaaa-0000-0000-0000-000000000000")
+            print(f"/dev/vdc2 2 {os.environ['ESP_UUID']}")
+        ''',
+    "mokutil": r'''
+        #!/usr/bin/python3
+        import json, os, sys
+        state = os.environ["MOKUTIL_LOG"]
+        with open(state, "a") as f:
+            f.write(json.dumps({"argv": sys.argv[1:], "stdin": sys.stdin.read()}) + "\n")
+        code = os.environ.get("MOKUTIL_EXIT", "0")
+        sys.exit(int(code))
+    ''',
+    "findmnt": r'''
+        #!/usr/bin/python3
+        print("systemd-1")
+        print("/dev/vdc2")
+    ''',
+    "efibootmgr": r'''
+        #!/usr/bin/python3
+        import json, os, sys
+        path = os.environ["EFIBOOTMGR_STATE"]
+        state = json.load(open(path))
+        args = sys.argv[1:]
+        log = state.setdefault("log", [])
+        log.append(args)
+        def save():
+            json.dump(state, open(path, "w"))
+        def show():
+            if state.get("bootnext"):
+                print(f"BootNext: {state['bootnext']}")
+            print("BootOrder: " + ",".join(state["order"]))
+            for e in state["entries"]:
+                print(f"Boot{e['number']}* {e['label']}\tHD(1,GPT,{e['partuuid']},0x800,0x100000)/{e['path']}")
+        if args in (["-v"], []):
+            show(); save(); sys.exit(0)
+        if args[0] == "-c":
+            opts = dict(zip(args[1::2], args[2::2]))
+            used = {int(e["number"], 16) for e in state["entries"]}
+            number = next(f"{n:04X}" for n in range(0x10, 0xFFFF) if n not in used)
+            part = {"1": "aaaaaaaa-0000-0000-0000-000000000000", "2": os.environ["ESP_UUID"]}[opts["-p"]]
+            state["entries"].append({"number": number, "label": opts["-L"], "partuuid": part, "path": opts["-l"]})
+            state["order"].insert(0, number)
+            show(); save(); sys.exit(0)
+        if args[0] == "-b" and args[2] == "-B":
+            state["entries"] = [e for e in state["entries"] if e["number"] != args[1]]
+            state["order"] = [n for n in state["order"] if n != args[1]]
+            save(); sys.exit(0)
+        if args[0] == "-o":
+            state["order"] = args[1].split(","); save(); sys.exit(0)
+        if args[0] == "-n":
+            state["bootnext"] = args[1]; save(); sys.exit(0)
+        sys.exit(2)
+    ''',
+}
+
+
+class Fixture:
+    def __init__(self):
+        self.dir = pathlib.Path(tempfile.mkdtemp(prefix="krytis-sb-test."))
+        self.data = self.dir / "data"
+        self.esp = self.dir / "esp"
+        self.efivars = self.dir / "efivars"
+        self.bin = self.dir / "bin"
+        for d in (self.data / "microsoft-kek", self.esp / "EFI/Linux/bootc", self.esp / "EFI/systemd",
+                  self.esp / "EFI/BOOT", self.efivars, self.bin):
+            d.mkdir(parents=True)
+        self.db_der = make_cert(self.data / "krytis-db.cer", "Test Krytis db")
+        self.kek_der = make_cert(self.data / "krytis-kek.cer", "Test Krytis KEK")
+        self.ms_kek_der = make_cert(self.data / "microsoft-kek/ms-kek.der", "Test Microsoft KEK")
+        self.oem_der = make_cert(self.dir / "oem.der", "Test OEM KEK")
+        (self.data / "shimx64.efi").write_bytes(b"SHIM-v1")
+        (self.data / "mmx64.efi").write_bytes(b"MOKMANAGER-v1")
+        self.loader = self.dir / "systemd-bootx64.efi"
+        self.loader.write_bytes(b"SIGNED-LOADER-v1")
+        # What bootc install leaves: systemd-boot in \EFI\systemd\ and \EFI\BOOT\, a sealed UKI.
+        (self.esp / "EFI/Linux/bootc/bootc_composefs-0123abcd.efi").write_bytes(b"SIGNED-UKI")
+        (self.esp / "EFI/systemd/systemd-bootx64.efi").write_bytes(b"SIGNED-LOADER-v1")
+        (self.esp / "EFI/BOOT/BOOTX64.EFI").write_bytes(b"SIGNED-LOADER-v1")
+        for name, body in STUBS.items():
+            path = self.bin / name
+            path.write_text(textwrap.dedent(body).lstrip())
+            path.chmod(0o755)
+        self.state = self.dir / "efibootmgr.json"
+        self.state.write_text(json.dumps({
+            "order": ["0001", "0002"],
+            "entries": [
+                {"number": "0001", "label": "Linux Boot Manager", "partuuid": ESP_UUID,
+                 "path": "\\EFI\\systemd\\systemd-bootx64.efi"},
+                {"number": "0002", "label": "Linux Boot Manager", "partuuid": OTHER_UUID,
+                 "path": "\\EFI\\systemd\\systemd-bootx64.efi"},
+            ],
+        }))
+        self.mokutil_log = self.dir / "mokutil.log"
+        self.hook = self.dir / "hook"
+        self.motd = self.dir / "motd"
+        self.set_efivar("SecureBoot", EFI_GLOBAL, b"\x01")
+
+    def set_efivar(self, name, guid, data):
+        (self.efivars / f"{name}-{guid}").write_bytes(b"\x07\x00\x00\x00" + data)
+
+    def env(self, **extra):
+        env = dict(os.environ)
+        env.update({
+            "PATH": f"{self.bin}:{env['PATH']}",
+            "KRYTIS_SB_DATA": str(self.data),
+            "KRYTIS_SB_TEST_HOOK": str(self.hook),
+            "KRYTIS_SB_MOTD": str(self.motd),
+            "EFIBOOTMGR_STATE": str(self.state),
+            "MOKUTIL_LOG": str(self.mokutil_log),
+            "ESP_UUID": ESP_UUID,
+        })
+        env.update(extra)
+        return env
+
+    def run(self, *args, **extra):
+        common = ["--esp", str(self.esp), "--efivars", str(self.efivars), "--loader", str(self.loader)]
+        argv = [sys.executable, str(SCRIPT), args[0], *common, *args[1:]]
+        return subprocess.run(argv, capture_output=True, text=True, env=self.env(**extra))
+
+    def update(self, **extra):
+        return self.run("update", "--disk", "/dev/vdc", "--part", "2", **extra)
+
+    def status(self):
+        result = self.run("status", "--json")
+        if result.returncode != 0:
+            raise AssertionError(result.stderr)
+        return json.loads(result.stdout)
+
+    def nvram(self):
+        return json.loads(self.state.read_text())
+
+    def tree(self):
+        return {
+            str(p.relative_to(self.esp)): hashlib.sha256(p.read_bytes()).hexdigest()
+            for p in sorted(self.esp.rglob("*")) if p.is_file()
+        }
+
+    def cleanup(self):
+        for p in self.dir.rglob("*"):
+            if p.is_dir():
+                p.chmod(p.stat().st_mode | stat.S_IWUSR)
+        shutil.rmtree(self.dir)
+
+
+# ---------------------------------------------------------------- cases
+
+def test_status():
+    print("status")
+    f = Fixture()
+    try:
+        (f.esp / "EFI/Linux/bootc/bootc_composefs-0123abcd.efi").write_bytes(b"UNSIGNED")
+        check("unsealed ESP -> sealed=no", f.status()["sealed"] == "no")
+        (f.esp / "EFI/Linux/bootc/bootc_composefs-0123abcd.efi").write_bytes(b"SIGNED-UKI")
+
+        f.set_efivar("SecureBoot", EFI_GLOBAL, b"\x00")
+        f.set_efivar("MokListRT", SHIM_LOCK, esl(f.db_der))
+        s = f.status()
+        check("SB off still reports trust", s["secure_boot"] == "disabled" and s["trust"] == "mok", s)
+
+        f.set_efivar("SecureBoot", EFI_GLOBAL, b"\x01")
+        f.set_efivar("KEK", EFI_GLOBAL, esl(f.ms_kek_der))
+        s = f.status()
+        check("MokList + Microsoft KEK -> mok, fwupd, booted via shim",
+              (s["trust"], s["mode"], s["revocation"], s["booted_via_shim"]) == ("mok", "mok", "fwupd", "yes"), s)
+
+        (f.efivars / f"MokListRT-{SHIM_LOCK}").unlink()
+        f.set_efivar("db", EFI_DB, esl(f.db_der))
+        f.set_efivar("KEK", EFI_GLOBAL, esl(f.kek_der, f.ms_kek_der))
+        s = f.status()
+        check("db + Krytis KEK + Microsoft KEK -> full, dbx-append,fwupd",
+              (s["mode"], s["revocation"], s["booted_via_shim"]) == ("full", "dbx-append,fwupd", "no"), s)
+
+        f.set_efivar("KEK", EFI_GLOBAL, esl(f.kek_der))
+        s = f.status()
+        check("db + Krytis KEK only -> full, dbx-append", (s["mode"], s["revocation"]) == ("full", "dbx-append"), s)
+
+        f.set_efivar("KEK", EFI_GLOBAL, esl(f.oem_der))
+        s = f.status()
+        check("db + OEM KEK -> trust=db, krytis_kek=no, mode=none, revocation=unknown",
+              (s["trust"], s["krytis_kek"], s["mode"], s["revocation"]) == ("db", "no", "none", "unknown"), s)
+
+        f.set_efivar("MokNew", SHIM_LOCK, esl(f.db_der))
+        check("MokNew with our cert -> mok_pending=yes", f.status()["mok_pending"] == "yes")
+        check("password exposed", f.status()["mok_password"] == "For the honor of Grayskull")
+        check("chain missing before update", f.status()["chain"] == "missing")
+    finally:
+        f.cleanup()
+
+
+def test_update():
+    print("update")
+    f = Fixture()
+    try:
+        result = f.update()
+        check("fresh update exits 0", result.returncode == 0, result.stderr)
+        tree = f.tree()
+        for path, content in (("EFI/krytis/a/shimx64.efi", b"SHIM-v1"), ("EFI/krytis/a/mmx64.efi", b"MOKMANAGER-v1"),
+                              ("EFI/krytis/a/grubx64.efi", b"SIGNED-LOADER-v1"), ("EFI/BOOT/BOOTX64.EFI", b"SHIM-v1"),
+                              ("EFI/BOOT/mmx64.efi", b"MOKMANAGER-v1"), ("EFI/BOOT/grubx64.efi", b"SIGNED-LOADER-v1")):
+            check(f"writes {path}", tree.get(path) == hashlib.sha256(content).hexdigest())
+        check("leaves no *.new files", not any(p.endswith(".new") for p in tree))
+        check("\\EFI\\systemd\\ untouched", tree["EFI/systemd/systemd-bootx64.efi"] == hashlib.sha256(b"SIGNED-LOADER-v1").hexdigest())
+        nv = f.nvram()
+        labels = {e["number"]: e for e in nv["entries"]}
+        first = labels[nv["order"][0]]
+        check("first BootOrder entry is StarlitOS Krytis -> slot a",
+              (first["label"], first["path"]) == ("StarlitOS Krytis", "\\EFI\\krytis\\a\\shimx64.efi"), first)
+        check("this ESP's systemd-boot entry removed",
+              not any(e["partuuid"] == ESP_UUID and "systemd" in e["path"] for e in nv["entries"]))
+        check("other disk's systemd-boot entry kept",
+              any(e["partuuid"] == OTHER_UUID for e in nv["entries"]) and "0002" in nv["order"])
+        check("no BootNext without --boot-next", "bootnext" not in nv)
+        check("chain=installed", f.status()["chain"] == "installed")
+
+        before = (f.tree(), len(f.nvram()["log"]))
+        result = f.update()
+        after_log = [a for a in f.nvram()["log"][before[1]:] if a not in (["-v"],)]
+        check("second run is a no-op", result.returncode == 0 and f.tree() == before[0] and not after_log,
+              (result.stderr, after_log))
+
+        f.loader.write_bytes(b"SIGNED-LOADER-v2")
+        result = f.update()
+        nv = f.nvram()
+        entries = {e["number"]: e for e in nv["entries"]}
+        order = [entries[n] for n in nv["order"] if n in entries]
+        check("new loader -> writes slot b and points the entry at it",
+              order[0]["path"] == "\\EFI\\krytis\\b\\shimx64.efi" and order[0]["label"] == "StarlitOS Krytis", order[:2])
+        check("old slot a kept as (previous), second",
+              order[1]["path"] == "\\EFI\\krytis\\a\\shimx64.efi" and order[1]["label"] == "StarlitOS Krytis (previous)")
+        check("slot a not rewritten", (f.esp / "EFI/krytis/a/grubx64.efi").read_bytes() == b"SIGNED-LOADER-v1")
+        result = f.run("update", "--disk", "/dev/vdc", "--part", "2", "--boot-next")
+        nv = f.nvram()
+        result = f.run("update")
+        check("without --disk/--part: finds the ESP past the automount placeholder",
+              result.returncode == 0, result.stderr)
+        check("--boot-next on a current chain sets BootNext",
+              result.returncode == 0 and nv.get("bootnext") == nv["order"][0], (result.stderr, nv.get("bootnext")))
+    finally:
+        f.cleanup()
+
+
+def interrupted(step, migrated):
+    f = Fixture()
+    try:
+        if migrated:
+            assert f.update().returncode == 0
+            f.loader.write_bytes(b"SIGNED-LOADER-v2")
+            (f.data / "shimx64.efi").write_bytes(b"SHIM-v2")
+        f.hook.write_text(step)
+        result = f.update()
+        nv = f.nvram()
+        entries = {e["number"]: e for e in nv["entries"]}
+        first = entries.get(nv["order"][0]) if nv["order"] else None
+        slot = None
+        if first and first["path"].startswith("\\EFI\\krytis\\"):
+            slot = first["path"].split("\\")[3]
+        consistent = False
+        if slot:
+            files = [(f.esp / f"EFI/krytis/{slot}/{n}").read_bytes() for n in ("shimx64.efi", "mmx64.efi", "grubx64.efi")]
+            consistent = files in ([b"SHIM-v1", b"MOKMANAGER-v1", b"SIGNED-LOADER-v1"],
+                                   [b"SHIM-v2", b"MOKMANAGER-v1", b"SIGNED-LOADER-v2"])
+        elif not migrated:
+            # Before the first NVRAM change the firmware still boots \EFI\systemd\ via its own entry.
+            consistent = first is not None and first["path"] == "\\EFI\\systemd\\systemd-bootx64.efi"
+        label = f"killed after {step} ({'migrated' if migrated else 'fresh'} ESP)"
+        check(f"{label}: exit 137 and the first entry's chain is complete", result.returncode == 137 and consistent,
+              (result.returncode, first, slot))
+        f.hook.unlink()
+        rerun = f.update()
+        check(f"{label}: a rerun completes", rerun.returncode == 0 and f.status()["chain"] == "installed", rerun.stderr)
+    finally:
+        f.cleanup()
+
+
+def test_interrupts():
+    print("interruptions")
+    for migrated in (False, True):
+        for step in ("slot-files", "nvram", "fallback-files"):
+            interrupted(step, migrated)
+
+
+def test_failures():
+    print("failures")
+    f = Fixture()
+    try:
+        f.hook.write_text("fail")
+        before = f.tree()
+        result = f.update()
+        check("hook 'fail' exits 1 and touches nothing", result.returncode == 1 and f.tree() == before, result.returncode)
+        f.hook.unlink()
+
+        (f.esp / "EFI/BOOT").chmod(0o555)
+        result = f.update()
+        check("unwritable \\EFI\\BOOT\\ -> non-zero exit", result.returncode != 0, result.returncode)
+        (f.esp / "EFI/BOOT").chmod(0o755)
+
+        f.loader.write_bytes(b"UNSIGNED-LOADER")
+        result = f.update()
+        check("unsigned loader -> non-zero exit", result.returncode != 0)
+        f.loader.write_bytes(b"SIGNED-LOADER-v1")
+
+        (f.esp / "EFI/Linux/bootc/bootc_composefs-0123abcd.efi").write_bytes(b"UNSIGNED")
+        before = (f.tree(), f.nvram()["entries"])
+        result = f.update()
+        check("unsealed target -> exit 0, nothing touched",
+              result.returncode == 0 and (f.tree(), f.nvram()["entries"]) == before, result.stderr)
+    finally:
+        f.cleanup()
+
+
+def test_enroll():
+    print("enroll")
+    password = "For the honor of Grayskull"
+
+    def calls(f):
+        if not f.mokutil_log.exists():
+            return []
+        return [json.loads(line) for line in f.mokutil_log.read_text().splitlines()]
+
+    for name, setup, want_word, want_calls in (
+        ("MokList has the cert", lambda f: f.set_efivar("MokListRT", SHIM_LOCK, esl(f.db_der)), "trusted", 0),
+        ("db has the cert", lambda f: f.set_efivar("db", EFI_DB, esl(f.db_der)), "trusted", 0),
+        ("request pending", lambda f: f.set_efivar("MokNew", SHIM_LOCK, esl(f.db_der)), "pending", 0),
+        ("unsealed ESP", lambda f: (f.esp / "EFI/Linux/bootc/bootc_composefs-0123abcd.efi").write_bytes(b"UNSIGNED"), "skipped", 0),
+        ("untrusted, SB off", lambda f: f.set_efivar("SecureBoot", EFI_GLOBAL, b"\x00"), "queued", 1),
+        ("untrusted, SB on", lambda f: None, "queued", 1),
+    ):
+        f = Fixture()
+        try:
+            setup(f)
+            result = f.run("enroll", "--if-needed")
+            got = calls(f)
+            ok = result.returncode == 0 and result.stdout.strip() == want_word and len(got) == 2 * want_calls
+            if ok and want_calls:
+                ok = (got[0]["argv"] == ["--import", str(f.data / "krytis-db.cer")]
+                      and got[0]["stdin"] == f"{password}\n{password}\n"
+                      and got[1]["argv"] == ["--timeout", "-1"])
+            check(f"{name} -> {want_word}", ok, (result.returncode, result.stdout, result.stderr, got))
+        finally:
+            f.cleanup()
+    f = Fixture()
+    try:
+        result = f.run("enroll", "--if-needed", MOKUTIL_EXIT="1")
+        check("mokutil fails -> non-zero, nothing on stdout", result.returncode != 0 and result.stdout == "",
+              (result.returncode, result.stdout))
+    finally:
+        f.cleanup()
+
+
+def main():
+    for test in (test_status, test_update, test_interrupts, test_failures, test_enroll):
+        test()
+    if FAILURES:
+        print(f"==> secure-boot-chain-test FAILED: {len(FAILURES)} case(s)")
+        return 1
+    print("==> secure-boot-chain-test passed")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
