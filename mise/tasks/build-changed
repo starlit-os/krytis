@@ -184,17 +184,16 @@ def main() -> int:
 
     builders, max_jobs = concurrency()
     env["BST_FLAGS"] = f"{env.get('BST_FLAGS', '')} --builders {builders} --max-jobs {max_jobs}".strip()
-    container_flag = ["--container"] if container else []
     if max_builds := os.environ.get("usage_max_builds"):
         print("==> Checking the build cache for the changed targets")
         check = subprocess.run(
-            [sys.executable, "scripts/bow-cache-check.py", *container_flag, *build, max_builds],
+            [sys.executable, "scripts/bow-cache-check.py", *build, max_builds],
             env=env,
         )
         if check.returncode != 0:
             return check.returncode
 
-    cmd = ["./mise/tasks/bst", "--pull", *container_flag]
+    cmd = ["./mise/tasks/bst", "--pull", *(["--container"] if container else [])]
     cmd += ["build", "--retry-failed", *build]
     print(f"==> builders={builders} max-jobs={max_jobs}: {' '.join(cmd)}", flush=True)
     return subprocess.run(cmd, env=env).returncode

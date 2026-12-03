@@ -18,7 +18,7 @@ closure is queried first: when all of it is available — every publish after a
 cache-warm of the same commit — the plan is empty and the full query never
 runs.
 
-Usage: bow-cache-check.py [--container] <target> [<target> ...] <max-builds>
+Usage: bow-cache-check.py <target> [<target> ...] <max-builds>
 """
 import argparse
 import os
@@ -35,9 +35,8 @@ HAVE = {"cached", "available"}
 STATES = HAVE | {"failed", "not cached"}
 
 
-def bst(*args: str, container: bool) -> str:
-    command = [*BST, *(["--container"] if container else []), *args]
-    result = subprocess.run(command, stdout=subprocess.PIPE, text=True)
+def bst(*args: str) -> str:
+    result = subprocess.run([*BST, *args], stdout=subprocess.PIPE, text=True)
     if result.returncode != 0:
         # bst already printed its own error on stderr.
         sys.exit(f"ERROR: bst {args[0]} {args[1]} failed (exit {result.returncode})")
@@ -49,11 +48,11 @@ def parse_list(lines: list[str]) -> list[str]:
     return [line[2:].strip() for line in lines if line.startswith("- ")]
 
 
-def load_graph(targets: list[str], container: bool) -> tuple[dict[str, list[str]], dict[str, list[str]]]:
+def load_graph(targets: list[str]) -> tuple[dict[str, list[str]], dict[str, list[str]]]:
     build: dict[str, list[str]] = {}
     run: dict[str, list[str]] = {}
     graph_format = "@@ %{name}\n%{build-deps}\n##\n%{runtime-deps}"
-    out = bst("show", "--deps", "all", "--format", graph_format, *targets, container=container)
+    out = bst("show", "--deps", "all", "--format", graph_format, *targets)
     for record in out.split("@@ ")[1:]:
         lines = record.splitlines()
         name = lines[0].strip()
@@ -63,9 +62,9 @@ def load_graph(targets: list[str], container: bool) -> tuple[dict[str, list[str]
     return build, run
 
 
-def query_states(targets: list[str], deps: str, container: bool) -> dict[str, str]:
+def query_states(targets: list[str], deps: str) -> dict[str, str]:
     states = {}
-    for line in bst("artifact", "show", "--deps", deps, *targets, container=container).splitlines():
+    for line in bst("artifact", "show", "--deps", deps, *targets).splitlines():
         line = line.strip()
         for state in STATES:
             if line.startswith(state + " "):
@@ -110,18 +109,17 @@ def project(element: str) -> str:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n", 1)[0])
-    parser.add_argument("--container", action="store_true")
     parser.add_argument("targets", nargs="+")
     parser.add_argument("max_builds", type=int)
     args = parser.parse_args()
     max_builds = args.max_builds
-    build, run = load_graph(args.targets, args.container)
+    build, run = load_graph(args.targets)
 
-    states = query_states(args.targets, "run", args.container)
+    states = query_states(args.targets, "run")
     to_build = plan(args.targets, build, run, states)
     if to_build is None:
         print("==> Querying the full build closure for missing dependencies")
-        states = query_states(args.targets, "all", args.container)
+        states = query_states(args.targets, "all")
         to_build = plan(args.targets, build, run, states)
         if to_build is None:
             print("ERROR: bst artifact show omitted an element the build plan needs", file=sys.stderr)
