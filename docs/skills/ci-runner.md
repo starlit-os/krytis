@@ -791,7 +791,7 @@ a repeatedly-failing publish from quietly eating the 10 GB-month free tier.
 
 `Checks` never compiles anything, so an element that stops building used to pass every PR
 gate: #735 broke `core/sudo-rs.bst` with every check green, and `publish` found it about
-two hours after merge. `build-changed.yml` runs `mise run build-changed --base HEAD^1` on
+two hours after merge. `build-changed.yml` runs `mise run build-changed --base HEAD^1 --max-builds 25` on
 every same-repo PR, on `krytis-vps`. The task builds the elements the PR changes and pulls
 everything else, so a human gets the same answer locally with `mise run build-changed`.
 
@@ -806,10 +806,15 @@ files:
 | `project.conf`, `include/**`, a `kind: junction` element, a non-`.bst` file under `elements/` | **whole build skipped**, with a `::notice::` naming the file |
 | anything else | not a BuildStream input, ignored |
 
-Before building, it runs `toolchain-cache-check --pull`. If the toolchain can't be pulled
-(cache-warm hasn't run since a junction bump), the job fails instead of spending hours on
-the only VPS runner. Builds use `--retry-failed`, because this box keeps failed artifacts in
-its local cache and would otherwise re-report a flaky failure instantly.
+Before building, the task runs `toolchain-cache-check --pull`. The CI invocation then
+checks the combined BuildStream build plan for the changed targets. It counts shared
+dependencies once and accepts artifacts already in the VPS's local CAS or available
+from configured remotes. A plan with more than 25 compilations fails with an
+annotation directing operators to dispatch `cache-warm.yml` for the base revision.
+The 26.08.6 junction bump left the toolchain warm but two PR jobs planned 65 and
+166 compilations. The PR ceiling catches those plans before they can occupy the
+runner for the full 45-minute timeout. The timeout still bounds slow individual builds
+and pulls. Builds use `--retry-failed` so cached failures are counted as compilations.
 
 **A green run does not mean the image builds.** The deliberate blind spots:
 

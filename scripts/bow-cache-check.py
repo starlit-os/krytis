@@ -18,8 +18,10 @@ closure is queried first: when all of it is available — every publish after a
 cache-warm of the same commit — the plan is empty and the full query never
 runs.
 
-Usage: bow-cache-check.py <target> <max-builds>
+Usage: bow-cache-check.py <target> [<target> ...] <max-builds>
 """
+import argparse
+import os
 import re
 import subprocess
 import sys
@@ -46,10 +48,11 @@ def parse_list(lines: list[str]) -> list[str]:
     return [line[2:].strip() for line in lines if line.startswith("- ")]
 
 
-def load_graph(target: str) -> tuple[dict[str, list[str]], dict[str, list[str]]]:
+def load_graph(targets: list[str]) -> tuple[dict[str, list[str]], dict[str, list[str]]]:
     build: dict[str, list[str]] = {}
     run: dict[str, list[str]] = {}
-    out = bst("show", "--deps", "all", "--format", "@@ %{name}\n%{build-deps}\n##\n%{runtime-deps}", target)
+    graph_format = "@@ %{name}\n%{build-deps}\n##\n%{runtime-deps}"
+    out = bst("show", "--deps", "all", "--format", graph_format, *targets)
     for record in out.split("@@ ")[1:]:
         lines = record.splitlines()
         name = lines[0].strip()
@@ -59,9 +62,9 @@ def load_graph(target: str) -> tuple[dict[str, list[str]], dict[str, list[str]]]
     return build, run
 
 
-def query_states(target: str, deps: str) -> dict[str, str]:
+def query_states(targets: list[str], deps: str) -> dict[str, str]:
     states = {}
-    for line in bst("artifact", "show", "--deps", deps, target).splitlines():
+    for line in bst("artifact", "show", "--deps", deps, *targets).splitlines():
         line = line.strip()
         for state in STATES:
             if line.startswith(state + " "):
@@ -70,7 +73,7 @@ def query_states(target: str, deps: str) -> dict[str, str]:
     return states
 
 
-def plan(target: str, build: dict, run: dict, states: dict) -> list[str] | None:
+def plan(targets: list[str], build: dict, run: dict, states: dict) -> list[str] | None:
     """Elements bst would build, in discovery order; None if a needed state is unknown."""
     required: list[str] = []
     seen: set[str] = set()
@@ -83,7 +86,8 @@ def plan(target: str, build: dict, run: dict, states: dict) -> list[str] | None:
         for dep in run[element]:
             require(dep)
 
-    require(target)
+    for target in targets:
+        require(target)
     to_build = []
     i = 0
     while i < len(required):
@@ -104,15 +108,19 @@ def project(element: str) -> str:
 
 
 def main() -> int:
-    target, max_builds = sys.argv[1], int(sys.argv[2])
-    build, run = load_graph(target)
+    parser = argparse.ArgumentParser(description=__doc__.split("\n\n", 1)[0])
+    parser.add_argument("targets", nargs="+")
+    parser.add_argument("max_builds", type=int)
+    args = parser.parse_args()
+    max_builds = args.max_builds
+    build, run = load_graph(args.targets)
 
-    states = query_states(target, "run")
-    to_build = plan(target, build, run, states)
+    states = query_states(args.targets, "run")
+    to_build = plan(args.targets, build, run, states)
     if to_build is None:
-        print(f"==> {target} is not fully cached — querying the whole closure")
-        states = query_states(target, "all")
-        to_build = plan(target, build, run, states)
+        print("==> Querying the full build closure for missing dependencies")
+        states = query_states(args.targets, "all")
+        to_build = plan(args.targets, build, run, states)
         if to_build is None:
             print("ERROR: bst artifact show omitted an element the build plan needs", file=sys.stderr)
             return 2
@@ -124,9 +132,10 @@ def main() -> int:
         print(f"    {element}")
 
     if len(to_build) > max_builds:
+        prefix = "::error title=Cold build cache::" if os.environ.get("GITHUB_ACTIONS") == "true" else "ERROR: "
         print(
-            f"ERROR: bow is cold for this tree — {len(to_build)} elements to compile, ceiling {max_builds}.\n"
-            "  Warm it first: dispatch cache-warm.yml on this commit, then re-run.",
+            f"{prefix}{len(to_build)} elements to compile, ceiling {max_builds}. "
+            "Dispatch cache-warm.yml for the base revision, then re-run.",
             file=sys.stderr,
         )
         return 1
