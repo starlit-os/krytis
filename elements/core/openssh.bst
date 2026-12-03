@@ -9,7 +9,15 @@ build-depends:
 depends:
 - freedesktop-sdk.bst:bootstrap/libxcrypt.bst
 - freedesktop-sdk.bst:public-stacks/runtime-gnu.bst
-- freedesktop-sdk.bst:components/systemd-libs.bst # libfido2 depends on udev
+# Linked at runtime (libfido2.so.1, libpam.so.0, libcrypto.so.3), so `depends`
+# as well as `build-depends`. Before #573 they were build-only and reached the
+# image only because stacks/base-system.bst happens to ship them.
+- freedesktop-sdk.bst:components/libfido2.bst
+- freedesktop-sdk.bst:components/linux-pam.bst
+- freedesktop-sdk.bst:components/openssl.bst
+# Not linked by openssh: covers fdsdk's libfido2.bst, whose libfido2.so.1 links
+# libudev.so.1 but whose runtime deps don't name systemd-libs.
+- freedesktop-sdk.bst:components/systemd-libs.bst
 
 runtime-depends:
 - freedesktop-sdk.bst:components/grep.bst

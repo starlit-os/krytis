@@ -23,7 +23,8 @@ depends:
 - freedesktop-sdk.bst:public-stacks/runtime-gnu.bst
 - freedesktop-sdk.bst:components/wayland.bst
 - freedesktop-sdk.bst:components/libxkbcommon.bst
-- freedesktop-sdk.bst:extensions/mesa/mesa.bst
+# No runtime mesa: cage links nothing from it, and wlroots (which links libgbm)
+# brings it (#573; bst.md § Don't hardcode `mesa.bst` as a runtime dep for apps).
 - desktop/wlroots.bst
 
 variables:

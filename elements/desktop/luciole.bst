@@ -68,8 +68,9 @@ depends:
 - freedesktop-sdk.bst:public-stacks/runtime-gnu.bst
 - freedesktop-sdk.bst:components/wayland.bst
 - freedesktop-sdk.bst:components/libxkbcommon.bst
+# libEGL/libGLESv2 come from libglvnd. No runtime mesa: luciole links nothing
+# from it (#573; bst.md § Don't hardcode `mesa.bst` as a runtime dep for apps).
 - freedesktop-sdk.bst:components/libglvnd.bst
-- freedesktop-sdk.bst:extensions/mesa/mesa.bst
 - freedesktop-sdk.bst:components/freetype.bst
 - freedesktop-sdk.bst:components/fontconfig.bst
 - freedesktop-sdk.bst:components/harfbuzz.bst
@@ -77,19 +78,17 @@ depends:
 - freedesktop-sdk.bst:components/pango.bst
 - freedesktop-sdk.bst:components/glib.bst
 - freedesktop-sdk.bst:components/gdk-pixbuf.bst
-- gnome-build-meta.bst:sdk/libglycin.bst
 - freedesktop-sdk.bst:components/librsvg.bst
 - freedesktop-sdk.bst:components/libpng.bst
 - freedesktop-sdk.bst:components/libarchive.bst
 - freedesktop-sdk.bst:components/xz.bst
 - freedesktop-sdk.bst:bootstrap/acl.bst
-# libsoup-3.0 (>=3.0) and libxml-2.0 (>=2.9): hard dependency() calls since
-# upstream a8282120 ("discover SMB servers without external helpers"), the
-# native WS-Discovery client in src/fs/ws_discovery*.cpp. Added ahead of the
-# ref bump (#1655) so the tracker's build goes green without a hand commit
-# on auto/track-luciole. components/libsoup.bst resolves to gnome-build-meta's
-# sdk/libsoup.bst through the junction override in elements/freedesktop-sdk.bst.
-- freedesktop-sdk.bst:components/libsoup.bst
+# libcurl (>=7.85) and libxml-2.0 (>=2.9): hard dependency() calls in
+# upstream meson.build (lines 43-44 at ref 6bf677c). #1655 added libsoup-3.0
+# here for an earlier ref; upstream has since dropped it, and the edge stayed
+# until #573 found nothing linking it. libglycin went the same way: luciole
+# never links it (gdk-pixbuf still pulls it in for its loaders).
+- freedesktop-sdk.bst:components/curl.bst
 - freedesktop-sdk.bst:components/libxml2.bst
 # Shared library (libtomlplusplus.so.3), so `depends` (desktop/noctalia.bst).
 - freedesktop-sdk.bst:components/tomlplusplus.bst

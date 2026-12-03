@@ -51,14 +51,17 @@ depends:
 - freedesktop-sdk.bst:components/libxkbcommon.bst
 - freedesktop-sdk.bst:components/librsvg.bst
 - freedesktop-sdk.bst:components/glib.bst
-- freedesktop-sdk.bst:components/libepoxy.bst
+# No libepoxy: it is upstream's fallback when egl/glesv2 aren't found, and
+# mesa-headers.bst above makes them found (see that comment; #573).
 # tomlplusplus: fdsdk builds it as a shared library (libtomlplusplus.so.3),
 # so it goes in `depends`, not `build-depends` — same call as in
 # desktop/noctalia.bst. Required by upstream meson.build:42 as of v1.1.0;
 # #400's ref bump landed without it and broke `mise build` on main (#412).
 - freedesktop-sdk.bst:components/tomlplusplus.bst
 - gnome-build-meta.bst:sdk/librsvg.bst
-- freedesktop-sdk.bst:extensions/mesa/mesa.bst
+# libEGL.so.1/libGLESv2.so.2 (see the mesa-headers.bst comment above). No
+# runtime mesa: the greeter links nothing from it, and wlroots brings it (#573).
+- freedesktop-sdk.bst:components/libglvnd.bst
 - desktop/wlroots.bst
 
 variables:

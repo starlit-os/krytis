@@ -1743,6 +1743,9 @@ build-depends:
 - freedesktop-sdk.bst:components/gcc.bst
 - freedesktop-sdk.bst:public-stacks/buildsystem-make.bst
 
+# Runtime tools, not link targets: bootc execs mkcomposefs/composefs-info,
+# findmnt/losetup (util-linux), skopeo and podman (#573 found none of them in
+# DT_NEEDED; strings on /usr/bin/bootc shows the command names).
 depends:
 - freedesktop-sdk.bst:components/composefs.bst
 - freedesktop-sdk.bst:components/ostree.bst

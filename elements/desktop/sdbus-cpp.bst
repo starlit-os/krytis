@@ -6,7 +6,8 @@ build-depends:
 
 depends:
 - freedesktop-sdk.bst:public-stacks/runtime-gnu.bst
-- freedesktop-sdk.bst:components/systemd.bst
+# libsystemd.so.0 (#573: was components/systemd.bst, which ships no library).
+- freedesktop-sdk.bst:components/systemd-libs.bst
 
 sources:
 - kind: tar

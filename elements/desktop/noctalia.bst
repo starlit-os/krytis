@@ -12,7 +12,10 @@ build-depends:
 
 depends:
 - freedesktop-sdk.bst:public-stacks/runtime-gnu.bst
-- gnome-build-meta.bst:sdk/gtk.bst
+# libsndfile.so.1 is linked. Until #573 this element declared
+# gnome-build-meta.bst:sdk/gtk.bst instead, which noctalia never links; GTK4
+# only supplied libsndfile and the cairo/pango/librsvg stack transitively.
+- freedesktop-sdk.bst:components/sndfile.bst
 - freedesktop-sdk.bst:components/pipewire.bst
 - freedesktop-sdk.bst:components/polkit.bst
 - freedesktop-sdk.bst:components/wireplumber.bst

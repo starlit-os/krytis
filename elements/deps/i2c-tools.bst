@@ -24,6 +24,7 @@ build-depends:
 
 depends:
 - freedesktop-sdk.bst:public-stacks/runtime-gnu.bst
+# Interpreter for decode-dimms and the other perl scripts (#573).
 - freedesktop-sdk.bst:components/perl.bst
 
 config:

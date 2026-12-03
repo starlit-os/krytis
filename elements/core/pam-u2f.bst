@@ -8,7 +8,14 @@ build-depends:
 
 depends:
 - freedesktop-sdk.bst:public-stacks/runtime-gnu.bst
-- freedesktop-sdk.bst:components/systemd-libs.bst # libfido2 ≥1.10 hard libudev dep
+# Linked at runtime (libfido2.so.1, libpam.so.0, libcrypto.so.3), so `depends`
+# as well as `build-depends` (#573).
+- freedesktop-sdk.bst:components/libfido2.bst
+- freedesktop-sdk.bst:components/linux-pam.bst
+- freedesktop-sdk.bst:components/openssl.bst
+# Not linked by pam_u2f: covers fdsdk's libfido2.bst, whose libfido2.so.1
+# (≥1.10) links libudev.so.1 but whose runtime deps don't name systemd-libs.
+- freedesktop-sdk.bst:components/systemd-libs.bst
 
 variables:
   conf-local: --with-pam-dir=%{libdir}/security --disable-man
