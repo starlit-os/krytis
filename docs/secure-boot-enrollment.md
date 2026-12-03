@@ -1,9 +1,49 @@
-# Enrolling krytis's Secure Boot Keys on Real Hardware
+# Secure Boot on krytis
+
+Every sealed krytis install (`:sealed`) boots through Fedora's Microsoft-signed shim:
+shim → Krytis-signed systemd-boot → sealed UKI (#1822, `docs/design/secure-boot-uki.md`
+decision 2). Two ways to make the firmware enforce it:
+
+- **The default: enroll the Krytis key as a MOK.** No firmware Setup Mode, no replacing
+  the factory keys, one confirmation in MokManager. Start here.
+- **Advanced: own your machine.** Replace the firmware's PK/KEK/db with Krytis's own keys
+  (the sections from "Enrolling krytis's own keys" on). You get Krytis's PK and control of
+  `dbx` writes (`dbx-append`), and lose the firmware's factory keys.
+
+Check where a machine stands any time with `krytis-secure-boot status`: `mode` is `mok`,
+`full` or `none`, `secure_boot` says whether the firmware enforces, and `revocation` says
+how `dbx` updates reach it (`fwupd`, `dbx-append`, or `unknown`).
+
+## The default: enroll the Krytis key as a MOK
+
+1. **Installing from the live ISO** queues the key for you and shows the password in a
+   notification (#1822 part 3). On an existing install, run
+   `sudo krytis-secure-boot enroll`. It prints `queued` (or `trusted` if the firmware
+   already trusts the key, or `pending` if a request is already waiting).
+2. **Reboot.** A blue MokManager screen appears and waits for you
+   (`krytis-secure-boot enroll` sets `mokutil --timeout -1`, so it doesn't continue the
+   boot on its own). Choose **Enroll MOK**, then **Continue**, then **Yes**, type the
+   password **`For the honor of Grayskull`**, and choose **Reboot**. MokManager reads the
+   keyboard with a US layout: on another layout, type the password as if on a US keyboard.
+3. **Turn Secure Boot on** in the firmware settings if it isn't already. The firmware must
+   allow the Microsoft UEFI CA ("third-party" CA) that signed shim; some Secured-core PCs
+   ship with it disabled.
+4. **Verify:** `krytis-secure-boot status` shows `trust=mok`, `secure_boot=enabled`,
+   `booted_via_shim=yes`.
+
+**If you skip MokManager or it fails,** nothing is enrolled. MokManager removes the queued
+request from NVRAM as soon as it starts, so run `sudo krytis-secure-boot enroll` again and
+reboot. With Secure Boot on and no key enrolled, shim refuses to start krytis
+(`Verification failed: (0x1A) Security Violation`): turn Secure Boot off, boot, and enroll.
+
+# Enrolling krytis's own keys (advanced)
 
 krytis ships its own PK/KEK/db keys (see `docs/design/secure-boot-uki.md`) and signs
 the UKI + `systemd-boot` against them. On real hardware — unlike the QEMU test path,
 which bakes keys directly into OVMF vars via `mise run generate-ovmf-vars` — you must
-enroll them through the firmware's own Secure Boot setup flow.
+enroll them through the firmware's own Secure Boot setup flow. Fully enrolled machines
+boot through the same shim chain; shim checks systemd-boot against firmware `db`, which
+holds the Krytis key after this.
 
 ## Prerequisites
 
