@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-#MISE description="Put an older systemd-boot on an installed LUKS disk's ESP, boot it, and assert systemd-boot-update.service brings the loader back up to date (#1328)"
+#MISE description="Put an older systemd-boot on an installed LUKS disk's ESP, boot it, and assert systemd-boot-update.service refreshes EFI/systemd while krytis-secure-boot-update.service keeps shim at EFI/BOOT (#1328, #1822)"
 #USAGE flag "--disk <path>" default="/var/tmp/krytis-install.img" help="Installed ENCRYPTED disk, as left by 'mise run luks-install-test --keep'. A copy is booted; the original is not modified"
 #USAGE flag "--passphrase <s>" default="testpassphrase" help="LUKS passphrase the disk was installed with"
-#USAGE flag "--old-image <ref>" default="ghcr.io/starlit-os/krytis:26.08.202610111750-sealed" help="Local image whose systemd-boot is OLDER than the installed one; its loader is planted on the ESP"
+#USAGE flag "--old-image <ref>" default="ghcr.io/starlit-os/krytis:26.08.202611090934-sealed" help="Local image whose systemd-boot is OLDER than the installed one; its loader is planted on the ESP"
 #USAGE flag "--keep" help="Keep the workdir (disk copy, extracted loaders) for inspection"
 
 set -euo pipefail
@@ -32,7 +32,7 @@ while [ $# -gt 0 ]; do
 done
 DISK="${CLI_DISK:-${usage_disk:-/var/tmp/krytis-install.img}}"
 PASS="${CLI_PASS:-${usage_passphrase:-testpassphrase}}"
-OLD_IMAGE="${CLI_OLD:-${usage_old_image:-ghcr.io/starlit-os/krytis:26.08.202610111750-sealed}}"
+OLD_IMAGE="${CLI_OLD:-${usage_old_image:-ghcr.io/starlit-os/krytis:26.08.202611090934-sealed}}"
 KEEP="${CLI_KEEP:-${usage_keep:-}}"
 
 for t in mcopy mdir sfdisk qemu-system-x86_64; do
@@ -94,20 +94,54 @@ if ! ./mise/tasks/boot-test --reuse-disk "${WORKDIR}/disk.raw" --in-place --luks
 fi
 
 echo "==> [4/4] Verdict: the ESP's loaders after one boot"
+# Since #1822 the ESP has two owners (docs/skills/secure-boot.md § The ESP's
+# systemd-boot is updated by systemd, not bootc): bootctl update refreshes
+# \EFI\systemd\ (and any sibling systemd-boot it finds in \EFI\BOOT\), then
+# krytis-secure-boot-update.service runs after it and puts shim at
+# \EFI\BOOT\BOOTX64.EFI and the signed systemd-boot at every grubx64.efi.
+# So after one boot of a disk that still has bootc's layout:
+#   - \EFI\systemd\systemd-bootx64.efi is the installed (newer) systemd-boot;
+#   - \EFI\BOOT\BOOTX64.EFI is shim, byte-identical to the active slot's shimx64.efi;
+#   - \EFI\BOOT\grubx64.efi and the active slot's grubx64.efi are the installed
+#     systemd-boot, so the update reached the loader shim actually starts.
 FAILED=""
-for f in "${ESP_LOADERS[@]}"; do
-    rm -f "${WORKDIR}/after.efi"
-    if ! esp_get "${WORKDIR}/disk.raw" "${f}" "${WORKDIR}/after.efi"; then
-        printf '    %-34s absent\n' "${f}"; FAILED=1; continue
-    fi
-    printf '    %-34s %s\n' "${f}" "$(loader_info "${WORKDIR}/after.efi")"
-    cmp -s "${WORKDIR}/after.efi" "${WORKDIR}/installed.efi" || FAILED=1
+get() { rm -f "$2"; esp_get "${WORKDIR}/disk.raw" "$1" "$2"; }
+show() { printf '    %-34s %s\n' "$1" "$2"; }
+
+if get EFI/systemd/systemd-bootx64.efi "${WORKDIR}/after.efi" && cmp -s "${WORKDIR}/after.efi" "${WORKDIR}/installed.efi"; then
+    show EFI/systemd/systemd-bootx64.efi "$(loader_info "${WORKDIR}/after.efi")"
+else
+    show EFI/systemd/systemd-bootx64.efi "NOT the installed systemd-boot ${NEW_VER}"; FAILED=1
+fi
+
+SLOT=""
+for s in a b; do
+    get "EFI/krytis/${s}/shimx64.efi" "${WORKDIR}/shim-${s}.efi" && SLOT="${SLOT}${s}"
 done
+if [ -z "${SLOT}" ]; then
+    show 'EFI/krytis/{a,b}/' "absent: krytis-secure-boot-update.service never installed the chain"; FAILED=1
+else
+    s="${SLOT:0:1}"
+    if get EFI/BOOT/BOOTX64.EFI "${WORKDIR}/bootx64.efi" && cmp -s "${WORKDIR}/bootx64.efi" "${WORKDIR}/shim-${s}.efi"; then
+        show EFI/BOOT/BOOTX64.EFI "shim (same as EFI/krytis/${s}/shimx64.efi)"
+    else
+        show EFI/BOOT/BOOTX64.EFI "NOT shim"; FAILED=1
+    fi
+    for f in EFI/BOOT/grubx64.efi "EFI/krytis/${s}/grubx64.efi"; do
+        if get "${f}" "${WORKDIR}/grub.efi" && cmp -s "${WORKDIR}/grub.efi" "${WORKDIR}/installed.efi"; then
+            show "${f}" "$(loader_info "${WORKDIR}/grub.efi")"
+        else
+            show "${f}" "NOT the installed systemd-boot ${NEW_VER}"; FAILED=1
+        fi
+    done
+fi
+
 if [ -n "${FAILED}" ]; then
-    echo "FAIL: the ESP still carries systemd-boot ${OLD_VER}. systemd-boot-update.service did not" >&2
-    echo "      update it: on a LUKS root that means no ESP mount was generated, so check the image" >&2
-    echo "      ships /usr/lib/systemd/system-generators/krytis-esp-automount-generator" >&2
-    echo "      (config/esp-automount.bst)." >&2
+    echo "FAIL: after one boot the ESP isn't what the two owners should leave. If" >&2
+    echo "      \\EFI\\systemd\\ is old, systemd-boot-update.service didn't run: on a LUKS root" >&2
+    echo "      that means no ESP mount was generated (config/esp-automount.bst). If the shim" >&2
+    echo "      parts are wrong, check krytis-secure-boot-update.service's journal (#1822)." >&2
     exit 1
 fi
-echo "==> PASS: one boot brought both loaders from ${OLD_VER} back to ${NEW_VER} on an encrypted root."
+echo "==> PASS: one boot brought \\EFI\\systemd\\ from ${OLD_VER} to ${NEW_VER}, and shim plus the"
+echo "    current signed systemd-boot own \\EFI\\BOOT\\ and slot ${SLOT:0:1} on an encrypted root."

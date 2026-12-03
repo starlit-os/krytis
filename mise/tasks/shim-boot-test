@@ -1,0 +1,407 @@
+#!/usr/bin/env python3
+#MISE description="Boot a sealed install through shim + MOK against factory Microsoft keys: queued MOK reaching MokManager, MOK trust, no-MOK and unsigned-UKI controls, full enrollment, power cuts mid-update, and a manual MokManager leg (#1822)"
+#USAGE flag "--disk <path>" default="/var/tmp/krytis-sealed.raw" help="Installed SEALED disk: mise run generate-disk --image localhost/krytis:sealed --disk /var/tmp/krytis-sealed.raw"
+#USAGE flag "--leg <name>" default="all" help="mok-prompt|mok|no-mok|unsigned-uki|full|interrupt|all; manual-mok (MokManager in a browser tab via noVNC, for a person); installed-pending|installed-enrolled (need --vars). The last three are never part of all"
+#USAGE flag "--vars <path>" help="Starting OVMF varstore, used as is (the installed-* legs: carry the live VM's varstore)"
+#USAGE flag "--keep" help="Keep the workdir (disk copies, varstores, serial logs)"
+"""Boot a sealed install through the shim + MOK chain (#1822 part 2, Task 5).
+
+Firmware is Secure Boot OVMF with factory Microsoft keys (virt-fw-vars
+--enroll-microsoft), the state an ordinary PC ships in.
+
+What is automated and what isn't. Answering MokManager in a VM resets the guest:
+the keypress is accepted, the next screen starts to draw, and the guest asks for
+a clean reset (QEMU logs a guest reset, no triple fault). That happened with keys
+on the serial console and on the emulated keyboard, with and without VGA, and at
+every timing tried (2026-12-03, shim 16.1-7, edk2 OVMF_CODE_4M.secboot.fd). So:
+  - the automated legs prove a queued request REACHES MokManager (mok-prompt),
+    and seed the MOK with virt-fw-vars --add-mok for everything after that;
+  - manual-mok shows MokManager in a browser tab (noVNC), a person completes it with the
+    password, and the leg then checks the result headless. Run it once per
+    change to the enrollment path and record the result in the PR.
+docs/skills/secure-boot.md § The shim chain on a real install, and MokManager in a VM (#1822) has the details.
+
+How it sees the machine:
+  - The serial port is a QEMU chardev socket. OVMF puts its serial terminal in
+    ConOut, so firmware, shim and MokManager text appear there
+    (scripts/mokmanager.py reads it).
+  - Linux reports through a probe unit passed as SMBIOS type-11 credentials, as
+    selfenroll-test does: a sealed UKI's command line is frozen, so console=ttyS0
+    can't be added. The probe writes JSON between markers to /dev/ttyS0.
+  - A negative verdict needs the rejection itself on the console (shim's
+    "Verification failed" or systemd-boot's "Security Violation"), not just a
+    missing probe. See docs/skills/secure-boot.md § A negative test must assert
+    the *rejection*, not just the absence of a boot.
+
+Legs (each starts from a fresh reflink copy of --disk):
+  prepare        (internal) Secure Boot off: the boot-time service installs the
+                 chain; optionally queue the MOK. Yields a varstore for later legs.
+  mok-prompt     prepare + `krytis-secure-boot enroll` (queued, MokTimeout -1),
+                 then factory keys + SB on: MokManager opens on its menu with
+                 "Enroll MOK".
+  mok            prepare without queueing, the MOK seeded into MokList, factory
+                 keys + SB on: trust=mok, secure_boot=enabled, booted_via_shim.
+  no-mok         prepare without queueing, factory keys + SB on: shim refuses.
+  unsigned-uki   MOK seeded, then the UKI's signature stripped: systemd-boot
+                 refuses it.
+  full           pristine setup-mode varstore, loader/keys/auto picked via
+                 LoaderEntryOneShot (as selfenroll-test): mode=full,
+                 revocation=dbx-append, booted through shim, nothing queued.
+  interrupt      MOK seeded; for each update step, the probe makes the chain
+                 stale, runs update with the test hook, and cuts power with
+                 sysrq 'o'. The next boot must still come up through shim.
+  manual-mok     prepare + queue, factory keys + SB on, shown through noVNC: a
+                 person picks Enroll MOK, Continue, Yes, types the password and
+                 picks Reboot. The next (headless) boot must report trust=mok.
+  installed-pending / installed-enrolled
+                 --vars from the live VM (part 3): MokManager opens with "Enroll
+                 MOK", or Linux comes up straight away with trust=mok.
+"""
+
+import base64
+import json
+import os
+import pathlib
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+
+ROOT = pathlib.Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "scripts"))
+import mokmanager  # noqa: E402  (scripts/mokmanager.py)
+
+PASSWORD = "For the honor of Grayskull"
+MARK, END = "===SHIM-PROBE===", "===SHIM-PROBE-END==="
+REJECTED = ("Verification failed", "Security Violation", "Access Denied")
+
+
+def usage(name, default=None):
+    value = os.environ.get(f"usage_{name}")
+    return value if value not in (None, "") else default
+
+
+ARGS = {"disk": usage("disk", "/var/tmp/krytis-sealed.raw"), "leg": usage("leg", "all"),
+        "vars": usage("vars"), "keep": usage("keep")}
+argv = sys.argv[1:]
+while argv:
+    flag = argv.pop(0)
+    if flag == "--keep":
+        ARGS["keep"] = "true"
+    elif flag in ("--disk", "--leg", "--vars") and argv:
+        ARGS[flag[2:]] = argv.pop(0)
+    else:
+        sys.exit(f"ERROR: unknown argument {flag}")
+
+
+def ovmf(fn):
+    out = subprocess.run(["bash", "-c", f". scripts/ovmf-paths.sh && {fn}"], cwd=ROOT,
+                         capture_output=True, text=True)
+    if out.returncode != 0:
+        sys.exit(out.stderr.strip())
+    return out.stdout.strip()
+
+
+OVMF_CODE = ovmf("ovmf_code_secboot")
+OVMF_PRISTINE = ovmf("ovmf_vars_pristine")
+WORK = pathlib.Path(tempfile.mkdtemp(prefix="krytis-shim-boot.", dir="/var/tmp"))
+RESULTS = []
+
+PROBE_UNIT = """[Unit]
+Description=krytis shim-boot-test probe
+DefaultDependencies=no
+[Service]
+Type=simple
+ExecStart=/bin/bash /run/credentials/krytis-shim-probe.service/probe.sh
+ImportCredential=probe.sh
+ImportCredential=probe-action
+StandardOutput=file:/dev/ttyS0
+StandardError=file:/dev/ttyS0
+"""
+
+PROBE = r"""#!/bin/bash
+sleep 40
+exec >/dev/ttyS0 2>&1
+action=$(cat /run/credentials/krytis-shim-probe.service/probe-action 2>/dev/null || echo none)
+state=$(timeout 150 systemctl is-system-running --wait)
+case "$action" in
+  enroll) enrolled=$(krytis-secure-boot enroll --if-needed 2>&1) ;;
+  interrupt:*)
+    step=${action#interrupt:}
+    # Make the chain stale so update has work to do, arm the hook, run it.
+    rm -f /boot/EFI/BOOT/grubx64.efi
+    echo "$step" > /run/krytis-sb-test
+    echo "===SHIM-PROBE-INTERRUPT $step==="
+    /usr/libexec/krytis-secure-boot update; echo "update-exit=$?"
+    echo o > /proc/sysrq-trigger ;;
+esac
+echo "===SHIM-PROBE==="
+python3 - "$state" "${enrolled:-}" <<'PY'
+import json, subprocess, sys
+status = json.loads(subprocess.run(["krytis-secure-boot", "status", "--json"],
+                                   capture_output=True, text=True).stdout or "{}")
+status["system_state"] = sys.argv[1]
+status["enroll_result"] = sys.argv[2]
+status["failed_units"] = subprocess.run(["systemctl", "--failed", "--no-legend", "--plain"],
+                                        capture_output=True, text=True).stdout.split("\n")[:5]
+status["update_journal"] = subprocess.run(["journalctl", "-b", "-u", "krytis-secure-boot-update.service",
+                                           "-o", "cat", "--no-pager"],
+                                          capture_output=True, text=True).stdout.splitlines()[-8:]
+print(json.dumps(status, sort_keys=True))
+PY
+echo "===SHIM-PROBE-END==="
+systemctl poweroff --no-block
+"""
+
+
+def cred(name, data):
+    return f"type=11,value=io.systemd.credential.binary:{name}={base64.b64encode(data.encode()).decode()}"
+
+
+def boot(label, disk, varstore, action="none", mok_steps=None, deadline=420, stop=(), display="none"):
+    """Boot once. Returns (serial text, probe dict or None). Extra `stop` patterns
+    end the boot early (QEMU is then killed); display="gtk" opens a window."""
+    log = WORK / f"{label}.log"
+    sock = WORK / f"{label}.sock"
+    argv = [
+        "qemu-system-x86_64", "-enable-kvm", "-m", os.environ.get("VM_RAM", "4096"), "-cpu", "host",
+        "-smp", os.environ.get("VM_CPUS", "4"), "-machine", "q35,smm=on",
+        "-global", "driver=cfi.pflash01,property=secure,value=on",
+        "-drive", f"file={disk},format=raw,if=virtio",
+        "-drive", f"if=pflash,format=raw,readonly=on,file={OVMF_CODE}",
+        "-drive", f"if=pflash,format=raw,file={varstore}",
+        "-smbios", cred("systemd.unit-dropin.multi-user.target", "[Unit]\nWants=krytis-shim-probe.service\n"),
+        "-smbios", cred("systemd.extra-unit.krytis-shim-probe.service", PROBE_UNIT),
+        "-smbios", cred("probe.sh", PROBE),
+        "-smbios", cred("probe-action", action),
+        "-chardev", f"socket,id=ser,path={sock},server=on,wait=on",
+        "-serial", "chardev:ser", "-no-reboot",
+    ]
+    if display == "novnc":
+        argv = novnc(argv)
+    else:
+        argv += ["-display", display]
+    qemu = subprocess.Popen(argv)
+    try:
+        text = mokmanager.drive(sock, log, mok_steps, stop=(END, *REJECTED, *stop), deadline=deadline,
+                                password=PASSWORD)
+    finally:
+        try:
+            qemu.wait(timeout=5 if any(p in text for p in stop) else 60)
+        except subprocess.TimeoutExpired:
+            qemu.kill()
+            qemu.wait()
+    probe = None
+    if MARK in text and END in text:
+        body = text.split(MARK, 1)[1].split(END, 1)[0].strip().splitlines()
+        for line in body:
+            line = line.strip()
+            if line.startswith("{"):
+                probe = json.loads(line)
+    return text, probe
+
+
+def fresh_disk(label):
+    path = WORK / f"{label}.raw"
+    subprocess.run(["cp", "--reflink=auto", ARGS["disk"], str(path)], check=True)
+    return path
+
+
+def vars_copy(source, label):
+    path = WORK / f"{label}.fd"
+    shutil.copyfile(source, path)
+    return path
+
+
+# The manual leg needs a screen a person can use, and krytis's own QEMU is built with
+# only the none and dbus displays (no GTK, no VNC). The pinned qemux image boot-vm
+# already uses has a full Debian QEMU with VNC websockets and the noVNC web client,
+# so the manual leg runs the same QEMU command in it and serves noVNC on localhost.
+QEMU_IMAGE = "ghcr.io/qemus/qemu:7.50@sha256:e7f6fda52503a546fd649670ba46e4bc23dc6dcef275bc3fac48877fbbc430df"
+# QEMU's websocket answers only on "/" (anything else is a 404), and noVNC asks
+# for "/websockify" by default, so path= must be passed empty or noVNC loops
+# on "connecting".
+NOVNC_URL = "http://127.0.0.1:6080/vnc.html?host=127.0.0.1&port=5700&path=&autoconnect=true&resize=scale"
+
+
+def novnc(argv):
+    qemu = " ".join(f"'{a}'" for a in argv + ["-display", "none", "-vnc", "0.0.0.0:0,websocket=5700"])
+    return ["podman", "run", "--rm", "--device", "/dev/kvm", "--security-opt", "label=disable",
+            "-v", f"{WORK}:{WORK}", "-v", f"{pathlib.Path(OVMF_CODE).parent}:{pathlib.Path(OVMF_CODE).parent}:ro",
+            "-p", "127.0.0.1:6080:6080", "-p", "127.0.0.1:5700:5700", "--entrypoint", "sh", QEMU_IMAGE, "-c",
+            f"python3 -m http.server 6080 -d /usr/share/novnc >/dev/null 2>&1 & exec {qemu}"]
+
+
+CERT = ROOT / "files/secure-boot/krytis-db.cer"
+MOK_OWNER = "605dab50-e046-4300-abb6-3dd810dd8b23"
+
+
+def factory_keys(varstore, mok=False):
+    """Microsoft KEK + db (all of Microsoft's), Secure Boot on; other variables kept.
+    mok=True also seeds the Krytis certificate into MokList (see the docstring)."""
+    out = varstore.with_suffix(".mok.fd" if mok else ".ms.fd")
+    argv = ["virt-fw-vars", "--input", str(varstore), "--output", str(out), "--enroll-microsoft",
+            "--microsoft-kek", "all", "--microsoft-db", "all", "--sb"]
+    if mok:
+        argv += ["--add-mok", MOK_OWNER, str(CERT)]
+    subprocess.run(argv, check=True, capture_output=True)
+    return out
+
+
+def verdict(leg, ok, detail):
+    RESULTS.append((leg, ok))
+    print(f"==> {leg}: {'PASS' if ok else 'FAIL'}" + ("" if ok else f" — {detail}"))
+
+
+def rejected(text):
+    return next((r for r in REJECTED if r in text), None)
+
+
+def prepare(label, queue):
+    """Secure Boot off (setup-mode varstore): the service installs the chain; queue the MOK if asked.
+    Two boots: the first migrates the ESP (bootc's layout -> shim chain), the second runs through shim."""
+    disk, varstore = fresh_disk(label), vars_copy(OVMF_PRISTINE, label)
+    _, first = boot(f"{label}-1", disk, varstore)
+    _, second = boot(f"{label}-2", disk, varstore, action="enroll" if queue else "none")
+    return disk, varstore, first, second
+
+
+def leg_mok_prompt():
+    disk, varstore, first, second = prepare("prompt-prep", queue=True)
+    queued = bool(second and second.get("enroll_result") == "queued" and second.get("mok_pending") == "yes"
+                  and second.get("chain") == "installed" and second.get("booted_via_shim") == "yes")
+    if not queued:
+        verdict("mok-prompt", False, f"prepare: first={first} second={second}")
+        return
+    text, _ = boot("mok-prompt", disk, factory_keys(varstore), deadline=180, stop=("Enroll MOK",))
+    verdict("mok-prompt", mokmanager.PROMPT in text and "Enroll MOK" in text,
+            f"MokManager menu not seen; rejected={rejected(text)}")
+
+
+def leg_mok():
+    disk, varstore, first, second = prepare("mok-prep", queue=False)
+    if not (second and second.get("chain") == "installed"):
+        verdict("mok", False, f"prepare: first={first} second={second}")
+        return None, None
+    mok = factory_keys(varstore, mok=True)
+    text, probe = boot("mok", disk, mok)
+    ok = bool(probe and probe.get("trust") == "mok" and probe.get("mode") == "mok"
+              and probe.get("secure_boot") == "enabled" and probe.get("booted_via_shim") == "yes"
+              and probe.get("system_state") == "running" and "fwupd" in probe.get("revocation", ""))
+    verdict("mok", ok, f"probe={probe} rejected={rejected(text)}")
+    return (disk, mok) if ok else (None, None)
+
+
+def leg_manual_mok():
+    disk, varstore, _, second = prepare("manual-prep", queue=True)
+    if not (second and second.get("enroll_result") == "queued"):
+        verdict("manual-mok", False, f"prepare: {second}")
+        return
+    ms = factory_keys(varstore)
+    print(f"==> Open {NOVNC_URL}")
+    print("    MokManager is waiting there. Choose Enroll MOK -> Continue -> Yes, type the password")
+    print(f"    '{PASSWORD}', press Enter, then choose Reboot. The VM stops on the reboot.")
+    sys.stdout.flush()
+    boot("manual-mok", disk, ms, deadline=1800, display=os.environ.get("SHIM_TEST_DISPLAY", "novnc"))
+    _, after = boot("manual-after", disk, ms)
+    ok = bool(after and after.get("trust") == "mok" and after.get("secure_boot") == "enabled"
+              and after.get("booted_via_shim") == "yes" and after.get("system_state") == "running")
+    verdict("manual-mok", ok, f"after={after}")
+
+
+def leg_no_mok():
+    disk, varstore, _, second = prepare("nomok-prep", queue=False)
+    text, probe = boot("no-mok", disk, factory_keys(varstore), deadline=240)
+    verdict("no-mok", probe is None and rejected(text) is not None and mokmanager.PROMPT not in text,
+            f"probe={probe} rejected={rejected(text)}")
+
+
+def leg_unsigned_uki(disk, ms):
+    if disk is None:
+        verdict("unsigned-uki", False, "needs the mok leg's seeded varstore")
+        return
+    copy = WORK / "unsigned.raw"
+    subprocess.run(["cp", "--reflink=auto", str(disk), str(copy)], check=True)
+    mokmanager.strip_uki_signature(copy, WORK)
+    text, probe = boot("unsigned-uki", copy, vars_copy(ms, "unsigned"), deadline=240)
+    verdict("unsigned-uki", probe is None and rejected(text) is not None, f"probe={probe} rejected={rejected(text)}")
+
+
+def leg_full():
+    disk = fresh_disk("full")
+    varstore = vars_copy(OVMF_PRISTINE, "full")
+    _, first = boot("full-migrate", disk, varstore)
+    mokmanager.set_oneshot(varstore, "secure-boot-keys-auto", WORK)
+    text, probe = boot("full-enroll", disk, varstore)
+    if probe is None:
+        _, probe = boot("full-after", disk, varstore)
+    ok = bool(probe and probe.get("mode") == "full" and "dbx-append" in probe.get("revocation", "")
+              and probe.get("booted_via_shim") == "yes" and probe.get("mok_pending") == "no"
+              and probe.get("secure_boot") == "enabled")
+    verdict("full", ok, f"probe={probe} rejected={rejected(text)}")
+
+
+def leg_interrupt(disk, ms):
+    if disk is None:
+        verdict("interrupt", False, "needs the mok leg's seeded varstore")
+        return
+    for step in ("slot-files", "nvram", "fallback-files"):
+        copy = WORK / f"interrupt-{step}.raw"
+        subprocess.run(["cp", "--reflink=auto", str(disk), str(copy)], check=True)
+        varstore = vars_copy(ms, f"interrupt-{step}")
+        cut, _ = boot(f"interrupt-{step}", copy, varstore, action=f"interrupt:{step}")
+        armed = f"SHIM-PROBE-INTERRUPT {step}" in cut and "update-exit=137" in cut
+        text, probe = boot(f"interrupt-{step}-after", copy, varstore)
+        ok = armed and bool(probe and probe.get("booted_via_shim") == "yes" and probe.get("secure_boot") == "enabled")
+        verdict(f"interrupt {step}", ok, f"armed={armed} probe={probe} rejected={rejected(text)}")
+
+
+def leg_installed(pending):
+    if not ARGS["vars"]:
+        sys.exit("ERROR: the installed-* legs need --vars (the live VM's varstore)")
+    disk, varstore = fresh_disk("installed"), vars_copy(ARGS["vars"], "installed")
+    if pending:
+        text, probe = boot("installed", disk, varstore, deadline=180, stop=("Enroll MOK",))
+        ok = mokmanager.PROMPT in text and "Enroll MOK" in text
+    else:
+        text, probe = boot("installed", disk, varstore)
+        ok = mokmanager.PROMPT not in text and bool(probe and probe.get("trust") == "mok")
+    verdict("installed-pending" if pending else "installed-enrolled", ok, f"probe={probe} rejected={rejected(text)}")
+
+
+def main():
+    if not pathlib.Path(ARGS["disk"]).is_file():
+        sys.exit(f"ERROR: no disk at {ARGS['disk']}. Make one: mise run generate-disk --image localhost/krytis:sealed --disk {ARGS['disk']}")
+    leg = ARGS["leg"]
+    try:
+        if leg in ("installed-pending", "installed-enrolled"):
+            leg_installed(leg == "installed-pending")
+        elif leg == "manual-mok":
+            leg_manual_mok()
+        else:
+            disk = mok = None
+            if leg in ("mok-prompt", "all"):
+                leg_mok_prompt()
+            if leg in ("mok", "unsigned-uki", "interrupt", "all"):
+                disk, mok = leg_mok()
+            if leg in ("no-mok", "all"):
+                leg_no_mok()
+            if leg in ("unsigned-uki", "all"):
+                leg_unsigned_uki(disk, mok)
+            if leg in ("full", "all"):
+                leg_full()
+            if leg in ("interrupt", "all"):
+                leg_interrupt(disk, mok)
+    finally:
+        if ARGS["keep"]:
+            print(f"==> Kept {WORK}")
+        else:
+            shutil.rmtree(WORK, ignore_errors=True)
+    failed = [name for name, ok in RESULTS if not ok]
+    print(f"==> shim-boot-test {'FAILED: ' + ', '.join(failed) if failed else 'PASSED'}")
+    return 1 if failed or not RESULTS else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
