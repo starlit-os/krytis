@@ -77,7 +77,7 @@ sources:
   - '*rc*'
   - '*alpha*'
   - '*beta*'
-  ref: v1.7.1-0-g2726e75375d95d5458d021f76c330ab14f6a5d03
+  ref: v1.7.2-0-g2e374531d33641146a421708c82605e63275842f
 
 # Hides the one-entry session picker once Umbriel is the only session (#1588).
 # Carried: docs/design/carried-patches.md.
