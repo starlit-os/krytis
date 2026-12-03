@@ -44,9 +44,8 @@ jobs:
     # which registers the same [self-hosted, linux, x64], out of the routing.
     # One runner: a PR build queues behind a running cache-warm.
     runs-on: [self-hosted, linux, x64, krytis-vps]
-    # Rebuilding core/sudo-rs.bst took about 2 minutes for the whole job (run
-    # 37601748225). Anything near this limit is compiling far more than the PR
-    # changed; fail rather than hold the only VPS runner.
+    # The cache gate caps the number of compilations before the build starts.
+    # The job timeout also bounds slow individual builds and artifact pulls.
     timeout-minutes: 45
     steps:
       - name: Checkout repository
@@ -91,4 +90,4 @@ jobs:
           # quota than the cache already holds makes casd evict the warm
           # artifacts every later job here relies on.
           BST_CACHE_QUOTA: 200G
-        run: mise run build-changed --base HEAD^1
+        run: mise run build-changed --base HEAD^1 --max-builds 25

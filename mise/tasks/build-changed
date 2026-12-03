@@ -3,6 +3,7 @@
 #MISE depends=["generate-image-version"]
 #USAGE flag "--base <ref>" default="origin/main" help="Compare against the merge base of HEAD and this ref"
 #USAGE flag "--container" help="Use the pinned bst2 podman container instead of native BST"
+#USAGE flag "--max-builds <n>" help="Fail if the changed targets would compile more than this many elements"
 #USAGE flag "--dry-run" help="Print what would be built, build nothing"
 """Build the elements a branch touches, and nothing else.
 
@@ -27,7 +28,8 @@ plus untracked files, so a human gets the same answer before committing.
 
 Reverse dependencies are deliberately not built: that is the 420-minute publish
 job. Before building, `toolchain-cache-check --pull` refuses a run that would
-compile freedesktop-sdk's toolchain (the Toolchain Gate in AGENTS.md).
+compile freedesktop-sdk's toolchain (the Toolchain Gate in AGENTS.md). CI also
+sets --max-builds to reject a cold dependency cache for the changed targets.
 
 See docs/skills/ci-runner.md § PR build gate: `build-changed.yml` (#743).
 """
@@ -182,7 +184,17 @@ def main() -> int:
 
     builders, max_jobs = concurrency()
     env["BST_FLAGS"] = f"{env.get('BST_FLAGS', '')} --builders {builders} --max-jobs {max_jobs}".strip()
-    cmd = ["./mise/tasks/bst", "--pull", *(["--container"] if container else [])]
+    container_flag = ["--container"] if container else []
+    if max_builds := os.environ.get("usage_max_builds"):
+        print("==> Checking the build cache for the changed targets")
+        check = subprocess.run(
+            [sys.executable, "scripts/bow-cache-check.py", *container_flag, *build, max_builds],
+            env=env,
+        )
+        if check.returncode != 0:
+            return check.returncode
+
+    cmd = ["./mise/tasks/bst", "--pull", *container_flag]
     cmd += ["build", "--retry-failed", *build]
     print(f"==> builders={builders} max-jobs={max_jobs}: {' '.join(cmd)}", flush=True)
     return subprocess.run(cmd, env=env).returncode
