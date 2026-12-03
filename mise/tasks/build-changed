@@ -156,6 +156,11 @@ def main() -> int:
         for row in rows:
             print(f"    {label:<24} {row}")
 
+    if dry_run and (output := os.environ.get("GITHUB_OUTPUT")):
+        has_targets = bool(build) and not graph_wide
+        with Path(output).open("a") as f:
+            print(f"has-targets={str(has_targets).lower()}", file=f)
+
     if graph_wide:
         notice(
             "Skipped: this change touches "

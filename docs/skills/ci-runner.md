@@ -842,16 +842,22 @@ Also not covered: retargeting a PR to a new base. Only `opened`, `synchronize` a
 
 **Why the workflow is shaped this way:**
 
+- **Plan before reserving the VPS.** The GitHub-hosted job invokes the task's dry-run
+  path with only Git and Python, and exports whether any targets can be built.
+  Both jobs use the event's merge commit and compare against its first parent.
+  No-target and graph-wide changes finish without waiting for the VPS. A failed
+  preflight fails the workflow, which `CI passed` reads as a single result.
 - **Its own workflow, not a `checks.yml` job.** `checks.yml` also runs on `edited`
   (`docs/skills/workflow.md` § Retargeted PRs Skip CI Without `edited` in the Workflow
   Trigger), and its run-level `cancel-in-progress` would kill a build here on every
   PR-description edit.
-- **`cancel-in-progress: false`.** A killed build on this persistent box leaves dead FUSE
-  mounts and leaked `cas/tmp` behind (§ A killed build leaves FUSE mounts that break every
-  later `df`; § A killed casd leaks `cas/tmp`, and it is the box's disk ratchet (#938)). A
-  newer push waits for the running build instead, and GitHub keeps only the newest pending
-  run.
-- **`krytis-vps`, not a hosted runner.** cache-warm builds `--deps all` there, so the local
+- **Serialize VPS jobs per PR.** Concurrency applies to the build job so the hosted
+  planner can run while an older build is active. Each build entering the group
+  replaces the pending build, and the active build finishes with
+  `cancel-in-progress: false`. Killing an active build can leave dead FUSE mounts
+  and leaked `cas/tmp` behind (§ A killed build leaves FUSE mounts that break every
+  later `df`; § A killed casd leaks `cas/tmp`, and it is the box's disk ratchet (#938)).
+- **Build on `krytis-vps`.** cache-warm builds `--deps all` there, so the local
   CAS already holds the closure and most dependencies are local hits. There is only one
   such runner, so a PR build queues behind a running cache-warm, which can take hours after
   a junction bump. `timeout-minutes: 45` stops a runaway build from holding the box.
