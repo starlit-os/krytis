@@ -346,7 +346,7 @@ def create_entry(disk, part, label, slot):
 
 def cmd_status(args):
     efivars = args.efivars
-    report = {"mok_password": MOK_PASSWORD}
+    report = {}
     with CertPem() as cert_pem:
         report["sealed"] = "yes" if sealed(args.esp, cert_pem) else "no"
     cert = sha256_file(CERT)
@@ -369,6 +369,9 @@ def cmd_status(args):
     report["revocation"] = ",".join(revocation) or "unknown"
     report["booted_via_shim"] = "yes" if mok_list_rt is not None else "no"
     report["mok_pending"] = "yes" if cert in x509_hashes(read_efivar(efivars, "MokNew", SHIM_LOCK)) else "no"
+    if report["mok_pending"] == "yes":
+        # Only while a request waits at MokManager; the installer reads it from here.
+        report["mok_password"] = MOK_PASSWORD
     report["chain"] = chain_state(args.esp, args.loader)
     if args.json:
         print(json.dumps(report, sort_keys=True))

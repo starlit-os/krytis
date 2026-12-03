@@ -261,9 +261,10 @@ def test_status():
         check("db + OEM KEK -> trust=db, krytis_kek=no, mode=none, revocation=unknown",
               (s["trust"], s["krytis_kek"], s["mode"], s["revocation"]) == ("db", "no", "none", "unknown"), s)
 
+        check("no request -> no password", "mok_password" not in f.status())
         f.set_efivar("MokNew", SHIM_LOCK, esl(f.db_der))
         check("MokNew with our cert -> mok_pending=yes", f.status()["mok_pending"] == "yes")
-        check("password exposed", f.status()["mok_password"] == "For the honor of Grayskull")
+        check("password shown while pending", f.status().get("mok_password") == "For the honor of Grayskull")
         check("chain missing before update", f.status()["chain"] == "missing")
     finally:
         f.cleanup()
