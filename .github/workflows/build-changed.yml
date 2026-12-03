@@ -33,11 +33,35 @@ env:
   MISE_TASK_RUN_AUTO_INSTALL: "false"
 
 jobs:
+  plan:
+    name: Plan changed elements
+    # Fork PRs get no bow token and skip the build workflow.
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      has-targets: ${{ steps.plan.outputs.has-targets }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          # Use the same PR merge commit and first parent as the VPS job.
+          ref: ${{ github.sha }}
+          fetch-depth: 2
+          persist-credentials: false
+
+      - name: Plan changed elements
+        id: plan
+        env:
+          usage_base: HEAD^1
+          usage_dry_run: "true"
+        # Planning uses only Git and the Python standard library.
+        run: ./mise/tasks/build-changed
+
   build-changed:
     name: Build changed elements
-    # Fork PRs get no secrets, so no bow token, and a build without bow takes
-    # hours. Skip them rather than hang.
-    if: github.event.pull_request.head.repo.full_name == github.repository
+    needs: plan
+    if: needs.plan.outputs.has-targets == 'true'
     # The always-on VPS keeps a warm local CAS between jobs (cache-warm builds
     # there with --deps all), so most dependencies are local hits and the rest
     # come from bow. The krytis-vps label keeps the local container runner,
@@ -52,8 +76,9 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
-          # The default ref is the PR merged into its base. Depth 2 brings the
+          # The event SHA is the PR merged into its base. Depth 2 brings the
           # base as HEAD^1, so the diff is exactly what this PR changes.
+          ref: ${{ github.sha }}
           fetch-depth: 2
 
       # `version:` is required on this persistent box: without it mise-action

@@ -837,6 +837,11 @@ Also not covered: retargeting a PR to a new base. Only `opened`, `synchronize` a
 
 **Why the workflow is shaped this way:**
 
+- **Plan before reserving the VPS.** The GitHub-hosted job invokes the task's dry-run
+  path with only Git and Python, and exports whether any targets can be built.
+  Both jobs use the event's merge commit and compare against its first parent.
+  No-target and graph-wide changes finish without waiting for the VPS. A failed
+  preflight fails the workflow, which `CI passed` reads as a single result.
 - **Its own workflow, not a `checks.yml` job.** `checks.yml` also runs on `edited`
   (`docs/skills/workflow.md` § Retargeted PRs Skip CI Without `edited` in the Workflow
   Trigger), and its run-level `cancel-in-progress` would kill a build here on every
