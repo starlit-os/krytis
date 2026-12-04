@@ -2053,7 +2053,7 @@ a PR from it (#1452). Once that merges, main already carries the update, so the 
 nothing to push.
 
 **When the new deps don't depend on the new ref, land them on `main` first instead.** Cherry-picking
-the tracker's commit onto your own branch also bypasses its 24 h cooldown (§ Tracking cooldown),
+the tracker's commit onto your own branch also bypasses its 12 h cooldown (§ Tracking cooldown),
 because your PR merges the new `ref:` early. Adding `dependency()` packages before the code that
 uses them is harmless (meson doesn't care about unused deps), so a PR that only adds them can merge
 on its own. The next hourly run then rebuilds `auto/track-*` from that `main`, and the tracking PR's
@@ -2320,9 +2320,9 @@ Non-obvious things found building and running it:
   The script now creates the commit on a scratch branch (`tracking-scratch/<run_id>-<attempt>/<branch>`, made from `main`), moves the tracked branch onto it with one forced ref update, and deletes the scratch branch on exit. The PR's head goes straight from the old update commit to the new one and is never 0 ahead, so nothing closes it and there is no reopen step. A PR a person closed stays closed, and the caller opens a fresh one. The scratch branch sits outside `auto/`. Ruleset "Main" targets only `~DEFAULT_BRANCH`, and the only `push:`-triggered workflow (`checks.yml`) is filtered to `main`, so creating the scratch branch triggers nothing.
 - **Read a single ref with `git/ref/heads/<name>` (singular), not `git/refs/heads/<name>`.** The plural form is the namespace listing. GitHub documents that when `<name>` doesn't exist but other refs start with it, the call returns those refs as an array, so an existence check built on it can pass for a branch that isn't there. The failure actually observed is a different one, hit while building the cooldown: on a `404`, `gh api … --jq` still prints the error body to stdout. `X=$(gh api … || true)` therefore set `X` to `{"message":"Not Found",…}`, and the script tried to fetch that as a commit. Take the value only from a successful call: `X=$(gh api …) || X=""`. Writes still use the plural form (`PATCH git/refs/heads/<name>`, `POST git/refs`).
 
-### Tracking cooldown: 24h per update
+### Tracking cooldown: ready at 12h, auto-merge at 24h
 
-Renovate holds every update for 24h after its release (`minimumReleaseAge`, see [`renovate.md`](renovate.md)). The tracking jobs hold every update for 24h too. Each one is timed from the first run that saw that exact content, and a PR never merges content that hasn't itself been visible for 24h (#1271).
+Renovate holds every update for 24h after its release (`minimumReleaseAge`, see [`renovate.md`](renovate.md)) and then automerges it. The tracking jobs keep each PR a draft for 12h and let it merge itself from 24h. Both clocks start at the first run that saw that exact content, so a PR never carries content that hasn't itself been visible for 12h to a human merge, or for 24h to an automatic one (#1271). Until 2026-12-05 the draft window was 24h and nothing merged by itself.
 
 **Why first sighting, not the release date.** A uniform clock is the only one available for every source: `bst source track` on a `git_repo`, GitHub releases, PyPI, GitLab tags, the zig index, CachyOS packages, container digests and Microsoft's dbx file. Upstream dates would need a lookup per source, and some sources don't have one that can be trusted: a lightweight tag only carries its commit's date, which can be months older than the tag.
 
@@ -2336,10 +2336,11 @@ The only state is the newest PR for the branch and its head commit's trailers, b
 
 ```
 Tracking-First-Seen: 2026-10-11T12:49:16Z
-Tracking-Ready-At: 2026-10-12T12:49:16Z
+Tracking-Ready-At: 2026-10-12T00:49:16Z
+Tracking-Merge-At: 2026-10-12T12:49:16Z   # First-Seen itself when exempt
 Tracking-Next-Fingerprint: 3f2a…          # only while a newer update is held back
 Tracking-Next-First-Seen: 2026-10-11T20:13:02Z
-Tracking-Next-Ready-At: 2026-10-12T20:13:02Z
+Tracking-Next-Ready-At: 2026-10-12T08:13:02Z
 ```
 
 The cooldown script compares the newest candidate C (the working tree after the update step) with H, the update carried by the branch's open PR:
@@ -2349,7 +2350,7 @@ The cooldown script compares the newest candidate C (the working tree after the 
 | No PR, closed PR, or the `gh pr list` lookup failed | C | now |
 | Newest PR merged | C | the merged head's `Next-First-Seen` if its `Next-Fingerprint` matches C, else now |
 | The open PR already carries C | C | H's |
-| C was recorded as Next ≥24h ago (it has cooled itself) | C | C's `Next-First-Seen` |
+| C was recorded as Next ≥12h ago (it has cooled itself) | C | C's `Next-First-Seen` |
 | C is newer and hasn't cooled | **H**, replayed onto current `main`, with C recorded as `Next-*` | H's |
 | H no longer replays (merge conflict, or `main` already has it) | C | C's `Next-First-Seen` if recorded, else now |
 | Every changed file is a first-party `.bst` | C, never held | exempt |
@@ -2358,13 +2359,13 @@ The cooldown script compares the newest candidate C (the working tree after the 
 - **The fingerprint is over content, not the diff.** It is the sha256 of a `<blob id> <path>` line for each changed file. A diff-based fingerprint (the pre-#1270 `Tracking-Fingerprint`) changes when the held PR merges, because its `-` lines become H's lines. Then the recorded Next would never match again and would lose its first sighting. The price is that a `main` edit to *other* lines of the same element also changes the fingerprint and restarts Next's clock. That errs toward more cooling.
 - **H is replayed as a 3-way merge, not with `git apply`.** The script runs `git merge-tree --write-tree --merge-base=<head>^ HEAD <head>` (git ≥ 2.40), then `git restore --source=<tree> --worktree -- <paths>`. A plain `git apply` of the held diff refused any `main` edit within its 3 context lines. In the test harness, a comment edited two lines above `url:` released the hold. The merge fails only when `main` changed the update's own lines, for example a version bumped by hand. If H replays onto a `main` that changed other lines and comes out identical to C, no Next is recorded.
 - **Why not one clock per PR.** #1270 restarted nothing when a newer release superseded the pending one, so the clock belonged to the PR. A release published minutes before `Ready-At` could then merge almost uncooled. The clock before that restarted on every change, so fast movers never left draft. umbriel #1203 opened 2026-10-12 and was reset to `First-Seen: 2026-10-14T17:06:01Z`. mise #1228 reset when 2026.10.10 replaced 2026.10.9.
-- **How fast movers behave.** umbriel and mise still reach ready unattended. The first update is held, cools in 24h, and the PR goes ready. A newer release every few hours keeps restarting Next's clock, so the PR advances only when someone merges it, or when upstream pauses for 24h. After the merge, the next run proposes the newest candidate. If that candidate was the recorded Next, it keeps its first sighting and can be ready at once. The lag is at most one cooling cycle per merge.
+- **How fast movers behave.** umbriel and mise still reach ready unattended. The first update is held, cools in 12h, and the PR goes ready. A newer release every few hours keeps restarting Next's clock, so the PR advances only when someone merges it, or when upstream pauses for 12h. After the merge, the next run proposes the newest candidate. If that candidate was the recorded Next, it keeps its first sighting and can be ready at once. The lag is at most one cooling cycle per merge.
 - **`scripts/tracking-pr.sh <branch> <title> <body-file>`** replaces the 24 copies of the "create or edit the PR" block:
   - Before `Ready-At`, it opens the PR as a draft, or converts an existing one back to draft, with a "Cooling until …" note at the top of the body.
   - From `Ready-At` on, it marks the PR ready for review.
   - With `Next-*` trailers present, the note also says when the held-back update was first seen and when it cools.
   - A head commit with no trailers fails closed and counts as cooling.
-- **Effective delay is about 24–25h, plus GitHub's scheduler delay.** The schedule runs hourly (`13 * * * *`). The first run after `Ready-At` marks the PR ready, and a new release is first seen within about an hour of publication. On the schedules this replaced the gaps were 12h (`13 0,12 * * *`: 24–36h) and 24h (a daily run: 48h waits were common). Scheduled runs start late under load. On 2026-10-15 the 12:13 slot started at 16:53. A workflow-level `concurrency: group: track-bst-sources` (not cancelled) therefore keeps queued hourly runs from overlapping, since two runs would both rewrite the same branches and trailers. GitHub keeps one pending run per group and drops older pending ones. That only loses a pass the next hour repeats. Manual `workflow_dispatch` runs re-evaluate too, and they queue the same way.
+- **Effective delay is about 12–13h to ready, plus GitHub's scheduler delay.** The schedule runs hourly (`13 * * * *`). The first run after `Ready-At` marks the PR ready, and a new release is first seen within about an hour of publication. On the schedules this replaced the gaps were 12h (`13 0,12 * * *`: 24–36h) and 24h (a daily run: 48h waits were common). Scheduled runs start late under load. On 2026-10-15 the 12:13 slot started at 16:53. A workflow-level `concurrency: group: track-bst-sources` (not cancelled) therefore keeps queued hourly runs from overlapping, since two runs would both rewrite the same branches and trailers. GitHub keeps one pending run per group and drops older pending ones. That only loses a pass the next hour repeats. Manual `workflow_dispatch` runs re-evaluate too, and they queue the same way.
 - **An unchanged run pushes nothing and edits nothing.** That is what makes hourly affordable. Until 2026-10-15, every run recommitted each pending branch onto the current `origin/main`. Each recommit was a `synchronize` that re-ran `build-changed.yml` (on the single VPS runner), `checks.yml` and `vuln-diff.yml`. With 5 open tracking PRs, hourly would have meant 120 of each a day. *Source of the idea: dakota `a3a32d8`, `track_bundle.py:bundle_changed()`, mined 2026-10-14: "the branch merely sitting on an older base does not count as a change".*
   - **`commit-tracking-update.sh` skips the push** when the published branch's head already changes exactly the same files, with the same content, and has the same message: headline plus cooldown trailers. It re-fetches `refs/heads/$BRANCH` first. Comparing files alone would be wrong. A held run restores the PR's own content but may just have recorded a new `Tracking-Next-*`, and skipping that push would lose Next's first sighting.
   - **Trailers must be stable for the skip to happen.** `tracking-cooldown.sh` therefore checks first-party exemption only *after* the "PR already carries this update" carry-over. Checked first, as #1271 shipped it, an exempt update wrote `First-Seen: now` on every run and was re-pushed every hour.
@@ -2372,11 +2373,11 @@ The cooldown script compares the newest candidate C (the working tree after the 
   - **The cost.** An open PR is no longer re-tested against every newer `main`. A break caused by `main` moving shows up only when the update itself changes, when someone re-runs the checks, or at merge.
   - **Bundling is not adopted.** The rest of `a3a32d8` bundles all tracking updates into one PR. dakota does that because each of its PRs triggers hours of serialized image builds. Krytis PR builds are changed-element only (`build-changed.yml`), so that cost doesn't exist here. A bundle would also have to cool as one unit: with updates held until they cool, every member's newer release would wait for the whole bundle to merge.
 - **Nothing closes a tracking PR whose update stops applying. Close it by hand, after the change that stopped it lands.** The table above covers only runs that have a candidate. When `bst source track` produces no diff, the "Check for changes" step sets `has_changes=false`. Both "Apply tracking cooldown" and "Create or update PR" are gated on `has_changes == 'true'`, so the open `auto/track-<name>` PR stays open with nothing left to update it. A PR that changes an element's `track:` so it resolves to the ref already pinned does exactly this. #1600 switched `desktop/oo7.bst` from `refs/heads/main` to release tags. That left #1580, a pending bump along `main`, open with no way to close itself.
-  - **Timing.** Close the PR only after the replacing PR has merged. Before that, `main` still tracks the old way, so the next hourly run reopens a branch for it. The table's "closed PR" row then gives it `First-Seen: now` and a fresh 24h draft.
+  - **Timing.** Close the PR only after the replacing PR has merged. Before that, `main` still tracks the old way, so the next hourly run reopens a branch for it. The table's "closed PR" row then gives it `First-Seen: now` and a fresh 12h draft.
   - **Don't merge it instead.** It changes the same `ref:` line, so whichever lands second conflicts.
   - `gh pr close <n> --delete-branch --comment "Superseded by #<m>: …"`. #1580 was closed this way on 2026-11-11, after #1600 merged.
 - **First-party sources are exempt.** The guard is against a hijacked third-party release. A changed file skips the cooldown only when it is a `.bst` whose first `url:` is under `kitten-lily/` or `starlit-os/` (today `desktop/noctalia.bst` and `desktop/presence-bridge.bst`). Every other changed file cools, including non-element files and noctalia-dev's `umbriel`/`noctalia-greeter`. An exempt candidate is never held back. The commit carries `Tracking-Cooldown: exempt (first-party source)`.
-- **Testing it:** `TRACKING_COOLDOWN_SECONDS` overrides the 86400s window.
+- **Testing it:** `TRACKING_COOLDOWN_SECONDS` overrides the 43200s draft window, and `TRACKING_MERGE_AFTER_SECONDS` the 86400s merge window. The live smokes below ran with the 86400s draft window of the time.
   - **Live smoke.** On 2026-10-15, throwaway draft PR #1285 (branch `smoke/1271-cooldown`, outside `auto/`) changed only `README.md`, with a 90s window. It ran the three scripts against the real API and passed four checks:
     1. A new update opened a draft.
     2. A newer candidate left the commit, title and `First-Seen` on the first one and recorded `Next-*`.

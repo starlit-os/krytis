@@ -10,7 +10,7 @@
 # scripts/commit-tracking-update.sh. The working tree holds the newest
 # candidate, the only one the tracking jobs can produce.
 #
-# Every update cools for 24h from the first run that saw that exact content,
+# Every update cools for 12h from the first run that saw that exact content,
 # like Renovate's minimumReleaseAge times each release from its own release.
 # While the branch's open PR is still cooling (or cooled but unmerged), a
 # newer candidate does not replace it. The PR's committed update is restored
@@ -21,7 +21,11 @@
 # replacing the pending update on every new release never left draft
 # (#1203, #1228), and carrying one clock across releases (#1270) let a release
 # published minutes before Ready-At merge without cooling (#1271). See
-# docs/skills/bst.md § Tracking cooldown: 24h per update.
+# docs/skills/bst.md § Tracking cooldown: ready at 12h, auto-merge at 24h.
+#
+# Each decision also records Tracking-Merge-At: First-Seen + 24h, or
+# First-Seen itself for an exempt first-party update. From then on the PR may
+# merge itself once CI passes.
 #
 # Writes the decision to $RUNNER_TEMP/tracking-cooldown/<branch>.env
 # (TMPDIR or /tmp outside Actions), which commit-tracking-update.sh reads.
@@ -39,7 +43,8 @@ BRANCH="$1"
 shift
 PATHS=("$@")
 REPO="${GITHUB_REPOSITORY:?GITHUB_REPOSITORY not set}"
-COOLDOWN_SECONDS="${TRACKING_COOLDOWN_SECONDS:-86400}"
+COOLDOWN_SECONDS="${TRACKING_COOLDOWN_SECONDS:-43200}"
+MERGE_AFTER_SECONDS="${TRACKING_MERGE_AFTER_SECONDS:-86400}"
 NOW=$(date -u +%s)
 
 utc() { date -u -d "@$1" +%Y-%m-%dT%H:%M:%SZ; }
@@ -97,10 +102,12 @@ write_state() {
   trailers="Tracking-First-Seen: $(utc "$seen")"
   if first_party "${FINAL[@]}"; then
     trailers+=$'\n'"Tracking-Cooldown: exempt (first-party source)"
-    log "first-party source, no cooldown"
+    trailers+=$'\n'"Tracking-Merge-At: $(utc "$seen")"
+    log "first-party source, no cooldown: may merge once CI passes"
   else
     trailers+=$'\n'"Tracking-Ready-At: $(utc $((seen + COOLDOWN_SECONDS)))"
-    log "first seen $(utc "$seen"), ready at $(utc $((seen + COOLDOWN_SECONDS)))"
+    trailers+=$'\n'"Tracking-Merge-At: $(utc $((seen + MERGE_AFTER_SECONDS)))"
+    log "first seen $(utc "$seen"), ready at $(utc $((seen + COOLDOWN_SECONDS))), may merge from $(utc $((seen + MERGE_AFTER_SECONDS)))"
   fi
   if [ "$#" -eq 3 ]; then
     trailers+=$'\n'"Tracking-Next-Fingerprint: $2"

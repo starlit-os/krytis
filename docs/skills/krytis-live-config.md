@@ -491,7 +491,7 @@ it failed to install.
 **How to re-pin:** `mise run installer-bundle-update [<tag>]` (default: what `releases/latest`
 redirects to). It refuses moving names (`latest`, `latest-dev`, …) and rewrites the lock with
 both hashes. The `track-installer-bundle` job in `track-bst-sources.yml` runs it on the
-tracking schedule and opens an `auto/track-installer-bundle` PR with the 24 h cooldown. That
+tracking schedule and opens an `auto/track-installer-bundle` PR with the tracking cooldown (§ Tracking cooldown: ready at 12h, auto-merge at 24h in `bst.md`). That
 PR needs an ISO install test before merge, because the bump changes fisherman.
 
 **Holding a pin.** A `hold=<reason>` line in the lock makes the no-argument run (the

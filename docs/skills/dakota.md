@@ -409,7 +409,7 @@ newer release would wait for the whole bundle to merge. The skip-the-no-op-push 
 adopted on 2026-10-15, together with hourly tracking runs. krytis compares the cooldown
 trailers as well as the files, and also skips PR edits that would change only the run
 link. Full writeup in
-`docs/skills/bst.md` § Tracking cooldown: 24h per update.
+`docs/skills/bst.md` § Tracking cooldown: ready at 12h, auto-merge at 24h.
 
 ### Tailscale: what krytis took from dakota and where it diverges (#1384)
 
