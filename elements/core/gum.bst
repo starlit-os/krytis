@@ -37,3 +37,4 @@ config:
   - install -Dm644 completions/gum.fish "%{install-root}%{datadir}/fish/vendor_completions.d/gum.fish"
   - install -Dm644 completions/gum.zsh  "%{install-root}%{datadir}/zsh/site-functions/_gum"
   - "%{install-extra}"
+# Throwaway line from the tracking auto-merge smoke; reverted right after.
