@@ -11,10 +11,15 @@
 #   STUB_FISHERMAN_RC  fisherman-real's exit status
 #   STUB_LSBLK         lsblk's output (NAME PARTTYPE PARTN lines)
 #   STUB_SEALED        status --json's "sealed"
+#   STUB_STATUS_RC     set: krytis-secure-boot status exits with it, printing nothing
+#   STUB_TARGET        where the install target is recorded (default: the case's dir)
 #   STUB_UPDATE_RC     krytis-secure-boot update's exit status
 #   STUB_ENROLL        what krytis-secure-boot enroll prints
 #   STUB_UMOUNT_RC     umount's exit status
 
+# The stubs and expect()'s conditions are single-quoted on purpose: they expand
+# when the stub runs or expect() evals them, which is also where RC is read.
+# shellcheck disable=SC2016,SC2034
 set -euo pipefail
 
 DIR=live/src/krytis/secure-boot
@@ -42,6 +47,7 @@ stub systemd-run 'echo "notify ${*: -1}" >>"$STUB_DIR/calls"'
 stub krytis-secure-boot '
 case $1 in
     status)
+        [ -n "${STUB_STATUS_RC:-}" ] && exit "$STUB_STATUS_RC"
         pw=; case ${STUB_ENROLL:-} in queued|pending) pw=", \"mok_password\": \"For the honor of Grayskull\"" ;; esac
         printf "{\"sealed\": \"%s\"%s}\n" "${STUB_SEALED:-yes}" "$pw" ;;
     update) echo "krytis-secure-boot $*" >>"$STUB_DIR/calls"; exit "${STUB_UPDATE_RC:-0}" ;;
@@ -61,7 +67,7 @@ run() {
     printf '%s' "$recipe" >"$D/recipe.json"
     RC=0
     local env=(PATH="$BIN:$PATH" STUB_DIR="$D" KRYTIS_FISHERMAN_REAL="$BIN/fisherman-real"
-        KRYTIS_SB_LIB="$DIR/krytis-post-install-secure-boot.sh" KRYTIS_INSTALL_TARGET="$D/target"
+        KRYTIS_SB_LIB="$DIR/krytis-post-install-secure-boot.sh" KRYTIS_INSTALL_TARGET="${STUB_TARGET:-$D/target}"
         KRYTIS_SB_RUNDIR="$D")
     if [ "$how" = stdin ]; then
         env "${env[@]}" bash "$DIR/krytis-fisherman" "$@" <"$D/recipe.json" >"$D/out" 2>"$D/err" || RC=$?
@@ -119,6 +125,22 @@ echo "==> unsealed payload"
 STUB_SEALED=no run unsealed stdin -
 expect "no update or enroll" '! called "krytis-secure-boot update" && ! called "krytis-secure-boot enroll"'
 expect "no notification" '! calls_has notify'
+expect "exit 0" '[ "$RC" = 0 ]'
+
+echo "==> status fails"
+STUB_STATUS_RC=1 run status-fails stdin -
+expect "no update or enroll" '! called "krytis-secure-boot update" && ! called "krytis-secure-boot enroll"'
+expect "failure notification naming the retry, not silence" 'calls_has "notify Secure Boot setup didn'"'"'t finish" && calls_has krytis-install-secure-boot-retry'
+expect "exit 0" '[ "$RC" = 0 ]'
+STUB_SEALED=maybe run status-no-verdict stdin -
+expect "no verdict -> failure notification" '! called "krytis-secure-boot update" && calls_has "notify Secure Boot setup didn'"'"'t finish"'
+
+echo "==> install target can't be recorded"
+RO="$WORK/ro"; mkdir -p "$RO"; echo /dev/old >"$RO/target"; chmod 444 "$RO/target"; chmod 555 "$RO"
+STUB_TARGET="$RO/target" STUB_UPDATE_RC=1 run no-target stdin -
+chmod 755 "$RO"
+expect "says so on stderr" 'grep -q "can.t record the install target" "$D/err"'
+expect "failure notification without the retry" 'calls_has "notify Secure Boot setup didn'"'"'t finish" && ! calls_has krytis-install-secure-boot-retry'
 expect "exit 0" '[ "$RC" = 0 ]'
 
 echo "==> update fails"

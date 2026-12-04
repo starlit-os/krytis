@@ -28,7 +28,13 @@ if not runner.stage_on_host():
 
 argv = runner.build_argv()
 print(f"==> {' '.join(argv)}", flush=True)
-rc = subprocess.run(argv, stdin=sys.stdin).returncode
+# The point of this test is the GUI's own path: pkexec on the staged copy,
+# recipe on stdin. Refuse anything else (BOOTC_TEST's other escalation, a
+# changed upstream argv) rather than pass with a different command.
+expected = f'pkexec "{runner.HOST_PATH}" - >'
+if len(argv) != 5 or argv[:4] != ["flatpak-spawn", "--host", "bash", "-c"] or not argv[4].startswith(expected):
+    sys.exit(f"unexpected installer command {argv!r}: expected flatpak-spawn --host bash -c '{expected}...'")
+rc = subprocess.run(argv, stdin=sys.stdin, check=False).returncode
 try:
     with open(runner.LOG_PATH, encoding="utf-8", errors="replace") as log:
         print(log.read(), end="")

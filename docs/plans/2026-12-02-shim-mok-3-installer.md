@@ -73,13 +73,14 @@ post-install", this plan does it from a wrapper around fisherman, for the reason
   - `queued` or `pending`: `Secure Boot: on the next boot, choose "Enroll MOK" and type the password: For the honor of Grayskull`
   - `trusted`: `Secure Boot is ready: this machine already trusts StarlitOS Krytis.`
   - `skipped` (unsealed): no notification.
-  - Any failure (no unique ESP, `update` or `enroll` failing): `Secure Boot setup didn't finish. Don't restart yet: run "sudo krytis-install-secure-boot-retry" in a terminal. If it fails again, turn Secure Boot off in your firmware settings before restarting, and run "sudo krytis-secure-boot update && sudo krytis-secure-boot enroll" once booted.`
+  - Any failure (no unique ESP, `status` failing or giving no `sealed` verdict, `update` or `enroll` failing): `Secure Boot setup didn't finish. Don't restart yet: run "sudo krytis-install-secure-boot-retry" in a terminal. If it fails again, turn Secure Boot off in your firmware settings before restarting, and run "sudo krytis-secure-boot update && sudo krytis-secure-boot enroll" once booted.`
 
   The recovery path has to work from the live session, because an ESP or NVRAM failure
   can stop the installed system from booting under factory Secure Boot. The wrapper
   records the resolved disk in `/run/krytis-install-target`, and
   `krytis-install-secure-boot-retry` (Task 1) reruns exactly the post-install steps
-  against it. The same line goes to `/var/log/bootc-installer.log` (the recipe's
+  against it. *Added 2026-12-04 (review):* if that file can't be written, the failure
+  text leaves out the retry and keeps only the turn-Secure-Boot-off fallback. The same line goes to `/var/log/bootc-installer.log` (the recipe's
   `log_file`). Read the
   password from `krytis-secure-boot status --json`'s `mok_password`; don't copy it into
   the wrapper.

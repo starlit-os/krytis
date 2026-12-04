@@ -18,7 +18,13 @@ KRYTIS_LIVE_USER=${KRYTIS_LIVE_USER:-liveuser}
 ESP_PARTTYPE=c12a7328-f81f-11d2-ba4b-00a0c93ec93b
 
 krytis_sb_failure_text() {
-    printf '%s' "Secure Boot setup didn't finish. Don't restart yet: run \"sudo krytis-install-secure-boot-retry\" in a terminal. If it fails again, turn Secure Boot off in your firmware settings before restarting, and run \"sudo krytis-secure-boot update && sudo krytis-secure-boot enroll\" once booted."
+    local fallback="turn Secure Boot off in your firmware settings before restarting, and run \"sudo krytis-secure-boot update && sudo krytis-secure-boot enroll\" once booted."
+    if [ "${KRYTIS_SB_TARGET_RECORDED:-1}" = 1 ]; then
+        printf '%s' "Secure Boot setup didn't finish. Don't restart yet: run \"sudo krytis-install-secure-boot-retry\" in a terminal. If it fails again, $fallback"
+    else
+        # The retry has no disk to work on: don't send the user to it.
+        printf '%s' "Secure Boot setup didn't finish. Before restarting, $fallback"
+    fi
 }
 
 # Show the message on stdout (the installer's log, or the retry's terminal) and
@@ -51,7 +57,15 @@ krytis_sb_find_esp() {
 # $1: the install disk, already resolved with realpath before fisherman ran.
 krytis_sb_post_install() {
     local disk=$1 esp part mnt status word rc=0
-    printf '%s\n' "$disk" >"$KRYTIS_INSTALL_TARGET" 2>/dev/null || true
+    # krytis-install-secure-boot-retry reads this. If it can't be written,
+    # remove any older install's disk and don't offer the retry on failure:
+    # it would find nothing, or the wrong disk.
+    KRYTIS_SB_TARGET_RECORDED=1
+    if ! printf '%s\n' "$disk" 2>/dev/null >"$KRYTIS_INSTALL_TARGET"; then
+        KRYTIS_SB_TARGET_RECORDED=0
+        rm -f "$KRYTIS_INSTALL_TARGET" 2>/dev/null
+        printf "krytis-secure-boot: can't record the install target in %s\n" "$KRYTIS_INSTALL_TARGET" >&2
+    fi
 
     read -r esp part < <(krytis_sb_find_esp "$disk") ||
         { krytis_sb_fail "expected exactly one ESP partition on $disk"; return 1; }
@@ -65,9 +79,17 @@ krytis_sb_post_install() {
     fi
 
     # An unsealed payload (build-iso without --sealed) has nothing for shim to
-    # boot: leave the ESP, NVRAM and MokNew alone, and say nothing.
-    status=$(krytis-secure-boot status --json --esp "$mnt" 2>/dev/null) || status=
-    if ! printf '%s' "$status" | python3 -c 'import json,sys; sys.exit(json.load(sys.stdin).get("sealed") != "yes")' 2>/dev/null; then
+    # boot: leave the ESP, NVRAM and MokNew alone, and say nothing. Only an
+    # explicit "sealed": "no" means that; a status that fails or prints no
+    # verdict is a failure, or a sealed target would silently go without.
+    local sealed=
+    if status=$(krytis-secure-boot status --json --esp "$mnt"); then
+        sealed=$(printf '%s' "$status" |
+            python3 -c 'import json,sys; print(json.load(sys.stdin)["sealed"])' 2>/dev/null)
+    fi
+    if [ "$sealed" != yes ] && [ "$sealed" != no ]; then
+        krytis_sb_fail "can't tell whether $disk is sealed (krytis-secure-boot status failed or printed no verdict)"; rc=1
+    elif [ "$sealed" = no ]; then
         printf '==> Unsealed install on %s: Secure Boot chain not installed\n' "$disk"
     elif ! krytis-secure-boot update --esp "$mnt" --loader "$mnt/EFI/systemd/systemd-bootx64.efi" \
             --disk "$disk" --part "$part" --boot-next; then
