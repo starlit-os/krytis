@@ -50,11 +50,14 @@ kind: manual
 # `e*` interface. See docs/skills/bst.md § NetworkManager Is Present and
 # Running (corrected 2026-10-14, zirconium-hawaii f40096e).
 #
-# Removal condition: if krytis ever drops NetworkManager (removes the
-# declaration in stacks/base-system.bst and moves noctalia off it) and wants
+# Removal condition: if krytis ever drops NetworkManager and wants
 # systemd-networkd to manage physical interfaces (fdsdk's `20-wired.network`
 # already would), delete this element and let networkd resume normal
-# operation.
+# operation. Dropping it means more than removing the declaration in
+# stacks/base-system.bst and moving noctalia off it: confirm
+# core-deps/NetworkManager.bst is gone from the whole runtime closure
+# (`bst show --deps run oci/krytis/stack.bst`), since other elements such
+# as Nautilus -> localsearch still pull it in.
 depends:
 - freedesktop-sdk.bst:public-stacks/runtime-gnu.bst
 
