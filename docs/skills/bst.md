@@ -2066,8 +2066,10 @@ The `track` job in `track-bst-sources.yml` runs `bst source track` and opens a P
 `build-changed.yml` (#743) such a PR merged green and broke `mise build` on `main`: #400
 (`noctalia-greeter` v1.0.0 → v1.1.0) and #401 (`noctalia` → v5.0.0-beta.7) cost three new deps
 across two elements (#412). Now the PR's **Build changed elements** check goes red with
-meson's `Dependency "<name>" not found`. That check is not required, so a red one on a
-tracking PR still has to be read before merging. #1325 (noctalia-greeter v1.6.0 → v1.7.0) was
+meson's `Dependency "<name>" not found`. The ruleset doesn't require that check by name, but
+`CI passed` rolls it up (#1562). Tracking auto-merge requires `CI passed`, so a red build
+never merges itself (§ Tracking cooldown: ready at 12h, auto-merge at 24h). Read it before
+merging by hand. #1325 (noctalia-greeter v1.6.0 → v1.7.0) was
 the first catch: v1.7.0 added `libjxl` + `libjxl_threads` for JPEG XL wallpapers, both
 satisfied by `freedesktop-sdk.bst:components/libjxl.bst` in `depends:`. fdsdk carries many
 libraries krytis has never named (`libjxl`, `highway`, `lcms`, `gflags`). Check
@@ -3820,7 +3822,7 @@ Consequences for `kernel-update`, both now fixed:
 
 ### CachyOS removes superseded builds from its repo
 
-`repo/x86_64_v3/cachyos-v3/` is a plain pacman repo: it holds **only the newest build** of each package. When `7.3.0-3` landed (db `%BUILDDATE%` 2026-10-22 17:29Z), `7.3.0-2` and the `7.2.11-1` on `main` both started returning `404 NoSuchKey` from cdn77's `cachyos-eu` bucket. PR #1387 was committed at 18:33Z with the already-superseded `7.3.0-2` and failed its own CI build on the 404. The tracker's 24h cooldown makes this the normal case for any element pinned to a fast-moving rolling repo, not an edge case: the pin usually goes stale before merge, and every pin goes stale eventually.
+`repo/x86_64_v3/cachyos-v3/` is a plain pacman repo: it holds **only the newest build** of each package. When `7.3.0-3` landed (db `%BUILDDATE%` 2026-10-22 17:29Z), `7.3.0-2` and the `7.2.11-1` on `main` both started returning `404 NoSuchKey` from cdn77's `cachyos-eu` bucket. PR #1387 was committed at 18:33Z with the already-superseded `7.3.0-2` and failed its own CI build on the 404. The tracker's cooldown (12h to ready, 24h to an automatic merge) makes this the normal case for any element pinned to a fast-moving rolling repo, not an edge case: the pin usually goes stale before merge, and every pin goes stale eventually.
 
 Superseded builds move to `https://archive.cachyos.org/archive/cachyos-v3/` **byte-identical** (both pins above hashed to their `ref`), but only *after* being superseded — the current build is not there. So neither host works alone. The fix is a BuildStream mirror on a dedicated alias (`include/aliases.yml`):
 
