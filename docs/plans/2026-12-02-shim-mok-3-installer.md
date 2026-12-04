@@ -195,9 +195,11 @@ post-install", this plan does it from a wrapper around fisherman, for the reason
   `mode=mok` and no MokManager (`shim-boot-test --leg installed-enrolled --vars …`).
 - [ ] **Step 6:** Run an unsealed ISO install. `BOOTX64.EFI` is systemd-boot, nothing was
   queued, NVRAM is untouched, and there's no notification.
-- [ ] **Step 7: The graphical path once, for success and for failure.** Run
-  `mise run iso-e2e-test` (the GUI installer) and take QEMU `screendump`s after the
-  install. Confirm the password notification is visible in the live session. Then inject
+- [ ] **Step 7: The graphical path once, for success and for failure.** *Corrected
+  2026-12-04:* `iso-e2e-test` drives the SSH harness, not the GUI. Run
+  `FISHERMAN_VIA_INSTALLER=1 mise run iso-install-test …`, which reaches fisherman
+  through the installer Flatpak's own staging and pkexec code, and read the QEMU
+  `screendump` it saves after the install. Confirm the password notification is visible in the live session. Then inject
   a failure: before a second GUI install, write `fail` to `/run/krytis-sb-test` in the
   live VM (part 2's hook), so `update` fails. Check the recovery notification is visible,
   run `krytis-install-secure-boot-retry` over SSH after clearing the hook, and confirm the

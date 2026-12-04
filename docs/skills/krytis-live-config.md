@@ -625,7 +625,26 @@ unchanged, and passes anything without a recipe (`probe`, `validate`) straight t
 
 **A test through SSH alone would have passed with the GUI path broken:** the harness
 calls `/usr/local/bin/fisherman` with a file, which is the one path the GUI never takes.
-Check a change here with `mise run iso-e2e-test` too.
+`mise run iso-e2e-test` doesn't help: it drives the same SSH harness, not the GUI. Run
+`FISHERMAN_VIA_INSTALLER=1 mise run iso-install-test …` instead. It makes
+`scripts/iso-install-fisherman.sh` run `scripts/iso-install-via-installer.py` inside the
+installer Flatpak, which calls the bundle's own `fisherman_runner.stage_on_host()` and
+`build_argv()` with the recipe on stdin. Only the clicking is skipped. It then saves a
+QEMU `screendump` of the live session as `/var/tmp/krytis-install-screen.ppm`.
+
+What that run showed (2026-12-04):
+
+- The sandbox lists `/run/host/etc/bootc-installer/` (`krytis-fisherman`, `recipe.json`)
+  through `filesystems=host`. `flatpak run` also prints `Not sharing "/etc" with sandbox:
+  Path "/etc" is reserved by Flatpak`: that's the bundle's `/etc:ro` override being
+  ignored, and it doesn't affect `/run/host/etc`.
+- The sandbox's `/tmp` is its own. A file the harness copies to the VM's `/tmp` isn't
+  there inside `flatpak run`, so the driver goes in the live user's home.
+- `flatpak run` over SSH needs `XDG_RUNTIME_DIR` and `DBUS_SESSION_BUS_ADDRESS` pointing
+  at the autologin session's `/run/user/<uid>`, or `flatpak-spawn --host` has no session
+  bus.
+- The live session shows krytis-fisherman's `notify-send --urgency=critical` as a
+  persistent card, so the MOK password is on screen after a GUI install.
 
 ### The installer's TPM2 default is turned off by hiding the TPM from its probe (2026-10-15)
 

@@ -1615,6 +1615,12 @@ the first `sbverify` passed, the second failed the build).
 - **A missing MOK is visible on serial:** shim prints `Verification failed: (0x1A)
   Security Violation` after the countdown. That's the rejection evidence the negative
   legs look for.
+- **`mokutil --list-new` prints nothing when no request is queued.** The image's mokutil
+  has a "%s is empty" string, but with no `MokNew` variable at all it printed an empty
+  line (2026-12-04, an unsealed install in the live VM). Grepping for "MokNew is empty"
+  therefore fails on exactly the case it means to pass. Use `krytis-secure-boot status`'s
+  `mok_pending` for "nothing queued", as `scripts/iso-assert-secure-boot-install.sh`
+  does.
 - **`esp-update-test --old-image` must be a signed tag.** The host's `policy.json` requires
   a signature for `ghcr.io/starlit-os/krytis`, and tags from before image signing
   (`26.08.202610111750-sealed`, `26.08.202611011748-sealed`) fail `podman pull` with "A

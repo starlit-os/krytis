@@ -5,6 +5,8 @@
 #USAGE flag "--expect-fail" help="Invert the result: the installed system MUST be rejected by secure boot (negative test)"
 #USAGE flag "--payload-ref <ref>" help="Payload image ref for the fisherman recipe. Default: matches the ISO variant"
 #USAGE flag "--payload-image <ref>" help="Image the ISO is expected to embed. Default: localhost/krytis:sealed. Must match build-iso's --payload-image when the ISO was built around a published image"
+#USAGE flag "--keep-vars <path>" help="Copy the live VM's OVMF varstore here after the install: the NVRAM krytis-fisherman wrote (BootNext, MokNew) for the installed disk's first boot (#1822)"
+#USAGE flag "--shim-boot" help="Judge the installed disk with shim-boot-test --leg installed-pending on the live VM's own varstore (needs --keep-vars), instead of boot-test: its first boot must reach MokManager (#1822)"
 
 set -euo pipefail
 
@@ -30,6 +32,12 @@ set -euo pipefail
 REPO_ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 
 SECURE=$([[ "${usage_secure:-}" == "true" ]] && echo 1 || echo 0)
+KEEP_VARS="${usage_keep_vars:-}"
+SHIM_BOOT=$([[ "${usage_shim_boot:-}" == "true" ]] && echo 1 || echo 0)
+if [[ "${SHIM_BOOT}" -eq 1 && -z "${KEEP_VARS}" ]]; then
+    echo "ERROR: --shim-boot boots on the live VM's varstore: pass --keep-vars <path> too." >&2
+    exit 1
+fi
 EXPECT_FAIL=$([[ "${usage_expect_fail:-}" == "true" ]] && echo 1 || echo 0)
 
 # Mode-dependent defaults are resolved here, not in the #USAGE annotations: a
@@ -137,6 +145,22 @@ if [[ "${RESULT}" -ne 0 ]]; then
 fi
 
 [[ -f "${INSTALL_DISK}" ]] || { echo "ERROR: installer reported success but ${INSTALL_DISK} is missing." >&2; exit 1; }
+
+# The live VM wrote the installed disk's boot entry, BootNext and MokNew into its
+# own NVRAM (krytis-fisherman, #1822). iso-e2e-test hands that varstore to
+# iso-boot-live as --ovmf-vars-scratch; keep a copy before anything reuses it.
+if [[ -n "${KEEP_VARS}" ]]; then
+    cp /var/tmp/krytis-qemu-live-vars.fd "${KEEP_VARS}"
+    echo "==> Kept the live VM's varstore: ${KEEP_VARS}"
+fi
+
+if [[ "${SHIM_BOOT}" -eq 1 ]]; then
+    echo "==> Verdict: the installed disk's first boot on the live VM's NVRAM (shim-boot-test --leg installed-pending)"
+    env -u usage_secure -u usage_expect_fail -u usage_keep_vars \
+        ./mise/tasks/shim-boot-test --disk "${INSTALL_DISK}" --leg installed-pending --vars "${KEEP_VARS}"
+    echo "==> PASS"
+    exit 0
+fi
 
 # boot-test is the verdict engine: it provisions sshd, an authorized key and a
 # diagnostics probe as SMBIOS type-11 systemd credentials, which systemd reads

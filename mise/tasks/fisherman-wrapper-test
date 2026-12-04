@@ -82,7 +82,7 @@ expect "update targets the resolved disk, ESP partition 2, with BootNext" \
     'grep -qE "^krytis-secure-boot update --esp $D/krytis-target-esp\.[^ ]+ --loader $D/krytis-target-esp\.[^ ]+/EFI/systemd/systemd-bootx64.efi --disk /dev/vdc --part 2 --boot-next$" "$D/calls"'
 expect "enroll --if-needed follows update" \
     '[ "$(grep -n "krytis-secure-boot update" "$D/calls" | cut -d: -f1)" -lt "$(grep -n "krytis-secure-boot enroll --if-needed --esp" "$D/calls" | cut -d: -f1)" ]'
-expect "queued -> notification with the password" 'calls_has "notify Secure Boot: on the next boot, choose \"Enroll MOK\" and type the password: For the honor of Grayskull"'
+expect "queued -> notification with the password" 'calls_has "notify on the next boot, choose \"Enroll MOK\" and type the password: For the honor of Grayskull"'
 expect "target disk recorded" '[ "$(cat "$D/target")" = /dev/vdc ]'
 expect "ESP unmounted" 'calls_has "umount $D/krytis-target-esp."'
 expect "exit 0" '[ "$RC" = 0 ]'

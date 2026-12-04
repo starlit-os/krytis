@@ -26,8 +26,9 @@ krytis_sb_failure_text() {
 # effort: there is no session when the SSH test harness installs.
 krytis_sb_tell() {
     printf '==> %s\n' "$1"
+    # The notification's title already says "Secure Boot".
     systemd-run --user -M "${KRYTIS_LIVE_USER}@" --wait --quiet --collect \
-        notify-send --urgency=critical --app-name="StarlitOS Krytis" "Secure Boot" "$1" \
+        notify-send --urgency=critical --app-name="StarlitOS Krytis" "Secure Boot" "${1#Secure Boot: }" \
         >/dev/null 2>&1 || true
 }
 
