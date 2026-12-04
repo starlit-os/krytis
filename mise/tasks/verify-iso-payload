@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-#MISE description="Assert an ISO's embedded offline payload is the exact image expected, and that its media-input.json receipt and installer recipe both bind to it (sealed-payload digest gate; --names-only for unsealed ISOs)"
+#MISE description="Assert an ISO's embedded offline payload is the exact image expected, that its media-input.json receipt and installer recipe both bind to it, and that both EFI locations carry the right boot chain (sealed: shim + signed live UKI; --names-only for unsealed ISOs)"
 #USAGE flag "--iso <path>" default="output/krytis-live-sealed.iso" help="ISO to inspect"
 #USAGE flag "--image <tag>" default="localhost/krytis:sealed" help="Local image tag the payload must match (ignored with --names-only)"
 #USAGE flag "--names-only" help="Unsealed ISO: skip the image-ID check, keep the layout, receipt and recipe checks"
@@ -105,6 +105,60 @@ for d in run tmp; do
     fi
 done
 LAYOUT_JSON="$(python3 scripts/iso-oci-layout.py "${ISO}")"
+
+# Then the EFI boot files (#1822), in EFI/efi.img and on the ISO9660 root alike. A
+# sealed ISO boots shim → the payload's Krytis-signed systemd-boot → a live UKI
+# signed for this payload; an unsealed one boots plain systemd-boot. The live
+# UKI's identity against the live root is build-iso.sh's check; here it must
+# verify, and its signed .krytis section must name this payload.
+EFI_DIR="$(mktemp -d -p "${TMPDIR:-/var/tmp}" verify-iso-efi-XXXXXX)"
+trap 'rm -rf "${EFI_DIR}"' EXIT
+EFI_FOUND="$(python3 scripts/iso-efi-layout.py "${ISO}" "${EFI_DIR}")"
+SB_FILES=("EFI/BOOT/mmx64.efi" "EFI/BOOT/grubx64.efi" "EFI/Linux/krytis-live.efi" "Enroll Krytis Secure Boot key.cer")
+efi_has() { python3 -c 'import json,sys; sys.exit(sys.argv[3] not in json.loads(sys.argv[1])[sys.argv[2]])' "${EFI_FOUND}" "$1" "$2"; }
+efi_fail() { echo "ERROR: ${ISO} $*" >&2; exit 1; }
+for where in esp iso; do
+    efi_has "${where}" EFI/BOOT/BOOTX64.EFI || efi_fail "has no EFI/BOOT/BOOTX64.EFI in ${where}"
+    if [[ "${NAMES_ONLY}" -eq 1 ]]; then
+        python3 scripts/live-uki-id.py section "${EFI_DIR}/${where}/EFI/BOOT/BOOTX64.EFI" .sdmagic >/dev/null ||
+            efi_fail "(unsealed): ${where} EFI/BOOT/BOOTX64.EFI is not systemd-boot (no .sdmagic)"
+        for f in "${SB_FILES[@]}"; do
+            ! efi_has "${where}" "${f}" || efi_fail "(unsealed) has ${f} in ${where}; only a sealed ISO boots through shim"
+        done
+    else
+        for f in "${SB_FILES[@]}"; do
+            efi_has "${where}" "${f}" || efi_fail "(sealed) has no ${f} in ${where}"
+        done
+    fi
+done
+if [[ "${NAMES_ONLY}" -eq 1 ]]; then
+    grep -qx 'default krytis-live.conf' "${EFI_DIR}/esp/loader/loader.conf" ||
+        efi_fail "(unsealed): loader.conf doesn't default to krytis-live.conf"
+else
+    grep -qx 'default krytis-live.efi' "${EFI_DIR}/esp/loader/loader.conf" ||
+        efi_fail "(sealed): loader.conf doesn't default to krytis-live.efi"
+    cmp -s "${EFI_DIR}/esp/EFI/Linux/krytis-live.efi" "${EFI_DIR}/iso/EFI/Linux/krytis-live.efi" ||
+        efi_fail "has different live UKIs in EFI/efi.img and on the ISO root"
+    # Shim, MokManager, systemd-boot and the certificate are the payload's own,
+    # byte for byte; the two signed files verify against its certificate.
+    podman run --rm -v "${EFI_DIR}:/efi:ro" "${IMAGE}" sh -euc '
+        SB=/usr/lib/krytis/secure-boot
+        openssl x509 -inform DER -in "${SB}/krytis-db.cer" -out /tmp/db.pem
+        for where in esp iso; do
+            d="/efi/${where}"
+            cmp "${SB}/shimx64.efi" "${d}/EFI/BOOT/BOOTX64.EFI"
+            cmp "${SB}/mmx64.efi" "${d}/EFI/BOOT/mmx64.efi"
+            cmp "${SB}/krytis-db.cer" "${d}/Enroll Krytis Secure Boot key.cer"
+            cmp /usr/lib/systemd/boot/efi/systemd-bootx64.efi "${d}/EFI/BOOT/grubx64.efi"
+            sbverify --cert /tmp/db.pem "${d}/EFI/BOOT/grubx64.efi"
+            sbverify --cert /tmp/db.pem "${d}/EFI/Linux/krytis-live.efi"
+        done' || efi_fail "(sealed): the shim chain isn't the payload's, or a signature doesn't verify"
+    UKI_CONFIG="$(python3 scripts/live-uki-id.py section "${EFI_DIR}/esp/EFI/Linux/krytis-live.efi" .krytis |
+        sed -n 's/^payload_config=//p')"
+    [[ "${UKI_CONFIG}" == "${EXPECTED_ID}" || "${UKI_CONFIG}" == "sha256:${EXPECTED_ID}" ]] ||
+        efi_fail "(sealed): the live UKI was signed for ${UKI_CONFIG:-(nothing)}, not ${IMAGE} (sha256:${EXPECTED_ID#sha256:})"
+fi
+echo "==> EFI layout verified in EFI/efi.img and on the ISO root ($([[ "${NAMES_ONLY}" -eq 1 ]] && echo 'systemd-boot' || echo 'shim → systemd-boot → signed live UKI'))"
 
 MEDIA_JSON="${MEDIA_JSON}" RECIPE_JSON="${RECIPE_JSON}" LAYOUT_JSON="${LAYOUT_JSON}" \
 EXPECTED_ID="${EXPECTED_ID}" IMAGE="${IMAGE}" python3 <<'PY'

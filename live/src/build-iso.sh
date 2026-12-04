@@ -23,8 +23,27 @@
 #   --oci-layout <dir>  — OCI image layout to graft at /OCI, the offline install
 #                         payload (scripts/iso-sd-boot.sh). Grafted, not copied:
 #                         it is several GB.
+#   --live-uki <file>   — sealed ISO (#1822, single-arch x86_64 only): boot through
+#                         shim. <file> is the signed live UKI from
+#                         `mise run seal-live-uki`; it goes to EFI/Linux/ and
+#                         replaces the BLS entry and the loose kernel/initramfs on
+#                         the ESP. Needs --shim-dir and --payload-config.
+#   --shim-dir <dir>    — shimx64.efi, mmx64.efi, grubx64.efi (the Krytis-signed
+#                         systemd-boot) and krytis-db.cer, signatures already
+#                         checked by the caller (mise/tasks/build-iso).
+#   --payload-config <sha256:…> — config digest of the embedded payload. The
+#                         UKI's signed .krytis section must name it, and match the
+#                         live root's kernel and module tree (scripts/live-uki-id.py).
 #
-# Boot architecture (no GRUB2, no shim):
+# Secure Boot layout (--live-uki), in EFI/efi.img and on the ISO9660 root alike
+# (Dakota's, projectbluefin/dakota#1934):
+#     EFI/BOOT/BOOTX64.EFI      Fedora's shim, trusted by Microsoft's UEFI CA
+#     EFI/BOOT/mmx64.efi        MokManager, for "Enroll key from disk"
+#     EFI/BOOT/grubx64.efi      the Krytis-signed systemd-boot, which shim loads
+#     EFI/Linux/krytis-live.efi the signed live UKI, found by systemd-boot itself
+#     Enroll Krytis Secure Boot key.cer   the certificate MokManager enrolls
+#
+# Boot architecture without --live-uki (no GRUB2, no shim):
 #   El Torito EFI entry → EFI/efi.img (FAT ESP image containing):
 #     EFI/BOOT/BOOTX64.EFI or BOOTAA64.EFI  systemd-boot EFI binary (arch-detected)
 #     loader/loader.conf        systemd-boot configuration
@@ -54,12 +73,18 @@ source "$(dirname "${BASH_SOURCE[0]}")/live-cmdline.sh"
 ARCH_SPECS=()
 LABEL=""
 OCI_LAYOUT=""
+LIVE_UKI=""
+SHIM_DIR=""
+PAYLOAD_CONFIG=""
 while [[ $# -gt 0 ]]; do
     case "$1" in
         --arch)  ARCH_SPECS+=("${2:?--arch requires arch:boot-tar:squashfs}"); shift 2 ;;
         --title) LIVE_TITLE="${2:?--title requires a string}"; shift 2 ;;
         --label) LABEL="${2:?--label requires a string}"; shift 2 ;;
         --oci-layout) OCI_LAYOUT="${2:?--oci-layout requires a directory}"; shift 2 ;;
+        --live-uki) LIVE_UKI="${2:?--live-uki requires a file}"; shift 2 ;;
+        --shim-dir) SHIM_DIR="${2:?--shim-dir requires a directory}"; shift 2 ;;
+        --payload-config) PAYLOAD_CONFIG="${2:?--payload-config requires a digest}"; shift 2 ;;
         *)       break ;;
     esac
 done
@@ -67,6 +92,19 @@ done
 LIVE_TITLE="${LIVE_TITLE:-Krytis Live}"
 LABEL="${LABEL:-KRYTIS_LIVE}"
 MULTI_ARCH=false
+
+# The certificate's name on the media, as Dakota's ISO names it: what the user
+# looks for in MokManager's "Enroll key from disk" file browser.
+CERT_NAME="Enroll Krytis Secure Boot key.cer"
+SHIM_FILES=(shimx64.efi mmx64.efi grubx64.efi krytis-db.cer)
+if [[ -n "${LIVE_UKI}${SHIM_DIR}${PAYLOAD_CONFIG}" ]]; then
+    [[ -n "${LIVE_UKI}" && -n "${SHIM_DIR}" && -n "${PAYLOAD_CONFIG}" ]] || {
+        echo "ERROR: --live-uki, --shim-dir and --payload-config go together" >&2; exit 1; }
+    [[ -f "${LIVE_UKI}" ]] || { echo "ERROR: --live-uki ${LIVE_UKI} not found" >&2; exit 1; }
+    for f in "${SHIM_FILES[@]}"; do
+        [[ -f "${SHIM_DIR}/${f}" ]] || { echo "ERROR: --shim-dir has no ${f}" >&2; exit 1; }
+    done
+fi
 
 # xorriso and implantisomd5 have no freedesktop-sdk component, so on immutable
 # hosts (e.g. Krytis) they are routed through the iso-tools container. Override
@@ -79,6 +117,7 @@ IMPLANTISOMD5="${IMPLANTISOMD5:-implantisomd5}"
 if [[ ${#ARCH_SPECS[@]} -gt 0 ]]; then
     # Multi-arch mode: remaining arg is output ISO
     MULTI_ARCH=true
+    [[ -z "${LIVE_UKI}" ]] || { echo "ERROR: --live-uki is x86_64 single-arch only" >&2; exit 1; }
     OUTPUT_ISO="${1:?Usage: build-iso.sh --arch <arch>:<boot-tar>:<squashfs> [...] <output-iso>}"
     echo ">>> Multi-arch mode: ${#ARCH_SPECS[@]} architecture(s)"
 else
@@ -271,32 +310,61 @@ else
     done
     echo ">>> Kernel:   $(du -sh "${VMLINUZ}"  | cut -f1)"
     echo ">>> Initramfs: $(du -sh "${INITRD}"   | cut -f1)"
-    echo ">>> EFI:      ${BOOT_EFI_SRC} → ${BOOT_EFI_DEST}"
 
-    cp "${BOOT_EFI_SRC}" "${ESP_STAGING}/${BOOT_EFI_DEST}"
-    cp "${VMLINUZ}" "${ESP_STAGING}/images/pxeboot/vmlinuz"
-    cp "${INITRD}"  "${ESP_STAGING}/images/pxeboot/initrd.img"
+    # The kernel command line, with what each option does: live/src/live-cmdline.sh.
+    LIVE_CMDLINE=$(krytis_live_cmdline "${LABEL}")
 
-    cat > "${ESP_STAGING}/loader/loader.conf" << 'EOF'
+    if [[ -n "${LIVE_UKI}" ]]; then
+        [[ "${BOOT_EFI_DEST}" == "EFI/BOOT/BOOTX64.EFI" ]] || {
+            echo "ERROR: --live-uki is x86_64 only, and this boot tar is ${BOOT_EFI_DEST}" >&2; exit 1; }
+        # The UKI was signed at publish for one payload. Its kernel has to load
+        # this live root's modules, so refuse it unless its signed .krytis section
+        # names this payload and this exact kernel and module tree.
+        echo ">>> Checking the live UKI was built for this payload and live root..."
+        python3 "$(dirname "${BASH_SOURCE[0]}")/../../scripts/live-uki-id.py" check \
+            "${LIVE_UKI}" "${BOOT_DIR}/usr/lib/modules/${kernel}" --payload-config "${PAYLOAD_CONFIG}"
+        echo ">>> EFI:      shim → Krytis-signed systemd-boot → EFI/Linux/krytis-live.efi"
+        for tree in "${ESP_STAGING}" "${ISO_ROOT}"; do
+            mkdir -p "${tree}/EFI/BOOT" "${tree}/EFI/Linux"
+            cp "${SHIM_DIR}/shimx64.efi" "${tree}/EFI/BOOT/BOOTX64.EFI"
+            cp "${SHIM_DIR}/mmx64.efi"   "${tree}/EFI/BOOT/mmx64.efi"
+            cp "${SHIM_DIR}/grubx64.efi" "${tree}/EFI/BOOT/grubx64.efi"
+            cp "${LIVE_UKI}"             "${tree}/EFI/Linux/krytis-live.efi"
+            cp "${SHIM_DIR}/krytis-db.cer" "${tree}/${CERT_NAME}"
+        done
+        # systemd-boot lists EFI/Linux/*.efi by itself (Type #2 entries).
+        cat > "${ESP_STAGING}/loader/loader.conf" << 'EOF'
+timeout 5
+default krytis-live.efi
+EOF
+        echo ">>> EFI fallback: the shim chain added to ISO root"
+    else
+        echo ">>> EFI:      ${BOOT_EFI_SRC} → ${BOOT_EFI_DEST}"
+        cp "${BOOT_EFI_SRC}" "${ESP_STAGING}/${BOOT_EFI_DEST}"
+        cp "${VMLINUZ}" "${ESP_STAGING}/images/pxeboot/vmlinuz"
+        cp "${INITRD}"  "${ESP_STAGING}/images/pxeboot/initrd.img"
+
+        cat > "${ESP_STAGING}/loader/loader.conf" << 'EOF'
 timeout 5
 default krytis-live.conf
 EOF
 
-    # The kernel command line, with what each option does: live/src/live-cmdline.sh.
-    LIVE_CMDLINE=$(krytis_live_cmdline "${LABEL}")
-    cat > "${ESP_STAGING}/loader/entries/krytis-live.conf" << EOF
+        cat > "${ESP_STAGING}/loader/entries/krytis-live.conf" << EOF
 title   ${LIVE_TITLE}
 linux   /images/pxeboot/vmlinuz
 initrd  /images/pxeboot/initrd.img
 options ${LIVE_CMDLINE}
 EOF
 
-    # EFI fallback path on the ISO9660 root
-    mkdir -p "${ISO_ROOT}/EFI/BOOT"
-    cp "${BOOT_EFI_SRC}" "${ISO_ROOT}/${BOOT_EFI_DEST}"
-    echo ">>> EFI fallback: ${BOOT_EFI_DEST} added to ISO root"
+        # EFI fallback path on the ISO9660 root
+        mkdir -p "${ISO_ROOT}/EFI/BOOT"
+        cp "${BOOT_EFI_SRC}" "${ISO_ROOT}/${BOOT_EFI_DEST}"
+        echo ">>> EFI fallback: ${BOOT_EFI_DEST} added to ISO root"
+    fi
 
-    # ISO-root kernel/initramfs and loopback metadata
+    # ISO-root kernel/initramfs and loopback metadata. Kept on a sealed ISO too:
+    # Ventoy's loopback boot can't go through shim, so it stays a Secure Boot
+    # off path (docs/skills/krytis-live-config.md).
     mkdir -p "${ISO_ROOT}/images/pxeboot" "${ISO_ROOT}/boot/grub"
     cp "${VMLINUZ}" "${ISO_ROOT}/images/pxeboot/vmlinuz"
     cp "${INITRD}"  "${ISO_ROOT}/images/pxeboot/initrd.img"
@@ -312,9 +380,17 @@ EOF
     cp "${SQUASHFS_SRC}" "${ISO_ROOT}/LiveOS/squashfs.img"
     echo ">>> Squashfs: $(du -sh "${ISO_ROOT}/LiveOS/squashfs.img" | cut -f1)"
 
-    INITRD_MB=$(du -m "${INITRD}"  | cut -f1)
-    VMLINUZ_MB=$(du -m "${VMLINUZ}" | cut -f1)
-    ESP_TOTAL_MB=$(( INITRD_MB + VMLINUZ_MB + 4 + 32 ))
+    if [[ -n "${LIVE_UKI}" ]]; then
+        # du -m rounds up per file; +1 per file covers the FAT cluster slack.
+        ESP_TOTAL_MB=32
+        for f in "${LIVE_UKI}" "${SHIM_DIR}"/{shimx64.efi,mmx64.efi,grubx64.efi,krytis-db.cer}; do
+            ESP_TOTAL_MB=$(( ESP_TOTAL_MB + $(du -m "${f}" | cut -f1) + 1 ))
+        done
+    else
+        INITRD_MB=$(du -m "${INITRD}"  | cut -f1)
+        VMLINUZ_MB=$(du -m "${VMLINUZ}" | cut -f1)
+        ESP_TOTAL_MB=$(( INITRD_MB + VMLINUZ_MB + 4 + 32 ))
+    fi
 fi
 
 # ── Create the FAT ESP image ────────────────────────────────────────────────
@@ -345,6 +421,13 @@ if [[ "${MULTI_ARCH}" == "true" ]]; then
         local_efi_dest="EFI/BOOT/${EFI_BINARY_NAME[${arch}]}"
         mcopy -i "${ESP_IMG}" "${ESP_STAGING}/${local_efi_dest}" "::/${local_efi_dest}"
     done
+elif [[ -n "${LIVE_UKI}" ]]; then
+    mmd -i "${ESP_IMG}" ::/EFI/Linux
+    for f in BOOTX64.EFI mmx64.efi grubx64.efi; do
+        mcopy -i "${ESP_IMG}" "${ESP_STAGING}/EFI/BOOT/${f}" "::/EFI/BOOT/${f}"
+    done
+    mcopy -i "${ESP_IMG}" "${ESP_STAGING}/EFI/Linux/krytis-live.efi" "::/EFI/Linux/krytis-live.efi"
+    mcopy -i "${ESP_IMG}" "${ESP_STAGING}/${CERT_NAME}" "::/${CERT_NAME}"
 else
     mcopy -i "${ESP_IMG}" "${ESP_STAGING}/${BOOT_EFI_DEST}" "::/${BOOT_EFI_DEST}"
     mcopy -i "${ESP_IMG}" "${ESP_STAGING}/images/pxeboot/vmlinuz" "::/images/pxeboot/vmlinuz"

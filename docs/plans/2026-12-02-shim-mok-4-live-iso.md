@@ -184,7 +184,7 @@ boot on a sealed ISO.
 - Consumes: Task 1's artifact and its JSON. Shim, mm and the certificate come from
   part 1's paths in the payload image.
 
-- [ ] **Step 1: Write the ISO assertions first.** For both `EFI/efi.img` (`mdir`) and
+- [x] **Step 1: Write the ISO assertions first.** For both `EFI/efi.img` (`mdir`) and
   the ISO9660 root (`xorriso -osirrox`):
   - The five Global Constraints files are present.
   - `BOOTX64.EFI` is byte-identical to shim.
@@ -192,9 +192,12 @@ boot on a sealed ISO.
 
   On the unsealed ISO: `BOOTX64.EFI` is systemd-boot and there's no `EFI/Linux`, in both
   locations.
-- [ ] **Step 2:** Run them against today's sealed ISO. They fail.
-- [ ] **Step 3:** Implement the layout, the digest lookup and the `.krytis` check.
-- [ ] **Step 4: Mismatch tests.** Hand `build-iso.sh` a UKI built from a live container
+- [ ] **Step 2:** Run them against today's sealed ISO. They fail. *(No sealed ISO was on
+  melog on 2026-12-04; the assertions were run against `build-iso.sh` output instead:
+  the sealed test ISO passed and the unsealed one matched origin/main's byte for byte
+  in loader config, entry, `BOOTX64.EFI` and `loopback.cfg`.)*
+- [x] **Step 3:** Implement the layout, the digest lookup and the `.krytis` check.
+- [x] **Step 4: Mismatch tests.** Hand `build-iso.sh` a UKI built from a live container
   with one module file changed. It refuses, naming both module-tree digests. Hand it a UKI
   whose `.krytis` was edited after signing. It refuses on the signature, before reading
   the section.

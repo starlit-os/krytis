@@ -1653,6 +1653,24 @@ the first `sbverify` passed, the second failed the build).
 - **The live cmdline lives in `live/src/live-cmdline.sh`** and is shared by the unsealed
   BLS entry, Ventoy's `loopback.cfg` and the signed UKI's frozen `.cmdline`. Change it
   there, and a sealed ISO only picks it up from the next publish.
+- **The ISO's `grubx64.efi` must come from the payload, not the live root.** The live
+  container's `systemd-bootx64.efi` is Debian's, unsigned; only the sealed image's copy
+  is Krytis-signed (`sbverify` on `:latest`, `:sealed` and `krytis-installer`,
+  2026-12-04). `scripts/iso-secure-boot-files.sh` takes shim, mm, the certificate and
+  systemd-boot from the payload image and checks them there, before the ~20-minute
+  squashfs step.
+- **`build-iso --sealed` finds the live UKI through the payload's `RepoDigests`.** A
+  pulled image records the manifest digest it was pushed as, and that's where publish
+  hung the referrer (`oras discover --artifact-type
+  application/vnd.starlit.krytis.live-uki.v1`, filtered by the
+  `dev.starlit.krytis.live-uki.payload-config` annotation). A local `seal-uki` image
+  has no `RepoDigests`, so it needs `--seal-live-uki`. A `:sealed` published before
+  this shipped has no referrer either: `build-iso.yml`'s sealed run fails until the
+  next publish attaches one.
+- **The host needs no `objcopy` to read a UKI.** `scripts/live-uki-id.py section <uki>
+  <name>` reads a PE section directly; `verify-iso-payload` reads both EFI locations
+  without root through `scripts/iso-efi-layout.py` (Joliet reader + mtools), and runs
+  `sbverify` inside the payload image against the payload's own certificate.
 
 ## A sealed UKI's frozen cmdline breaks every installer that expects to inject kargs
 

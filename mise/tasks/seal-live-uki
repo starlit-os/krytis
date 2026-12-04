@@ -30,10 +30,25 @@ set -euo pipefail
 REPO_ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 cd "${REPO_ROOT}"
 
-IMAGE="${usage_image:-localhost/krytis:sealed}"
-OUT="${usage_output_dir:-output}"
-ATTACH=$([[ "${usage_attach:-}" == "true" ]] && echo 1 || echo 0)
-DIGEST_FILE="${usage_digest_file:-krytis-sealed-digests.env}"
+# build-iso --seal-live-uki runs this as a plain script: mise then passes the
+# flags as arguments and leaves the PARENT's usage_* in the environment, so
+# arguments win (docs/skills/mise.md § Propagating flags through tasks that
+# call other tasks).
+CLI_IMAGE=""; CLI_OUT=""; CLI_ATTACH=""; CLI_DIGEST_FILE=""
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --image)       CLI_IMAGE="$2"; shift 2 ;;
+        --output-dir)  CLI_OUT="$2"; shift 2 ;;
+        --attach)      CLI_ATTACH=1; shift ;;
+        --digest-file) CLI_DIGEST_FILE="$2"; shift 2 ;;
+        *) echo "==> ERROR: unknown argument $1" >&2; exit 1 ;;
+    esac
+done
+IMAGE="${CLI_IMAGE:-${usage_image:-localhost/krytis:sealed}}"
+OUT="${CLI_OUT:-${usage_output_dir:-output}}"
+ATTACH=0
+if [[ -n "${CLI_ATTACH}" || "${usage_attach:-}" == "true" ]]; then ATTACH=1; fi
+DIGEST_FILE="${CLI_DIGEST_FILE:-${usage_digest_file:-krytis-sealed-digests.env}}"
 REGISTRY="ghcr.io/starlit-os/krytis"
 ARTIFACT_TYPE="application/vnd.starlit.krytis.live-uki.v1"
 
@@ -118,13 +133,13 @@ podman run --rm \
     "${SOURCE}" sh -euc '
         sbverify --cert /run/db.crt /work/krytis-live.efi
         python3 /run/scripts/sbat-check.py /work/krytis-live.efi systemd-stub
-        objcopy -O binary --only-section=.cmdline /work/krytis-live.efi /work/check.cmdline
-        objcopy -O binary --only-section=.krytis /work/krytis-live.efi /work/check.krytis
-        objcopy -O binary --only-section=.uname /work/krytis-live.efi /work/check.uname
-        grep -q "root=live:LABEL=${LABEL} " /work/check.cmdline ||
-            { echo "FATAL: .cmdline has no root=live:LABEL=${LABEL}: $(cat /work/check.cmdline)" >&2; exit 1; }
-        python3 /run/scripts/live-uki-id.py check /work/check.krytis "/usr/lib/modules/${UNAME}" \
-            --payload-config "${PAYLOAD_CONFIG}" --uname "$(tr -d "\0" < /work/check.uname)"'
+        cmdline=$(python3 /run/scripts/live-uki-id.py section /work/krytis-live.efi .cmdline)
+        case " ${cmdline} " in
+            *" root=live:LABEL=${LABEL} "*) ;;
+            *) echo "FATAL: .cmdline has no root=live:LABEL=${LABEL}: ${cmdline}" >&2; exit 1 ;;
+        esac
+        python3 /run/scripts/live-uki-id.py check /work/krytis-live.efi "/usr/lib/modules/${UNAME}" \
+            --payload-config "${PAYLOAD_CONFIG}"'
 
 cp "${WORK}/krytis-live.efi" "${OUT}/krytis-live.efi"
 python3 - "${WORK}/krytis.txt" "${VERSION}" "${IMAGE}" > "${OUT}/krytis-live.json" <<'PY'
