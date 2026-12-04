@@ -28,6 +28,9 @@
 # stable policy and dates. A transient state such as "CI pending" would change
 # the body, and every body edit re-runs checks.yml and ci-passed.yml.
 #
+# When tracking-cooldown.sh merged the PR in this run, there is nothing left to
+# do: the state file says TRACKING_MERGED=1 and this script exits.
+#
 # Requires: gh (authenticated, pull-requests:write), GITHUB_REPOSITORY.
 
 set -euo pipefail
@@ -41,6 +44,15 @@ BRANCH="$1"
 TITLE="$2"
 BODY_FILE="$3"
 REPO="${GITHUB_REPOSITORY:?GITHUB_REPOSITORY not set}"
+
+STATE_FILE="${RUNNER_TEMP:-${TMPDIR:-/tmp}}/tracking-cooldown/${BRANCH//\//_}.env"
+TRACKING_MERGED=""
+# shellcheck source=/dev/null
+[ -f "$STATE_FILE" ] && source "$STATE_FILE"
+if [ "$TRACKING_MERGED" = 1 ]; then
+  echo "tracking-pr: $BRANCH was merged earlier in this run; nothing to update"
+  exit 0
+fi
 
 HEAD_SHA=$(gh api "repos/$REPO/git/ref/heads/$BRANCH" --jq '.object.sha')
 MESSAGE=$(gh api "repos/$REPO/git/commits/$HEAD_SHA" --jq '.message')

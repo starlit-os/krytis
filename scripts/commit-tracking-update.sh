@@ -64,6 +64,11 @@ if [ "${TRACKING_PATHS:-}" != "$*" ]; then
   echo "commit-tracking-update: cooldown was decided for '${TRACKING_PATHS:-}', not '$*'" >&2
   exit 1
 fi
+# tracking-cooldown.sh merged the branch's PR in this run: nothing to commit.
+if [ "${TRACKING_MERGED:-}" = 1 ]; then
+  echo "commit-tracking-update: $BRANCH was merged earlier in this run; not committing"
+  exit 0
+fi
 BODY="$TRACKING_TRAILERS"
 
 # Skip the push when the published branch already carries this exact commit:

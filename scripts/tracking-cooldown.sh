@@ -27,10 +27,19 @@
 # First-Seen itself for an exempt first-party update. From then on the PR may
 # merge itself once CI passes.
 #
+# The merge itself happens here, first: when the open PR is past its
+# Merge-At, scripts/tracking-merge.sh tries it before anything else is
+# decided, so a due update merges before a cooled successor can replace it.
+# TRACKING_AUTOMERGE=false (a job-level env in track-bst-sources.yml) turns
+# that off for the job. After a merge the state file says TRACKING_MERGED=1,
+# commit-tracking-update.sh and tracking-pr.sh do nothing, and the next run
+# proposes the successor with the first sighting the merged head recorded.
+#
 # Writes the decision to $RUNNER_TEMP/tracking-cooldown/<branch>.env
 # (TMPDIR or /tmp outside Actions), which commit-tracking-update.sh reads.
 #
-# Requires: gh (authenticated, pull-requests:read), git, GITHUB_REPOSITORY.
+# Requires: gh (authenticated; pull-requests:write and contents:write to
+# merge), git, jq, GITHUB_REPOSITORY.
 
 set -euo pipefail
 
@@ -148,6 +157,20 @@ if [ -n "$HEAD_SHA" ]; then
   }
 fi
 trailer() { sed -n "s/^$1: //p" <<<"$MESSAGE" | tail -n 1; }
+
+# A due update merges before anything below can replace it.
+MERGE_AT=$(trailer Tracking-Merge-At)
+if [ "$PR_STATE" = OPEN ] && [ -n "$MERGE_AT" ] && [ "${TRACKING_AUTOMERGE:-true}" != false ] &&
+  [ "$(epoch "$MERGE_AT")" -le "$NOW" ]; then
+  if bash "$(dirname "$0")/tracking-merge.sh" "$PR_NUMBER" "$HEAD_SHA"; then
+    log "merged PR #$PR_NUMBER; the next run proposes whatever comes after it"
+    {
+      printf 'TRACKING_PATHS=%q\n' "${PATHS[*]}"
+      printf 'TRACKING_MERGED=1\n'
+    } >"$STATE_FILE"
+    exit 0
+  fi
+fi
 
 # When was this exact candidate first seen? A previous run may have recorded
 # it as the next update, on the open PR or on the PR that just merged.
