@@ -48,6 +48,9 @@
 
 set -euo pipefail
 
+# shellcheck source=live/src/live-cmdline.sh
+source "$(dirname "${BASH_SOURCE[0]}")/live-cmdline.sh"
+
 ARCH_SPECS=()
 LABEL=""
 OCI_LAYOUT=""
@@ -279,24 +282,13 @@ timeout 5
 default krytis-live.conf
 EOF
 
-    # Kernel cmdline for dmsquash-live live boot:
-    #   root=live:LABEL=...         dmsquash-live: find the ISO by volume label (blkid-based;
-    #                                works on USB flash drives, optical drives, and QEMU virtio-scsi;
-    #                                CDLABEL= requires cdrom_id which fails with the Debian-built
-    #                                initramfs on GnomeOS kernels; /dev/sr0 only exists for optical
-    #                                drives, breaking USB flash drive boots silently with quiet)
-    #   rd.live.image               enable dmsquash-live mode
-    #   rd.live.overlay.overlayfs=1 use overlayfs (not device mapper) for the rw layer
-    #   enforcing=0                 disable SELinux enforcement (GNOME OS ships it)
-    #   console=ttyS0,115200n8      serial output on amd64 (16550/QEMU q35) — validation target
-    #   console=ttyAMA0,115200n8    serial output on arm64 (PL011/QEMU virt) — validation target; listed
-    #                                last so it wins /dev/console on hardware where both UARTs exist
-    #   Both consoles listed: Linux silently ignores the one that doesn't exist on the running arch.
+    # The kernel command line, with what each option does: live/src/live-cmdline.sh.
+    LIVE_CMDLINE=$(krytis_live_cmdline "${LABEL}")
     cat > "${ESP_STAGING}/loader/entries/krytis-live.conf" << EOF
 title   ${LIVE_TITLE}
 linux   /images/pxeboot/vmlinuz
 initrd  /images/pxeboot/initrd.img
-options root=live:LABEL=${LABEL} rd.live.image rd.live.overlay.overlayfs=1 enforcing=0 console=ttyS0,115200n8 console=ttyAMA0,115200n8 console=tty0 rd.shell rd.info loglevel=7
+options ${LIVE_CMDLINE}
 EOF
 
     # EFI fallback path on the ISO9660 root
@@ -310,7 +302,7 @@ EOF
     cp "${INITRD}"  "${ISO_ROOT}/images/pxeboot/initrd.img"
     cat > "${ISO_ROOT}/boot/grub/loopback.cfg" << EOF
 menuentry "${LIVE_TITLE}" {
-    linux /images/pxeboot/vmlinuz root=live:LABEL=${LABEL} rd.live.image rd.live.overlay.overlayfs=1 enforcing=0 console=ttyS0,115200n8 console=ttyAMA0,115200n8 console=tty0 rd.shell rd.info loglevel=7 rd.live.isofile=\${iso_path}
+    linux /images/pxeboot/vmlinuz ${LIVE_CMDLINE} rd.live.isofile=\${iso_path}
     initrd /images/pxeboot/initrd.img
 }
 EOF

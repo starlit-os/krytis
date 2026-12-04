@@ -1,0 +1,164 @@
+#!/usr/bin/env bash
+#MISE description="Build and sign the live UKI a sealed ISO boots through shim, for one sealed image; --attach publishes it as an OCI referrer of that image's digest (#1822)"
+#USAGE flag "--image <ref>" default="localhost/krytis:sealed" help="The sealed image the ISO will embed as its payload. Its kernel, modules and tools are used"
+#USAGE flag "--output-dir <dir>" default="output" help="Where krytis-live.efi and krytis-live.json go"
+#USAGE flag "--attach" help="Attach krytis-live.efi to ghcr.io/starlit-os/krytis@<digest> as an OCI referrer (publish.yml)"
+#USAGE flag "--digest-file <path>" default="krytis-sealed-digests.env" help="With --attach: the file 'mise run push --sealed' wrote; image_digest= names the manifest to attach to"
+
+# A sealed ISO boots shim → Krytis-signed systemd-boot → this UKI, so the live
+# kernel, the live initramfs and the live command line must be one signed file.
+# It's signed once, here, with the db key (decision D1 in
+# docs/plans/2026-12-02-shim-mok-4-live-iso.md; docs/design/secure-boot-uki.md):
+# publish.yml runs this after pushing the sealed image and attaches the result
+# to that exact manifest, and build-iso --sealed looks it up by the payload's
+# digest, so ISO assembly never needs a key.
+#
+# The UKI's signed .krytis section records what it was built for
+# (scripts/live-uki-id.py): the payload's config digest (its image ID, which
+# survives push and build-iso's gzip re-layout), the kernel version, the
+# SHA-256 of the unsigned vmlinuz, and a digest of the module tree. build-iso
+# recomputes those from the live root it assembles and refuses a mismatch.
+#
+# The initramfs is the live container's (live/Containerfile, stage
+# initramfs-builder: Debian dracut with dmsquash-live), built against this
+# image's modules. The live squashfs is built from the unsigned image of the
+# same build, whose kernel and modules are identical (checked 2026-12-04:
+# :latest, :sealed and the live container hash the same, initramfs.img aside).
+
+set -euo pipefail
+
+REPO_ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
+cd "${REPO_ROOT}"
+
+IMAGE="${usage_image:-localhost/krytis:sealed}"
+OUT="${usage_output_dir:-output}"
+ATTACH=$([[ "${usage_attach:-}" == "true" ]] && echo 1 || echo 0)
+DIGEST_FILE="${usage_digest_file:-krytis-sealed-digests.env}"
+REGISTRY="ghcr.io/starlit-os/krytis"
+ARTIFACT_TYPE="application/vnd.starlit.krytis.live-uki.v1"
+
+if [ ! -f files/boot-keys/db.key ]; then
+    mise run pull-keys
+fi
+# shellcheck source=mise/lib/boot-keys.sh
+source "$(dirname "${BASH_SOURCE[0]}")/../lib/boot-keys.sh"
+require_key_pairs files/boot-keys
+# shellcheck source=live/src/live-cmdline.sh
+source live/src/live-cmdline.sh
+
+podman image exists "${IMAGE}" || { echo "==> ERROR: ${IMAGE} not found locally" >&2; exit 1; }
+if ! podman run --rm "${IMAGE}" sh -c '[ -f /boot/EFI/Linux/krytis.efi ]' 2>/dev/null; then
+    echo "==> ERROR: ${IMAGE} has no /boot/EFI/Linux/krytis.efi, so it isn't a sealed build." >&2
+    exit 1
+fi
+PAYLOAD_CONFIG="sha256:$(podman image inspect --format '{{.Id}}' "${IMAGE}")"
+
+mkdir -p "${OUT}"
+OUT="$(realpath "${OUT}")"
+WORK="$(mktemp -d -p /var/tmp krytis-live-uki-XXXXXX)"
+trap 'rm -rf "${WORK}"; podman rm -f krytis-live-uki-initramfs >/dev/null 2>&1 || true' EXIT
+
+# live/Containerfile's stages must be built FROM a localhost/ ref: podman
+# re-pulls a registry-named base in a multistage build (see its SOURCE_IMAGE note).
+SOURCE="localhost/krytis:live-uki-source"
+podman tag "${IMAGE}" "${SOURCE}"
+
+echo "==> [1/4] Building the live initramfs against ${IMAGE} (${PAYLOAD_CONFIG})..."
+podman build --target initramfs-builder \
+    --build-arg TARGET=krytis \
+    --build-arg "SOURCE_IMAGE=${SOURCE}" \
+    -t localhost/krytis-live-initramfs \
+    "${REPO_ROOT}/live"
+podman create --name krytis-live-uki-initramfs localhost/krytis-live-initramfs true >/dev/null
+podman cp krytis-live-uki-initramfs:/tmp/initramfs.img "${WORK}/initramfs.img"
+podman rm -f krytis-live-uki-initramfs >/dev/null
+
+echo "==> [2/4] Recording what the UKI is built for..."
+UNAME=$(podman run --rm "${SOURCE}" sh -c 'ls /usr/lib/modules | sort -V | tail -1')
+podman run --rm -v "${REPO_ROOT}/scripts/live-uki-id.py:/run/live-uki-id.py:ro" "${SOURCE}" \
+    python3 /run/live-uki-id.py compute "/usr/lib/modules/${UNAME}" --payload-config "${PAYLOAD_CONFIG}" \
+    > "${WORK}/krytis.txt"
+cat "${WORK}/krytis.txt"
+LABEL=$(tr -d '[:space:]' < krytis/live_label)
+TITLE=$(cat krytis/live_title)
+krytis_live_cmdline "${LABEL}" > "${WORK}/cmdline"
+VERSION=$(podman run --rm "${SOURCE}" sh -c '. /usr/lib/os-release; echo "${IMAGE_VERSION:-${VERSION_ID}}"')
+
+echo "==> [3/4] Building and signing krytis-live.efi..."
+# SOURCE_DATE_EPOCH = db.crt's notBefore, as Containerfile.seal-uki does for the
+# installed UKI, so a rebuild from the same inputs gives the same bytes.
+EPOCH=$(python3 -c 'import ssl, sys; print(int(ssl.cert_time_to_seconds(sys.argv[1])))' \
+    "$(openssl x509 -in files/boot-keys/db.crt -noout -startdate | cut -d= -f2)")
+podman run --rm \
+    -e SOURCE_DATE_EPOCH="${EPOCH}" -e TITLE="${TITLE}" -e UNAME="${UNAME}" \
+    -v "${WORK}:/work" \
+    -v "${REPO_ROOT}/files/boot-keys:/keys:ro" \
+    "${SOURCE}" sh -euc '
+        sed "s/^PRETTY_NAME=.*/PRETTY_NAME=\"${TITLE}\"/" /usr/lib/os-release > /work/os-release
+        cp "/usr/lib/modules/${UNAME}/vmlinuz" /work/vmlinuz
+        ukify build \
+            --linux /work/vmlinuz \
+            --initrd /work/initramfs.img \
+            --uname "${UNAME}" \
+            --cmdline @/work/cmdline \
+            --os-release @/work/os-release \
+            --section .krytis:@/work/krytis.txt \
+            --secureboot-private-key /keys/db.key \
+            --secureboot-certificate /keys/db.crt \
+            --signtool systemd-sbsign \
+            --sign-kernel \
+            --output /work/krytis-live.efi'
+
+echo "==> [4/4] Checking the signed UKI..."
+podman run --rm \
+    -v "${WORK}:/work" \
+    -v "${REPO_ROOT}/files/boot-keys/db.crt:/run/db.crt:ro" \
+    -v "${REPO_ROOT}/scripts:/run/scripts:ro" \
+    -e UNAME="${UNAME}" -e LABEL="${LABEL}" -e PAYLOAD_CONFIG="${PAYLOAD_CONFIG}" \
+    "${SOURCE}" sh -euc '
+        sbverify --cert /run/db.crt /work/krytis-live.efi
+        python3 /run/scripts/sbat-check.py /work/krytis-live.efi systemd-stub
+        objcopy -O binary --only-section=.cmdline /work/krytis-live.efi /work/check.cmdline
+        objcopy -O binary --only-section=.krytis /work/krytis-live.efi /work/check.krytis
+        objcopy -O binary --only-section=.uname /work/krytis-live.efi /work/check.uname
+        grep -q "root=live:LABEL=${LABEL} " /work/check.cmdline ||
+            { echo "FATAL: .cmdline has no root=live:LABEL=${LABEL}: $(cat /work/check.cmdline)" >&2; exit 1; }
+        python3 /run/scripts/live-uki-id.py check /work/check.krytis "/usr/lib/modules/${UNAME}" \
+            --payload-config "${PAYLOAD_CONFIG}" --uname "$(tr -d "\0" < /work/check.uname)"'
+
+cp "${WORK}/krytis-live.efi" "${OUT}/krytis-live.efi"
+python3 - "${WORK}/krytis.txt" "${VERSION}" "${IMAGE}" > "${OUT}/krytis-live.json" <<'PY'
+import json, sys
+section, version, image = sys.argv[1:]
+values = dict(line.split("=", 1) for line in open(section).read().splitlines() if "=" in line)
+values.update({"image_version": version, "image": image})
+json.dump(values, sys.stdout, indent=2, sort_keys=True)
+print()
+PY
+podman rmi "${SOURCE}" >/dev/null 2>&1 || true
+echo "==> ${OUT}/krytis-live.efi ($(du -h "${OUT}/krytis-live.efi" | cut -f1)), for ${PAYLOAD_CONFIG}, version ${VERSION}"
+
+if [[ "${ATTACH}" -eq 1 ]]; then
+    # shellcheck disable=SC1090
+    source "${DIGEST_FILE}"
+    : "${image_digest:?${DIGEST_FILE} has no image_digest=}"
+    # The manifest must be the one this image was pushed as: its config is our image ID.
+    pushed_config=$(oras manifest fetch --format go-template --template '{{.content.config.digest}}' \
+        "${REGISTRY}@${image_digest}")
+    if [[ "${pushed_config}" != "${PAYLOAD_CONFIG}" ]]; then
+        echo "==> ERROR: ${REGISTRY}@${image_digest} has config ${pushed_config}, not ${IMAGE}'s ${PAYLOAD_CONFIG}" >&2
+        exit 1
+    fi
+    TOKEN="${GITHUB_TOKEN:-$(gh auth token)}"
+    echo "${TOKEN}" | oras login ghcr.io --username "${GITHUB_ACTOR:-token}" --password-stdin
+    echo "==> Attaching the live UKI to ${REGISTRY}@${image_digest}..."
+    UKI_DIGEST=$(cd "${OUT}" && oras attach \
+        --artifact-type "${ARTIFACT_TYPE}" \
+        --annotation "org.opencontainers.image.version=${VERSION}" \
+        --annotation "dev.starlit.krytis.live-uki.payload-config=${PAYLOAD_CONFIG}" \
+        --format go-template --template '{{.digest}}' \
+        "${REGISTRY}@${image_digest}" \
+        krytis-live.efi:application/vnd.starlit.krytis.live-uki.efi)
+    echo "live_uki_digest=${UKI_DIGEST}" >> "${DIGEST_FILE}"
+    echo "==> Attached: ${REGISTRY}@${UKI_DIGEST}"
+fi

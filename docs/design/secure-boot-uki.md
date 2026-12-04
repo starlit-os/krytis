@@ -278,6 +278,22 @@ current architecture.
 
 Both images are published: the unsigned one first (`:latest` + a version tag), then the sealed one (`:sealed`) only after the first is pushed, signed and verified — deliberately last, so a failure in the newer sealed path cannot cost the primary artifact.
 
+**The sealed live ISO's UKI is signed here too (D1, #1822 part 4, owner decision 2026-12-02).**
+A sealed ISO boots shim → Krytis-signed systemd-boot → a signed live UKI (live kernel, the
+live container's dmsquash-live initramfs, the live command line). That UKI needs the db
+key, so `publish.yml` builds it right after the sealed image is pushed and signed
+(`mise run seal-live-uki --attach`) and attaches it to that exact manifest as an OCI
+referrer (`application/vnd.starlit.krytis.live-uki.v1`), before `:sealed` is promoted, so
+no `:sealed` exists without one. `build-iso --sealed` finds it by the payload's digest, so
+ISO builds keep needing no key (#862). Its signed `.krytis` section names the payload's
+config digest, the kernel version, the unsigned `vmlinuz` hash and a module-tree digest
+(`scripts/live-uki-id.py`), and `build-iso` refuses a UKI whose values don't match the live
+root it assembled. Rejected: giving `build-iso.yml` the Proton Pass token (reverses #862, a
+second keyed workflow); a version tag instead of a referrer (ambiguous across rebuilds);
+signing only the kernel (leaves the initramfs and command line modifiable). A local,
+unpublished sealed image has no referrer; `build-iso --sealed --seal-live-uki` signs one
+locally with the keys from `mise run pull-keys`.
+
 The fallback rule that applied until this shipped: if CI signing were not ready, the unsigned image must **not** be published to the public registry. That is no longer the operating state — both `:latest` and `:sealed` are published, and `:latest` is deliberately *not* signed with a UKI (it is the unsealed stream).
 
 ### 5. Breakage gate: fido2-luks / TPM (#312) — RESOLVED

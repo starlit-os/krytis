@@ -1629,6 +1629,31 @@ the first `sbverify` passed, the second failed the build).
   older than 262.2. When the image's systemd-boot moves past it, pick a newer signed tag
   whose `#### LoaderInfo` is still older than the image's.
 
+## The sealed ISO's live UKI and what it must match (#1822)
+
+*Found implementing #1822 part 4, 2026-12-04.*
+
+- **The live UKI is signed at publish, not at ISO assembly.** `mise run seal-live-uki
+  --attach` (publish.yml, after cosign signs the sealed digest, before `:sealed` moves)
+  attaches `krytis-live.efi` as an OCI referrer of type
+  `application/vnd.starlit.krytis.live-uki.v1`, so `build-iso` never needs the db key.
+- **A PE section name is at most 8 bytes.** `.krytisid` (9) can't exist; the identity
+  section is `.krytis`. Check any new `ukify --section` name's length.
+- **Identify the payload by its config digest, not its manifest digest.** The image ID
+  (`podman image inspect --format '{{.Id}}'`, = the manifest's `config.digest`) survives
+  `push` and `build-iso`'s gzip re-layout; the manifest digest changes with compression.
+- **Leave `initramfs.img` out of the module-tree digest.** The live container overwrites
+  `/usr/lib/modules/<uname>/initramfs.img` with its Debian dracut one, so it never
+  matches the payload's. Everything else under the module tree hashes the same in
+  `:latest`, `:sealed` and the live container (checked 2026-12-04, 6610 files), which is
+  what lets an ISO whose live root comes from unsigned `:latest` boot a UKI built from
+  `:sealed`. `scripts/live-uki-id.py` computes and checks it.
+- **`ukify --sign-kernel` embeds a signed copy of the kernel,** so `.linux` never equals
+  the squashfs's `vmlinuz`; the section records the unsigned original's SHA-256.
+- **The live cmdline lives in `live/src/live-cmdline.sh`** and is shared by the unsealed
+  BLS entry, Ventoy's `loopback.cfg` and the signed UKI's frozen `.cmdline`. Change it
+  there, and a sealed ISO only picks it up from the next publish.
+
 ## A sealed UKI's frozen cmdline breaks every installer that expects to inject kargs
 
 A UKI measures and signs its kernel cmdline *inside* the image. Nothing at install time

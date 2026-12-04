@@ -83,12 +83,16 @@ boot on a sealed ISO.
   - `seal-live-uki` computes, from the unsigned inputs, the original `vmlinuz` SHA-256
     and a **module-tree digest**: the SHA-256 over the sorted
     `sha256sum` lines of every file under `/usr/lib/modules/<uname>/`, with paths
-    relative to that directory.
-  - It embeds both, with the payload digest, as a custom UKI section
-    (`ukify --section .krytisid:@file`, a small key=value text). That section is inside
+    relative to that directory, **except the top-level `initramfs.img`**: the live
+    container replaces it with its own Debian-built initramfs, so it never matches the
+    payload's (`scripts/live-uki-id.py`).
+  - It embeds both, with the payload's **config digest** (its image ID, which survives
+    push and `build-iso`'s gzip re-layout, unlike the manifest digest), as a custom UKI
+    section (`ukify --section .krytis:@file`, a small key=value text; PE section names
+    are limited to 8 bytes, so the `.krytisid` first written here can't exist). That section is inside
     the signed image, so it's authenticated by the UKI signature, unlike the OCI
     annotations, which are only for diagnostics.
-  - `build-iso` verifies the UKI signature first, then reads `.krytisid`, recomputes both
+  - `build-iso` verifies the UKI signature first, then reads `.krytis`, recomputes both
     hashes from the squashfs it just built, compares them along with `.uname`, and refuses
     on any mismatch, naming the differing value.
 - The live command line moves into the UKI unchanged: today's `options` line from
@@ -108,7 +112,7 @@ boot on a sealed ISO.
 
 - **A live UKI from a different build than the payload,** or a live container rebuild
   whose module tree differs. Expect `build-iso --sealed` to refuse. Task 2 checks the
-  signed `.krytisid` section (payload digest, `vmlinuz` hash, module-tree digest)
+  signed `.krytis` section (payload config digest, `vmlinuz` hash, module-tree digest)
   against the squashfs.
 - **A machine without Microsoft's third-party CA** (Secured-core). Expect the ISO not to
   boot with Secure Boot on (shim isn't trusted), and the docs to say to enable "Allow
@@ -135,30 +139,30 @@ boot on a sealed ISO.
 **Interfaces:**
 - Consumes: a sealed image given as `--image <ref>` (`localhost/krytis:sealed` by
   default), and the db key from `files/boot-keys/` (`mise run pull-keys`).
-- Produces: `output/krytis-live.efi`, carrying a signed `.krytisid` section
-  (`payload_digest`, `uname`, `vmlinuz_sha256`, `modules_sha256`), and
+- Produces: `output/krytis-live.efi`, carrying a signed `.krytis` section
+  (`payload_config`, `uname`, `vmlinuz_sha256`, `modules_sha256`), and
   `output/krytis-live.json` with the same values plus the image version, for annotations
   and logs. With `--attach`, it adds an OCI referrer
   on `<ref>@<digest>` with artifact type `application/vnd.starlit.krytis.live-uki.v1`
   carrying those annotations.
 - `#USAGE flag "--image <ref>" default="localhost/krytis:sealed"`, `#USAGE flag "--attach"`.
 
-- [ ] **Step 1: Write the checks first,** inside the task. After signing, check:
+- [x] **Step 1: Write the checks first,** inside the task. After signing, check:
   - `sbverify --cert files/boot-keys/db.crt output/krytis-live.efi` passes.
   - `.sbat` exists with the `systemd-stub` record (part 1's check).
   - `.cmdline` contains `root=live:LABEL=KRYTIS_LIVE`.
-  - `.krytisid` exists, and its `vmlinuz_sha256` and `modules_sha256` equal values
+  - `.krytis` exists, and its `vmlinuz_sha256` and `modules_sha256` equal values
     recomputed from the live container's unsigned kernel and module tree.
-- [ ] **Step 2:** Implement it.
+- [x] **Step 2:** Implement it.
   1. Resolve `--image` to a digest once.
   2. Build the live container from `<ref>@<digest>` (the same build
      `iso-container-build` does), and take its kernel and `initramfs.img` as
      `iso-sd-boot.sh` extracts them.
-  3. Compute the `.krytisid` values from the unsigned inputs, then run
-     `ukify build --linux … --initrd … --cmdline @file --os-release @<root>/usr/lib/os-release --section .krytisid:@krytisid.txt --secureboot-private-key … --secureboot-certificate … --signtool systemd-sbsign --sign-kernel`,
+  3. Compute the `.krytis` values from the unsigned inputs, then run
+     `ukify build --linux … --initrd … --cmdline @file --os-release @<root>/usr/lib/os-release --section .krytis:@krytis.txt --secureboot-private-key … --secureboot-certificate … --signtool systemd-sbsign --sign-kernel`,
      with `SOURCE_DATE_EPOCH` pinned as `Containerfile.seal-uki` does.
-- [ ] **Step 3:** Run `mise run seal-live-uki` on melog. The Step 1 checks pass.
-- [ ] **Step 4:** Add the publish step. Confirm the order in the workflow: push the
+- [x] **Step 3:** Run `mise run seal-live-uki` on melog. The Step 1 checks pass.
+- [x] **Step 4:** Add the publish step. Confirm the order in the workflow: push the
   sealed manifest by digest, attach the UKI, then promote `:sealed`. If the workflow tags
   as it pushes today, split those operations in this task.
 - [ ] **Step 5: Commit** `feat(secure-boot): sign a live UKI at publish and attach it to the sealed digest (#1822)`.
@@ -167,7 +171,7 @@ boot on a sealed ISO.
 
 **Files:**
 - Modify: `live/src/build-iso.sh` (new `--live-uki <file>` and `--shim-dir <dir>`
-  options; the identity comes from the UKI's signed `.krytisid`, not from a side file. Switch both EFI locations to the Global Constraints layout
+  options; the identity comes from the UKI's signed `.krytis`, not from a side file. Switch both EFI locations to the Global Constraints layout
   when they're given, and refuse on any mismatch)
 - Modify: `scripts/iso-sd-boot.sh` and `mise/tasks/build-iso`:
   - With `--sealed`, resolve the payload to a digest and `oras discover` its live-UKI
@@ -189,10 +193,10 @@ boot on a sealed ISO.
   On the unsealed ISO: `BOOTX64.EFI` is systemd-boot and there's no `EFI/Linux`, in both
   locations.
 - [ ] **Step 2:** Run them against today's sealed ISO. They fail.
-- [ ] **Step 3:** Implement the layout, the digest lookup and the `.krytisid` check.
+- [ ] **Step 3:** Implement the layout, the digest lookup and the `.krytis` check.
 - [ ] **Step 4: Mismatch tests.** Hand `build-iso.sh` a UKI built from a live container
   with one module file changed. It refuses, naming both module-tree digests. Hand it a UKI
-  whose `.krytisid` was edited after signing. It refuses on the signature, before reading
+  whose `.krytis` was edited after signing. It refuses on the signature, before reading
   the section.
 - [ ] **Step 5:** Run `mise run build-iso --sealed --payload-image <published digest>`,
   `mise run build-iso --sealed --seal-live-uki` (local image) and `mise run build-iso`,
