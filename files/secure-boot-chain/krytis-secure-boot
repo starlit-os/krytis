@@ -219,6 +219,18 @@ def active_slot(entries, partuuid):
     return None
 
 
+def booted_previous_slot(entries, partuuid):
+    """The slot of this ESP's "(previous)" entry when BootCurrent names it, else None."""
+    result = run(["efibootmgr"])
+    match = re.search(r"^BootCurrent:\s*([0-9A-Fa-f]{4})", result.stdout, re.MULTILINE) if result.returncode == 0 else None
+    if not match:
+        return None
+    for entry in entries:
+        if entry["number"] == match.group(1).upper() and entry["label"] == LABEL_PREVIOUS and entry["partuuid"] == partuuid:
+            return slot_of(entry)
+    return None
+
+
 # ---------------------------------------------------------------- ESP files
 
 def slot_files(slot, loader):
@@ -314,12 +326,14 @@ def set_nvram(disk, part, partuuid, new_slot, old_slot, boot_next):
             and (entry["path"] or "").lower() == "\\efi\\systemd\\systemd-bootx64.efi"
         )
         if ours or systemd:
-            efibootmgr("-b", entry["number"], "-B")
             removed.add(entry["number"])
-    created = []
+    # Create the new entries before deleting the old ones, so a failure between
+    # efibootmgr calls still leaves an entry that boots.
+    created = [create_entry(disk, part, LABEL, new_slot)]
     if old_slot:
         created.append(create_entry(disk, part, LABEL_PREVIOUS, old_slot))
-    created.insert(0, create_entry(disk, part, LABEL, new_slot))
+    for number in sorted(removed):
+        efibootmgr("-b", number, "-B")
     rest = [number for number in order if number not in removed and number not in created]
     efibootmgr("-o", ",".join(created + rest))
     if boot_next:
@@ -410,8 +424,14 @@ def cmd_update(args):
         partuuid = partuuid_of(disk, part)
         entries, _ = boot_entries()
         old = active_slot(entries, partuuid)
+        booted = booted_previous_slot(entries, partuuid)
         fallback_ok = current(args.esp, fallback_files(args.loader))
-        if old and current(args.esp, slot_files(old, args.loader)) and fallback_ok:
+        if booted:
+            # The user picked "(previous)" at the firmware menu, likely because
+            # the newer slot doesn't boot. Keep the slot that's running and
+            # replace the other one.
+            old = booted
+        elif old and current(args.esp, slot_files(old, args.loader)) and fallback_ok:
             if args.boot_next:
                 number = next(e["number"] for e in entries if e["label"] == LABEL and e["partuuid"] == partuuid)
                 efibootmgr("-n", number)

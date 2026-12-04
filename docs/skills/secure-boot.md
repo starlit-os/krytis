@@ -1510,6 +1510,17 @@ systemd-boot; that's harmless, the content is the same signed file. Then
 `StarlitOS Krytis` boot entries, and never touches `\EFI\systemd\`.
 `mise run esp-update-test` checks both owners after one boot.
 
+**How `update` keeps a bootable entry through a failure.** Two rules, both covered by
+`mise run secure-boot-chain-test`:
+- It creates the new `StarlitOS Krytis` and `(previous)` entries before deleting the old
+  ones. An `efibootmgr -c` that fails then leaves the old entries in place, so the
+  firmware still has a path to a loader.
+- If `BootCurrent` is this ESP's `StarlitOS Krytis (previous)` entry, the user picked the
+  older slot at the firmware menu, most likely because the newer one doesn't boot.
+  `update` keeps that running slot as `(previous)` and rewrites the other one. Choosing
+  the slot from the `StarlitOS Krytis` entry alone would overwrite the one slot known to
+  boot.
+
 ## SBAT and shim updates (#1822)
 
 *Shipped with #1822 part 1, 2026-12-02. Shim is in the image but not yet on the ESP.*

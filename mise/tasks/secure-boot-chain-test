@@ -108,6 +108,8 @@ STUBS = {
         def save():
             json.dump(state, open(path, "w"))
         def show():
+            if state.get("bootcurrent"):
+                print(f"BootCurrent: {state['bootcurrent']}")
             if state.get("bootnext"):
                 print(f"BootNext: {state['bootnext']}")
             print("BootOrder: " + ",".join(state["order"]))
@@ -116,6 +118,8 @@ STUBS = {
         if args in (["-v"], []):
             show(); save(); sys.exit(0)
         if args[0] == "-c":
+            if os.environ.get("EFIBOOTMGR_FAIL_CREATE"):
+                print("Could not prepare Boot variable", file=sys.stderr); save(); sys.exit(5)
             opts = dict(zip(args[1::2], args[2::2]))
             used = {int(e["number"], 16) for e in state["entries"]}
             number = next(f"{n:04X}" for n in range(0x10, 0xFFFF) if n not in used)
@@ -297,7 +301,7 @@ def test_update():
 
         before = (f.tree(), len(f.nvram()["log"]))
         result = f.update()
-        after_log = [a for a in f.nvram()["log"][before[1]:] if a not in (["-v"],)]
+        after_log = [a for a in f.nvram()["log"][before[1]:] if a not in (["-v"], [])]
         check("second run is a no-op", result.returncode == 0 and f.tree() == before[0] and not after_log,
               (result.stderr, after_log))
 
@@ -318,6 +322,26 @@ def test_update():
               result.returncode == 0, result.stderr)
         check("--boot-next on a current chain sets BootNext",
               result.returncode == 0 and nv.get("bootnext") == nv["order"][0], (result.stderr, nv.get("bootnext")))
+
+        # Booted from "(previous)" (slot a), because slot b doesn't boot: the
+        # next update must replace b and keep a.
+        state = f.nvram()
+        state["bootcurrent"] = next(e["number"] for e in state["entries"] if e["label"] == "StarlitOS Krytis (previous)")
+        state.pop("bootnext", None)
+        f.state.write_text(json.dumps(state))
+        f.loader.write_bytes(b"SIGNED-LOADER-v3")
+        result = f.update()
+        nv = f.nvram()
+        entries = {e["number"]: e for e in nv["entries"]}
+        order = [entries[n] for n in nv["order"] if n in entries]
+        check("booted from (previous): slot a, the running one, not rewritten",
+              result.returncode == 0 and (f.esp / "EFI/krytis/a/grubx64.efi").read_bytes() == b"SIGNED-LOADER-v1",
+              result.stderr)
+        check("booted from (previous): slot b rewritten and first, a kept as (previous)",
+              (f.esp / "EFI/krytis/b/grubx64.efi").read_bytes() == b"SIGNED-LOADER-v3"
+              and [(e["label"], e["path"]) for e in order[:2]] == [
+                  ("StarlitOS Krytis", "\\EFI\\krytis\\b\\shimx64.efi"),
+                  ("StarlitOS Krytis (previous)", "\\EFI\\krytis\\a\\shimx64.efi")], order[:2])
     finally:
         f.cleanup()
 
@@ -371,6 +395,12 @@ def test_failures():
         result = f.update()
         check("hook 'fail' exits 1 and touches nothing", result.returncode == 1 and f.tree() == before, result.returncode)
         f.hook.unlink()
+
+        result = f.update(EFIBOOTMGR_FAIL_CREATE="1")
+        nv = f.nvram()
+        check("efibootmgr -c fails -> non-zero exit, this ESP's old entry kept",
+              result.returncode != 0 and any(e["number"] == "0001" for e in nv["entries"]) and "0001" in nv["order"],
+              (result.returncode, nv["entries"]))
 
         (f.esp / "EFI/BOOT").chmod(0o555)
         result = f.update()

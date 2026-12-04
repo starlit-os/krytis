@@ -18,8 +18,9 @@ how `dbx` updates reach it (`fwupd`, `dbx-append`, or `unknown`).
 
 1. **Installing from the live ISO** queues the key for you and shows the password in a
    notification (#1822 part 3). On an existing install, run
-   `sudo krytis-secure-boot enroll`. It prints `queued` (or `trusted` if the firmware
-   already trusts the key, or `pending` if a request is already waiting).
+   `sudo krytis-secure-boot enroll --if-needed`. It prints `queued` (or `trusted` if the
+   firmware already trusts the key, or `pending` if a request is already waiting). Without
+   `--if-needed` it queues a new request every time.
 2. **Reboot.** A blue MokManager screen appears and waits for you
    (`krytis-secure-boot enroll` sets `mokutil --timeout -1`, so it doesn't continue the
    boot on its own). Choose **Enroll MOK**, then **Continue**, then **Yes**, type the
