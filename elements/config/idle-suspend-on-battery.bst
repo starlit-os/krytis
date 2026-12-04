@@ -14,7 +14,7 @@ kind: manual
 # battery only.
 #
 # Runtime needs, all already in the image: busctl (systemd), UPower on the
-# system bus (pulled in transitively, see config/starlit-update.bst),
+# system bus (declared in stacks/desktop.bst, #1890),
 # noctalia, and logger (util-linux) for the journal lines.
 
 depends:

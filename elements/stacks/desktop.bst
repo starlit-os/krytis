@@ -35,6 +35,13 @@ depends:
   # Runs noctalia as a user service in session.slice so systemd-oomd (armed on
   # app.slice only) can never pick the shell and lock screen (#1253).
   - config/noctalia-service.bst
+  # D-Bus services noctalia's panels drive directly: org.bluez (Bluetooth) and
+  # org.freedesktop.UPower (battery; also idle-suspend-on-battery and the
+  # power-profile hook below). Declared here (#1890); before, bluez came only
+  # through pipewire and the portal backends, UPower through power-profiles-
+  # daemon and Nautilus.
+  - freedesktop-sdk.bst:components/bluez.bst
+  - gnome-build-meta.bst:core-deps/upower.bst
 
   # Battery/AC power-profiles-daemon switch script for noctalia's [hooks]
   # battery_discharging / battery_charging. Opt-in -- ships the script only,
@@ -58,7 +65,10 @@ depends:
   - config/kmscon.bst
 
   # ── XDG portals ────────────────────────────────────────────────────────
-  # xdg-desktop-portal (base daemon) is pulled in transitively.
+  # The portal service itself, which the backends below plug into. Declared
+  # (#1890) rather than left to xdp-gnome/xdp-gtk's runtime deps, so removing
+  # a backend (#1889 drops xdp-gtk) can't take it out.
+  - freedesktop-sdk.bst:components/xdg-desktop-portal.bst
   - gnome-build-meta.bst:core-deps/xdg-desktop-portal-gtk.bst
   - gnome-build-meta.bst:core-deps/xdg-desktop-portal-gnome.bst
   # Umbriel's own Screencast/Screenshot portal backend -- upstream ships its
@@ -88,8 +98,8 @@ depends:
   - desktop/krytis-prompter.bst
   #
   # ssh-agent-env: exports SSH_AUTH_SOCK=$XDG_RUNTIME_DIR/gcr/ssh for fish.
-  # gcr-4 arrives transitively via desktop/krytis-prompter.bst, and brings
-  # gcr-ssh-agent.socket with it, but nothing pointed clients at it; oo7 has no
+  # It depends on gcr-4 (#1890), which ships gcr-ssh-agent.socket, but nothing
+  # pointed clients at that socket; oo7 has no
   # ssh-agent of its own. Guarded on the variable being unset and the socket
   # existing, so it is inert outside a live user session.
   - config/ssh-agent-env.bst
@@ -121,8 +131,11 @@ depends:
   - gnome-build-meta.bst:core/gvfs-daemon.bst
 
   # ── Flatpak ────────────────────────────────────────────────────────────
-  # flatpak binary is already present transitively via xdg-desktop-portal.
-  # This adds the Flathub remote to /usr/share/flatpak/remotes.d/ so it is
+  # Flatpak itself: config/flatpak-preinstall.bst installs Bazaar and the
+  # system apps with it. Declared (#1890); it used to arrive only as a runtime
+  # dep of xdp-gnome/xdp-gtk.
+  - freedesktop-sdk.bst:components/flatpak.bst
+  # flathub-config adds the Flathub remote to /usr/share/flatpak/remotes.d/ so it is
   # available system-wide without a post-boot manual setup step.
   - gnome-build-meta.bst:gnomeos-deps/flathub-config.bst
 

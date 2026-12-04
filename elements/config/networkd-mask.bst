@@ -2,10 +2,11 @@ kind: manual
 
 # krytis depends on freedesktop-sdk.bst:vm/config/networkd.bst (see
 # stacks/base-system.bst) intending systemd-networkd to be the network
-# manager, but NetworkManager is also present — pulled in transitively via
+# manager, but NetworkManager is also present. It first arrived only through
 # stacks/desktop.bst -> gnome-build-meta.bst:core/nautilus.bst ->
-# core-deps/localsearch.bst -> core-deps/NetworkManager.bst (see
-# docs/skills/bst.md § NetworkManager Is Present and Running). NetworkManager
+# core-deps/localsearch.bst -> core-deps/NetworkManager.bst; since #1890
+# stacks/base-system.bst declares it, because noctalia's network panel drives
+# it (see docs/skills/bst.md § NetworkManager Is Present and Running). NetworkManager
 # wins ownership of every physical interface before systemd-networkd's own
 # `.network` file matching ever runs — confirmed live: `networkctl status
 # <iface>` reports `Network File: n/a` / `(unmanaged)` even after adding an
@@ -49,11 +50,14 @@ kind: manual
 # `e*` interface. See docs/skills/bst.md § NetworkManager Is Present and
 # Running (corrected 2026-10-14, zirconium-hawaii f40096e).
 #
-# Removal condition: if krytis ever drops NetworkManager (i.e. stops
-# depending on anything that pulls it in transitively) and wants
+# Removal condition: if krytis ever drops NetworkManager and wants
 # systemd-networkd to manage physical interfaces (fdsdk's `20-wired.network`
 # already would), delete this element and let networkd resume normal
-# operation.
+# operation. Dropping it means more than removing the declaration in
+# stacks/base-system.bst and moving noctalia off it: confirm
+# core-deps/NetworkManager.bst is gone from the whole runtime closure
+# (`bst show --deps run oci/krytis/stack.bst`), since other elements such
+# as Nautilus -> localsearch still pull it in.
 depends:
 - freedesktop-sdk.bst:public-stacks/runtime-gnu.bst
 
