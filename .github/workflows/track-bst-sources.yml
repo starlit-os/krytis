@@ -1921,6 +1921,9 @@ jobs:
       github.event_name == 'schedule'
     env:
       BRANCH: auto/track-installer-bundle
+      # Changes fisherman, so it needs an ISO install test before merge
+      # (docs/skills/krytis-live-config.md): never auto-merged.
+      TRACKING_AUTOMERGE: "false"
       LOCK: live/src/installer-bundle.lock
     steps:
       - name: Checkout repository

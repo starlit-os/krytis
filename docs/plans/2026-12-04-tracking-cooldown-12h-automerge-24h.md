@@ -19,7 +19,7 @@ After a merge, the cooldown state says so. `commit-tracking-update.sh` and `trac
 - **Ready (out of draft)** at First-Seen + 12h (`TRACKING_COOLDOWN_SECONDS`, default `43200`).
 - **Auto-merge** from First-Seen + 24h (`TRACKING_MERGE_AFTER_SECONDS`, default `86400`). The clock is per update content, like `Ready-At`.
 - **First-party (exempt) updates** are ready immediately and auto-merge as soon as CI is green: `Merge-At` = First-Seen.
-- **Opt-out.** `TRACKING_AUTOMERGE: "false"` in the job-level `env:` of `track-linux-cachyos`, `track-core-junctions` and `track-microsoft-dbx`, and no other jobs.
+- **Opt-out.** `TRACKING_AUTOMERGE: "false"` in the job-level `env:` of `track-linux-cachyos`, `track-core-junctions`, `track-microsoft-dbx` and `track-installer-bundle`, and no other jobs.
 - **Merge gate.** `CI passed` must be `pass`, and every other check on the head must be `pass` or `skipping`. `CI passed` (`scripts/ci-rollup.sh`) already waits for every pull_request workflow, including `Build changed elements`. That workflow concludes skipped only when its planner found no targets. Its planner failing, or its build failing, fails the rollup. The broader filter covers external checks (CodeQL, Codacy). `Proof` is legitimately `skipping` on live tracking PRs (#1899).
 - **Merge command:** `gh pr merge <n> --merge --match-head-commit <sha>`, with the tracking App token the job already holds. Merge commits only, because the ruleset allows only `merge`.
 - **The PR note holds only stable policy and dates:** `Ready-At`, `Merge-At`, and whether the job is opted out. Transient blockers go to the workflow log, never the PR body. Every body change is an `edited` event that re-runs `checks.yml` and `ci-passed.yml`.
@@ -133,6 +133,6 @@ After a merge, the cooldown state says so. `commit-tracking-update.sh` and `trac
 
 ## Owner decisions (2026-12-05)
 
-1. The opt-out list is exactly `track-linux-cachyos`, `track-core-junctions` and `track-microsoft-dbx`.
+1. The opt-out list is `track-linux-cachyos`, `track-core-junctions` and `track-microsoft-dbx`, plus `track-installer-bundle`, added after implementation found its ISO-test requirement.
 2. First-party updates auto-merge as soon as CI passes.
 3. The owner's request is the Merge Gate sign-off for auto-merging tracking PRs.
