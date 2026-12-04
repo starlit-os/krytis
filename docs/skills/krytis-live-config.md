@@ -439,7 +439,8 @@ ever appears, check the module name in the reference image's
 
 **What:** `live/src/install-flatpaks.sh` downloads `org.bootcinstaller.Installer.flatpak`
 from GitHub Releases, and `configure-live-krytis.sh` then symlinks the `fisherman` binary
-out of the installed app dir to `/usr/local/bin/fisherman`. That one asset is therefore
+out of the installed app dir to `/usr/local/libexec/fisherman-real`, which Krytis's wrapper
+runs (§ The GUI installer never runs /usr/local/bin/fisherman). That one asset is therefore
 both the GUI installer **and** the install backend: the bundle's age decides which
 fisherman bugs the ISO ships.
 
@@ -598,6 +599,33 @@ up the new contract with no announcement and no krytis commit to bisect to.
 its code. When an ISO install fails with a fisherman refusal and nothing in krytis
 changed, compare the bootc-installer release the build fetched against the last good one
 first.
+
+### The GUI installer never runs /usr/local/bin/fisherman (#1822, 2026-12-04)
+
+**What:** bootc-installer in its Flatpak copies `BOOTC_FISHERMAN_PATH` (default: its own
+`/app/bin/fisherman`) to `$XDG_CACHE_HOME/bootc-installer/fisherman` on the host, checks
+the host sees the same bytes, and runs `pkexec <that copy> -` with the recipe **on stdin**
+(tuna-os/fisherman#276, so no file ever holds the disk passphrase or the user password).
+`probe --json` and `validate --json` run from the same copy, unprivileged. Only a
+non-Flatpak caller, and our SSH harness (`scripts/iso-install-fisherman.sh`, recipe as a
+file path), reach `/usr/local/bin/fisherman`. Read from the bundle's
+`bootc_installer/utils/fisherman_runner.py`.
+
+**Consequence:** anything that must run around a GUI install can't be a wrapper at
+`/usr/local/bin/fisherman` alone, and can't look for a `.json` argument. Part 3 of #1822
+(the shim chain and MOK at install time) ships `krytis-fisherman` at
+`/etc/bootc-installer/krytis-fisherman`, links `/usr/local/bin/fisherman` to it, and
+`krytis-installer.desktop` passes
+`--env=BOOTC_FISHERMAN_PATH=/run/host/etc/bootc-installer/krytis-fisherman`. The sandbox
+sees host `/etc` at `/run/host/etc` (the bundle has `filesystems=host`, plus the `/etc:ro`
+override), the same way the recipe already reaches it. The wrapper reads a stdin recipe
+into memory only, takes `disk` from it, pipes it to `/usr/local/libexec/fisherman-real`
+unchanged, and passes anything without a recipe (`probe`, `validate`) straight through.
+`mise run fisherman-wrapper-test` covers both callers.
+
+**A test through SSH alone would have passed with the GUI path broken:** the harness
+calls `/usr/local/bin/fisherman` with a file, which is the one path the GUI never takes.
+Check a change here with `mise run iso-e2e-test` too.
 
 ### The installer's TPM2 default is turned off by hiding the TPM from its probe (2026-10-15)
 

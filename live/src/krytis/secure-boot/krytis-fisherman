@@ -1,0 +1,75 @@
+#!/usr/bin/bash
+# The live ISO's fisherman: runs the real one with the caller's exact arguments,
+# and after a successful install puts the shim chain on the target and queues
+# the Krytis MOK (#1822, part 3). Installed as
+# /etc/bootc-installer/krytis-fisherman, with /usr/local/bin/fisherman linking
+# to it.
+#
+# Two callers reach it:
+#   - bootc-installer in its Flatpak never runs /usr/local/bin/fisherman. It
+#     copies BOOTC_FISHERMAN_PATH (default: its own /app/bin/fisherman) to
+#     $XDG_CACHE_HOME/bootc-installer/fisherman on the host and runs
+#     `pkexec <copy> -` with the recipe on stdin, plus `probe --json` and
+#     `validate --json` unprivileged (bootc_installer/utils/fisherman_runner.py).
+#     krytis-installer.desktop points BOOTC_FISHERMAN_PATH here.
+#   - The SSH test harness runs `sudo /usr/local/bin/fisherman <recipe.json>`.
+#
+# The recipe on stdin can hold the disk passphrase and the user's password, so
+# it is read into memory only, never written to a file.
+#
+# Overridable for mise run fisherman-wrapper-test:
+#   KRYTIS_FISHERMAN_REAL  the real fisherman
+#   KRYTIS_SB_LIB          the post-install functions
+
+set -uo pipefail
+
+REAL=${KRYTIS_FISHERMAN_REAL:-/usr/local/libexec/fisherman-real}
+LIB=${KRYTIS_SB_LIB:-/usr/local/libexec/krytis-post-install-secure-boot.sh}
+
+# Which argument is the recipe: "-" (stdin) or the first existing *.json file.
+recipe_arg=
+for arg in "$@"; do
+    if [ "$arg" = - ] || { [[ "$arg" == *.json ]] && [ -f "$arg" ]; }; then
+        recipe_arg=$arg
+        break
+    fi
+done
+
+# probe, validate, --help, anything without a recipe: not an install.
+[ -n "$recipe_arg" ] || exec "$REAL" "$@"
+
+recipe_disk() {
+    python3 -c 'import json,sys; print(json.load(sys.stdin).get("disk") or "")' 2>/dev/null
+}
+
+if [ "$recipe_arg" = - ]; then
+    recipe=$(cat)
+    disk=$(printf '%s' "$recipe" | recipe_disk)
+else
+    disk=$(recipe_disk <"$recipe_arg")
+fi
+# Resolve once, before fisherman repartitions it: a /dev/disk/by-id link can
+# change target, the device it names can't.
+[ -n "$disk" ] && disk=$(realpath -e -- "$disk" 2>/dev/null || true)
+
+if [ "$recipe_arg" = - ]; then
+    printf '%s' "$recipe" | "$REAL" "$@"
+    rc=$?
+    unset recipe
+else
+    "$REAL" "$@"
+    rc=$?
+fi
+[ "$rc" -eq 0 ] || exit "$rc"
+
+# Never let anything below change the install's exit status.
+(
+    # shellcheck source=/dev/null
+    source "$LIB" || exit 0
+    if [ -z "$disk" ]; then
+        krytis_sb_fail "the recipe names no disk that exists" || true
+        exit 0
+    fi
+    krytis_sb_post_install "$disk" || true
+) || true
+exit 0

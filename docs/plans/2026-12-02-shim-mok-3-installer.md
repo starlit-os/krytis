@@ -11,13 +11,23 @@ an explicit firmware entry, and the Krytis MOK is queued unless the firmware alr
 trusts the certificate. The user sees the MokManager password, or recovery steps if
 something failed, in the live session itself. A failure here never fails the install.
 
-**Architecture:** Replace the live image's `/usr/local/bin/fisherman` symlink with a
-krytis-owned wrapper. It runs the real fisherman with the caller's exact arguments, and
+**Architecture:** Run every install through a krytis-owned wrapper,
+`krytis-fisherman`. It runs the real fisherman with the caller's exact arguments, and
 on success it calls part 2's `krytis-secure-boot update --esp <target ESP> --loader <target ESP>/EFI/systemd/systemd-bootx64.efi --disk <disk> --part <n> --boot-next`,
 then `enroll --if-needed --esp <target ESP>`, and tells the user based on `enroll`'s
-result word. Krytis owns that symlink (`live/src/configure-live-krytis.sh`),
-and the installer flatpak calls that path through pkexec. So no change to
-tuna-os/fisherman or bootc-installer is needed, and the Upstream Gate isn't touched.
+result word.
+
+*Corrected 2026-12-04, before implementation:* this plan first said the installer
+flatpak runs `/usr/local/bin/fisherman` with a recipe path. It doesn't. In its Flatpak,
+bootc-installer copies `BOOTC_FISHERMAN_PATH` (default `/app/bin/fisherman`) to the
+host and runs `pkexec <copy> -`, recipe on stdin (`fisherman_runner.py`; see
+`docs/skills/krytis-live-config.md` § The GUI installer never runs
+/usr/local/bin/fisherman). So the wrapper lives at
+`/etc/bootc-installer/krytis-fisherman`, `krytis-installer.desktop` sets
+`BOOTC_FISHERMAN_PATH=/run/host/etc/bootc-installer/krytis-fisherman`, and
+`/usr/local/bin/fisherman` links to the wrapper for the SSH harness. Both the desktop
+file and the link are Krytis-owned (`live/src/configure-live-krytis.sh`), so no change
+to tuna-os/fisherman or bootc-installer is needed, and the Upstream Gate isn't touched.
 
 **Tech Stack:** Bash, `python3` (JSON), `lsblk`, `findmnt`, `mount`, `efibootmgr`,
 `mokutil`, `notify-send`, polkit `exec.path`.
@@ -96,28 +106,29 @@ post-install", this plan does it from a wrapper around fisherman, for the reason
 ### Task 1: The fisherman wrapper
 
 **Files:**
-- Create: `live/src/krytis-fisherman-wrapper` (`#!/usr/bin/bash`, `set -uo pipefail`)
-- Create: `live/src/krytis-install-secure-boot-retry`, installed as
+- Create: `live/src/krytis/secure-boot/krytis-fisherman` (`#!/usr/bin/bash`,
+  `set -uo pipefail`), installed as `/etc/bootc-installer/krytis-fisherman`
+- Create: `live/src/krytis/secure-boot/krytis-install-secure-boot-retry`, installed as
   `/usr/local/bin/krytis-install-secure-boot-retry`. It reads `/run/krytis-install-target`
   and reruns the post-install function, which lives in its own file
-  (`live/src/krytis-post-install-secure-boot.sh`) that both scripts source. It prints the
+  (`live/src/krytis/secure-boot/krytis-post-install-secure-boot.sh`) that both scripts source. It prints the
   same notification text to the terminal.
-- Create: `live/src/tests/fisherman-wrapper.bats` (or the repo's existing shell-test
-  style)
+- Create: `mise/tasks/fisherman-wrapper-test` (the repo's stub style, as
+  `fido2-root-unlock-script-test`), run by `checks.yml`
 - Modify: `live/src/configure-live-krytis.sh`. Keep finding the real binary in the
-  flatpak app dir as today, but symlink it as `/usr/local/libexec/fisherman-real` and
-  install the wrapper as `/usr/local/bin/fisherman`. The polkit `exec.path` annotation
-  stays `/usr/local/bin/fisherman`.
-- Modify: `live/Containerfile` if it doesn't already copy `live/src/*` into the build
-  context.
+  flatpak app dir as today, but symlink it as `/usr/local/libexec/fisherman-real`,
+  install the wrapper, link `/usr/local/bin/fisherman` to it, and add
+  `--env=BOOTC_FISHERMAN_PATH=…` to `krytis-installer.desktop`. `live/Containerfile`
+  already copies `live/src/` to `/tmp/src`.
 
 **Interfaces:**
 - Consumes: part 2's `krytis-secure-boot update --esp DIR --loader FILE --disk DEV --part N --boot-next`,
   `krytis-secure-boot enroll --if-needed --esp DIR` (result word on stdout) and
   `krytis-secure-boot status --json --esp DIR`. The live
   image is built from the Krytis image, so it has them.
-- Produces: `/usr/local/bin/fisherman [args…]`. The same CLI as fisherman, every argument
-  passed through, exit status unchanged.
+- Produces: `krytis-fisherman [args…]`, reached as the GUI's staged copy and as
+  `/usr/local/bin/fisherman`. The same CLI as fisherman, every argument and a stdin
+  recipe passed through, exit status unchanged.
 
 - [ ] **Step 1: Write the tests,** with stubs on `PATH` (`fisherman-real`, `mount`,
   `umount`, `lsblk`, `findmnt`, `krytis-secure-boot`, `systemd-run`) that record their
@@ -141,9 +152,10 @@ post-install", this plan does it from a wrapper around fisherman, for the reason
     stdout.
   - The `umount` stub fails during cleanup → exit status still fisherman's.
 - [ ] **Step 2:** Run the tests. They fail.
-- [ ] **Step 3:** Implement the wrapper. Find the recipe path among the arguments (the
-  first argument ending in `.json`, which matches the SSH harness and the installer
-  today). If there's none, just `exec fisherman-real "$@"`.
+- [ ] **Step 3:** Implement the wrapper. The recipe is `-` (stdin, the GUI: read it into
+  memory only, it can hold the passphrase) or the first existing `*.json` argument (the
+  SSH harness). If there's neither, just `exec fisherman-real "$@"`, which covers
+  `probe --json` and `validate --json`.
 - [ ] **Step 4:** Run the tests. They pass.
 - [ ] **Step 5: Commit** `feat(live): install the shim chain and queue the MOK after fisherman (#1822)`.
 

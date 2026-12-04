@@ -1,0 +1,148 @@
+#!/usr/bin/env bash
+#MISE description="Unit-test the live ISO's fisherman wrapper and its Secure Boot post-install against stubbed fisherman, lsblk, mount and krytis-secure-boot (#1822)"
+
+# Runs live/src/krytis/secure-boot/krytis-fisherman and
+# krytis-install-secure-boot-retry on the host with every command they call
+# stubbed on PATH. It checks the decisions only: which calls happen, with which
+# arguments, what the user is told, and that fisherman's exit status always
+# wins. That the chain really boots is mise run iso-install-test's job.
+#
+# Stub knobs, per case:
+#   STUB_FISHERMAN_RC  fisherman-real's exit status
+#   STUB_LSBLK         lsblk's output (NAME PARTTYPE PARTN lines)
+#   STUB_SEALED        status --json's "sealed"
+#   STUB_UPDATE_RC     krytis-secure-boot update's exit status
+#   STUB_ENROLL        what krytis-secure-boot enroll prints
+#   STUB_UMOUNT_RC     umount's exit status
+
+set -euo pipefail
+
+DIR=live/src/krytis/secure-boot
+WORK=$(mktemp -d)
+trap 'rm -rf "$WORK"' EXIT
+BIN="$WORK/bin"
+mkdir -p "$BIN"
+
+ESP=c12a7328-f81f-11d2-ba4b-00a0c93ec93b
+ONE_ESP="/dev/vdc
+/dev/vdc1 21686148-6449-6e6f-744e-656564454649 1
+/dev/vdc2 $ESP 2
+/dev/vdc3 0fc63daf-8483-4772-8e79-3d69d8477de4 3"
+TWO_ESPS="$ONE_ESP
+/dev/vdc4 $ESP 4"
+
+stub() { printf '#!/usr/bin/env bash\n%s\n' "$2" >"$BIN/$1"; chmod +x "$BIN/$1"; }
+stub fisherman-real 'echo "fisherman-real $*" >>"$STUB_DIR/calls"; cat >"$STUB_DIR/stdin"; exit "${STUB_FISHERMAN_RC:-0}"'
+stub lsblk 'printf "%s\n" "$STUB_LSBLK"'
+stub mount 'echo "mount $*" >>"$STUB_DIR/calls"'
+stub umount 'echo "umount $*" >>"$STUB_DIR/calls"; exit "${STUB_UMOUNT_RC:-0}"'
+stub sync ':'
+stub realpath 'a=${*: -1}; [ "$a" = /dev/disk/by-id/x ] && a=/dev/vdc; echo "$a"'
+stub systemd-run 'echo "notify ${*: -1}" >>"$STUB_DIR/calls"'
+stub krytis-secure-boot '
+case $1 in
+    status)
+        pw=; case ${STUB_ENROLL:-} in queued|pending) pw=", \"mok_password\": \"For the honor of Grayskull\"" ;; esac
+        printf "{\"sealed\": \"%s\"%s}\n" "${STUB_SEALED:-yes}" "$pw" ;;
+    update) echo "krytis-secure-boot $*" >>"$STUB_DIR/calls"; exit "${STUB_UPDATE_RC:-0}" ;;
+    enroll) echo "krytis-secure-boot $*" >>"$STUB_DIR/calls"; echo "${STUB_ENROLL:-queued}" ;;
+esac'
+
+FAIL=0
+ok()  { printf '  ok    %s\n' "$1"; }
+bad() { printf '  FAIL  %s\n' "$1" >&2; FAIL=1; }
+expect() { if eval "$2"; then ok "$1"; else bad "$1"; sed 's/^/          /' "$D/calls" >&2 2>/dev/null || true; fi; }
+
+# run <name> <how: stdin|file> <wrapper args…>; the recipe names /dev/disk/by-id/x.
+run() {
+    local name=$1 how=$2; shift 2
+    D="$WORK/$name"; mkdir -p "$D"; : >"$D/calls"
+    local recipe='{"disk": "/dev/disk/by-id/x", "encryption": {"type": "luks-passphrase", "passphrase": "hunter2"}}'
+    printf '%s' "$recipe" >"$D/recipe.json"
+    RC=0
+    local env=(PATH="$BIN:$PATH" STUB_DIR="$D" KRYTIS_FISHERMAN_REAL="$BIN/fisherman-real"
+        KRYTIS_SB_LIB="$DIR/krytis-post-install-secure-boot.sh" KRYTIS_INSTALL_TARGET="$D/target"
+        KRYTIS_SB_RUNDIR="$D")
+    if [ "$how" = stdin ]; then
+        env "${env[@]}" bash "$DIR/krytis-fisherman" "$@" <"$D/recipe.json" >"$D/out" 2>"$D/err" || RC=$?
+    else
+        env "${env[@]}" bash "$DIR/krytis-fisherman" "$@" "$D/recipe.json" >"$D/out" 2>"$D/err" </dev/null || RC=$?
+    fi
+}
+calls_has() { grep -qF -- "$1" "$D/calls"; }
+called() { grep -q -- "^$1" "$D/calls"; }   # a stub call line, not text inside a notification
+
+echo "==> success, recipe on stdin (the GUI's pkexec <copy> - path)"
+export STUB_LSBLK="$ONE_ESP" STUB_SEALED=yes STUB_ENROLL=queued
+run gui stdin --debug -
+expect "extra args reach fisherman-real unchanged" 'calls_has "fisherman-real --debug -"'
+expect "the recipe reaches fisherman-real byte for byte on stdin" 'cmp -s "$D/stdin" "$D/recipe.json"'
+expect "the recipe is never written to a file by the wrapper" '! grep -rlq hunter2 "$D" --exclude=stdin --exclude=recipe.json'
+expect "update targets the resolved disk, ESP partition 2, with BootNext" \
+    'grep -qE "^krytis-secure-boot update --esp $D/krytis-target-esp\.[^ ]+ --loader $D/krytis-target-esp\.[^ ]+/EFI/systemd/systemd-bootx64.efi --disk /dev/vdc --part 2 --boot-next$" "$D/calls"'
+expect "enroll --if-needed follows update" \
+    '[ "$(grep -n "krytis-secure-boot update" "$D/calls" | cut -d: -f1)" -lt "$(grep -n "krytis-secure-boot enroll --if-needed --esp" "$D/calls" | cut -d: -f1)" ]'
+expect "queued -> notification with the password" 'calls_has "notify Secure Boot: on the next boot, choose \"Enroll MOK\" and type the password: For the honor of Grayskull"'
+expect "target disk recorded" '[ "$(cat "$D/target")" = /dev/vdc ]'
+expect "ESP unmounted" 'calls_has "umount $D/krytis-target-esp."'
+expect "exit 0" '[ "$RC" = 0 ]'
+
+echo "==> success, recipe as a file (the SSH harness's path)"
+run harness file
+expect "recipe path passed through" 'calls_has "fisherman-real $D/recipe.json"'
+expect "update runs" 'called "krytis-secure-boot update"'
+expect "exit 0" '[ "$RC" = 0 ]'
+
+echo "==> enroll results"
+STUB_ENROLL=trusted run trusted stdin -
+expect "trusted -> ready notification" 'calls_has "notify Secure Boot is ready: this machine already trusts StarlitOS Krytis."'
+STUB_ENROLL=pending run pending stdin -
+expect "pending -> password notification" 'calls_has "type the password: For the honor of Grayskull"'
+
+echo "==> not an install"
+run probe stdin probe --json
+expect "probe --json goes straight to fisherman-real" 'calls_has "fisherman-real probe --json"'
+expect "probe: no Secure Boot calls" '! called krytis-secure-boot && ! called mount'
+
+echo "==> fisherman fails"
+STUB_FISHERMAN_RC=3 run fisherman-fails stdin -
+expect "no Secure Boot calls" '! called krytis-secure-boot && ! called mount'
+expect "exit 3" '[ "$RC" = 3 ]'
+
+echo "==> two ESPs on the disk"
+STUB_LSBLK="$TWO_ESPS" run two-esps stdin -
+expect "no update" '! called "krytis-secure-boot update"'
+expect "failure notification naming the retry" 'calls_has "krytis-install-secure-boot-retry"'
+expect "exit 0" '[ "$RC" = 0 ]'
+
+echo "==> unsealed payload"
+STUB_SEALED=no run unsealed stdin -
+expect "no update or enroll" '! called "krytis-secure-boot update" && ! called "krytis-secure-boot enroll"'
+expect "no notification" '! calls_has notify'
+expect "exit 0" '[ "$RC" = 0 ]'
+
+echo "==> update fails"
+STUB_UPDATE_RC=1 run update-fails stdin -
+expect "no enroll" '! called "krytis-secure-boot enroll"'
+expect "failure notification naming the retry" 'calls_has "notify Secure Boot setup didn'"'"'t finish" && calls_has krytis-install-secure-boot-retry'
+expect "exit 0" '[ "$RC" = 0 ]'
+TARGET_FROM_FAILED="$D/target"
+
+echo "==> retry after the failure, stubs now succeeding"
+D="$WORK/retry"; mkdir -p "$D"; : >"$D/calls"; RC=0
+env PATH="$BIN:$PATH" STUB_DIR="$D" KRYTIS_SB_LIB="$DIR/krytis-post-install-secure-boot.sh" \
+    KRYTIS_INSTALL_TARGET="$TARGET_FROM_FAILED" KRYTIS_SB_RUNDIR="$D" KRYTIS_SB_TEST=1 \
+    bash "$DIR/krytis-install-secure-boot-retry" >"$D/out" 2>"$D/err" || RC=$?
+expect "same update call" 'calls_has "--disk /dev/vdc --part 2 --boot-next"'
+expect "enroll runs" 'calls_has "krytis-secure-boot enroll --if-needed"'
+expect "success text on stdout" 'grep -q "type the password: For the honor of Grayskull" "$D/out"'
+expect "exit 0" '[ "$RC" = 0 ]'
+
+echo "==> umount fails during cleanup"
+STUB_UMOUNT_RC=1 run umount-fails stdin -
+expect "exit status still fisherman's" '[ "$RC" = 0 ]'
+STUB_UMOUNT_RC=1 STUB_FISHERMAN_RC=5 run umount-fails-rc5 stdin -
+expect "fisherman's 5 survives" '[ "$RC" = 5 ]'
+
+[ "$FAIL" = 0 ] || { echo "==> fisherman-wrapper-test FAILED" >&2; exit 1; }
+echo "==> fisherman-wrapper-test passed"

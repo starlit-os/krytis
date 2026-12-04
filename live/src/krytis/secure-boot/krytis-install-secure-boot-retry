@@ -1,0 +1,21 @@
+#!/usr/bin/bash
+# Rerun the post-install Secure Boot steps against the disk the last install
+# used, from the live session, after krytis-fisherman reported a failure
+# (#1822, part 3). Run it with sudo before restarting.
+
+set -uo pipefail
+
+LIB=${KRYTIS_SB_LIB:-/usr/local/libexec/krytis-post-install-secure-boot.sh}
+# shellcheck source=/dev/null
+source "$LIB"
+
+if [ ! -s "$KRYTIS_INSTALL_TARGET" ]; then
+    echo "No install recorded in $KRYTIS_INSTALL_TARGET: install first, then retry." >&2
+    exit 1
+fi
+disk=$(<"$KRYTIS_INSTALL_TARGET")
+if [ ! -b "$disk" ] && [ -z "${KRYTIS_SB_TEST:-}" ]; then
+    echo "$disk, the disk the last install used, is gone." >&2
+    exit 1
+fi
+krytis_sb_post_install "$disk"

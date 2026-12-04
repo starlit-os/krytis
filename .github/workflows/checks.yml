@@ -102,6 +102,10 @@ jobs:
         # files/secure-boot-chain/krytis-secure-boot against a fake ESP, efivarfs and
         # stub efibootmgr/sbverify/lsblk/mokutil (#1822). No root, firmware or network.
         run: mise run secure-boot-chain-test
+      - name: Live ISO fisherman wrapper tests
+        # live/src/krytis/secure-boot/krytis-fisherman with fisherman, lsblk, mount and
+        # krytis-secure-boot stubbed (#1822). No root, firmware or network.
+        run: mise run fisherman-wrapper-test
 
       - name: Shell syntax
         # Catches the class of typo that only surfaces when a task is invoked,

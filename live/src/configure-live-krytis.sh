@@ -344,16 +344,30 @@ PYEOF
 # writes it (#1479).
 touch /etc/bootc-installer/live-iso-mode
 
-# fisherman backend: the installer calls /usr/local/bin/fisherman via pkexec.
-# The Flatpak does not export it to the host, so symlink it from the app dir.
+# fisherman backend, through krytis-fisherman (#1822, part 3): it runs the real
+# fisherman with the caller's arguments, then installs the shim chain on the
+# target and queues the Krytis MOK. The Flatpak does not export fisherman to the
+# host, so the real one is linked from the app dir as fisherman-real.
+#
+# The GUI never runs /usr/local/bin/fisherman: in its Flatpak it stages a copy
+# of BOOTC_FISHERMAN_PATH on the host and runs that through pkexec, recipe on
+# stdin. krytis-installer.desktop below points BOOTC_FISHERMAN_PATH at the
+# wrapper as the sandbox sees host /etc (/run/host/etc). /usr/local/bin/fisherman
+# links to the same wrapper for root callers (scripts/iso-install-fisherman.sh).
 INSTALLER_APP_DIR=$(find /var/lib/flatpak/app/${INSTALLER_APP_ID} -name fisherman -type f 2>/dev/null | head -1 | xargs dirname 2>/dev/null || true)
 if [ -n "$INSTALLER_APP_DIR" ]; then
     # /usr/local is a symlink to ../../var/usrlocal on freedesktop-sdk images, so
     # `mkdir -p /usr/local/bin` errors on the symlinked path. Resolve to the
     # canonical dir first; /usr/local/bin/fisherman still reaches it at runtime.
-    USR_LOCAL_BIN="$(readlink -f /usr/local)/bin"
-    mkdir -p "${USR_LOCAL_BIN}"
-    ln -sf "${INSTALLER_APP_DIR}/fisherman" "${USR_LOCAL_BIN}/fisherman"
+    USR_LOCAL="$(readlink -f /usr/local)"
+    mkdir -p "${USR_LOCAL}/bin" "${USR_LOCAL}/libexec"
+    ln -sf "${INSTALLER_APP_DIR}/fisherman" "${USR_LOCAL}/libexec/fisherman-real"
+    install -Dm755 "$SCRIPT_DIR/krytis/secure-boot/krytis-fisherman" /etc/bootc-installer/krytis-fisherman
+    install -Dm644 "$SCRIPT_DIR/krytis/secure-boot/krytis-post-install-secure-boot.sh" \
+        "${USR_LOCAL}/libexec/krytis-post-install-secure-boot.sh"
+    install -Dm755 "$SCRIPT_DIR/krytis/secure-boot/krytis-install-secure-boot-retry" \
+        "${USR_LOCAL}/bin/krytis-install-secure-boot-retry"
+    ln -sf /etc/bootc-installer/krytis-fisherman "${USR_LOCAL}/bin/fisherman"
 fi
 
 # Installer polkit policy: allow_active=yes so an active session installs without
@@ -390,7 +404,7 @@ cat > /usr/share/applications/krytis-installer.desktop << DTEOF
 [Desktop Entry]
 Name=Install StarlitOS Krytis
 Comment=Install StarlitOS Krytis to your computer
-Exec=flatpak run --env=BOOTC_CUSTOM_RECIPE=/run/host/etc/bootc-installer/recipe.json ${INSTALLER_APP_ID}
+Exec=flatpak run --env=BOOTC_CUSTOM_RECIPE=/run/host/etc/bootc-installer/recipe.json --env=BOOTC_FISHERMAN_PATH=/run/host/etc/bootc-installer/krytis-fisherman ${INSTALLER_APP_ID}
 Icon=drive-harddisk
 Terminal=false
 Type=Application
