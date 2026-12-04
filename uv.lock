@@ -8,7 +8,7 @@ exclude-newer-span = "P1D"
 
 [[package]]
 name = "buildstream"
-version = "2.7.0"
+version = "2.8.2"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "click" },
@@ -23,12 +23,12 @@ dependencies = [
     { name = "ruamel-yaml-clib" },
     { name = "ujson" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/f6/12/382c7f193fd1e219f0f6b621d6c30f5cc6b90aae00cbc93d16446698644d/buildstream-2.7.0.tar.gz", hash = "sha256:c59a5c781622647b9118ffcea1cd6b0da2f7798be501edfe37d209f8f6aad502", size = 2448360, upload-time = "2026-03-06T12:05:28.816Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/ab/30/f648941f3b8ce71499ad507f44ec7c1f09fdf02d787d38700bd75792682d/buildstream-2.8.2.tar.gz", hash = "sha256:f0b694f84f2f898acd39a185a89f9b2d8eabb91444f5a119de4ae51cc4d84cf8", size = 2536630, upload-time = "2026-11-24T09:28:49.039Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/10/1a/891b1a7eb328e94e1d6604d40e523db37b20d2883603097d9b1698968bc9/buildstream-2.7.0-cp312-cp312-manylinux_2_28_x86_64.whl", hash = "sha256:7fe6c9ef6585a691f7c9fbbd971c0508608cdbf2db5a2e8cfba86f7d451938d8", size = 31904753, upload-time = "2026-03-06T12:05:15.666Z" },
-    { url = "https://files.pythonhosted.org/packages/91/46/e042968725a83631bee075c30fe21baf29106b992850f2e4728130f42e4a/buildstream-2.7.0-cp313-cp313-manylinux_2_28_x86_64.whl", hash = "sha256:5b166d9ffb535e0e933030fd3528e007c2b67321814cfdb15066a28af8dabb6e", size = 31867478, upload-time = "2026-03-06T12:05:18.975Z" },
-    { url = "https://files.pythonhosted.org/packages/29/81/7c0b6867b1d70a156656c66bb56f14eed31692fc4683971b88b43bc71687/buildstream-2.7.0-cp314-cp314-manylinux_2_28_x86_64.whl", hash = "sha256:d4a06507ba4bb635f9f78bbc10f231f78dd664ed816eb6aa45f3e9e1d4a784b8", size = 31845791, upload-time = "2026-03-06T12:05:22.757Z" },
-    { url = "https://files.pythonhosted.org/packages/16/16/1dbd52c92653b0ad99e6c9a60b9e7d6d7a3ecec7ebebd265dc426890d281/buildstream-2.7.0-cp314-cp314t-manylinux_2_28_x86_64.whl", hash = "sha256:3bfd2072a9e4388c910c0ccdb5a390fb42f9661b7cf84e14fa95da4b445a4ff8", size = 32052221, upload-time = "2026-03-06T12:05:26.164Z" },
+    { url = "https://files.pythonhosted.org/packages/fa/ae/db8fe9a2b9bfeacb38a9868602d76bcfd6f95af7939c6d8db878e1290c8f/buildstream-2.8.2-cp312-cp312-manylinux_2_28_x86_64.whl", hash = "sha256:a23f45c034c7c7b20f42e43435fcfdef2010dddc65b25cb665013b32cb468118", size = 36336657, upload-time = "2026-11-24T09:28:36.139Z" },
+    { url = "https://files.pythonhosted.org/packages/7d/39/11afdf25847b48d959b635677fc0f8fa3c92ab307cd3bdf76eefdefd2756/buildstream-2.8.2-cp313-cp313-manylinux_2_28_x86_64.whl", hash = "sha256:e5f70fc7117d7422ecab128ea99d2a1e747ccd51dbdaccc68556d283bda20578", size = 36306092, upload-time = "2026-11-24T09:28:39.842Z" },
+    { url = "https://files.pythonhosted.org/packages/14/3a/109ba91229e996ce16a86632acadeee9edede2ec50db0132414da2886295/buildstream-2.8.2-cp314-cp314-manylinux_2_28_x86_64.whl", hash = "sha256:f3e5ab953b973a9c5a07d16049d07fe3ea40ea7fbebcdecec2b7803d2210ccbb", size = 36285343, upload-time = "2026-11-24T09:28:43.32Z" },
+    { url = "https://files.pythonhosted.org/packages/4b/68/353ca2e529c2845c59f6c80230aceec11da5bfe1e80797532864fc719fa1/buildstream-2.8.2-cp314-cp314t-manylinux_2_28_x86_64.whl", hash = "sha256:878112671b97552620568add8efc1c4b3a16c7c483362b1a091cd71d0b61ce95", size = 36443451, upload-time = "2026-11-24T09:28:46.776Z" },
 ]
 
 [[package]]
@@ -287,7 +287,7 @@ dependencies = [
 
 [package.metadata]
 requires-dist = [
-    { name = "buildstream", specifier = ">=2.5.0" },
+    { name = "buildstream", specifier = ">=2.8.0" },
     { name = "buildstream-plugins", specifier = ">=2.5.0" },
     { name = "buildstream-plugins-community", specifier = ">=2.3.1" },
     { name = "buildstream-sbom", git = "https://gitlab.com/BuildStream/buildstream-sbom.git?rev=0706fec3bedf6f73bd9d2fed32c2aed585feef8d" },

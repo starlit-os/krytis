@@ -440,7 +440,7 @@ Each body lives in `docs/skills/bst.md`. This list is the record of where they c
 
 - **BuildStream 2.8.0 hands parent-project cache remotes down into junctions** (`d459758`,
   which deleted zirconium's cache patches on fdsdk and fdsdk-extra for that reason). Krytis
-  is on 2.7.0. → `docs/skills/bst.md` § Remote cache declarations in `project.conf` are
+  was on 2.7.0 then; it moved to 2.8.2 for the 2026-12-04 gnome-build-meta bump (#1893). → `docs/skills/bst.md` § Remote cache declarations in `project.conf` are
   project-scoped.
 - **anitya's flat-archive fix, carried as a plugin patch** (`9396c06`, bpc MR !499). →
   `docs/skills/bst.md` § `kind: anitya` tracks release tarballs, limit 1.

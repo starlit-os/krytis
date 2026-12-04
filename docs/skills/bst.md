@@ -1286,6 +1286,21 @@ close and reopen the PR. Re-running the old run reuses its event payload, so it 
 old base again. The tracking bot recreates its branch from `main` on every run, and a
 separate fix branch is not affected by that.
 
+**The same failure, with `Version mismatch`, means the junction now needs a newer
+BuildStream.** On #1893 (2026-12-04), *Scan head* stopped at `gnome-build-meta.bst:project.conf
+[line 5 column 13]: Version mismatch … Project requires at least BuildStream 2.8, but
+BuildStream 2.7 is installed`. The fix doesn't depend on the new ref, so it goes to `main`
+first (§ An auto-track `ref:` bump often needs new deps — fix them on the tracking PR), and the
+tracking PR keeps its cooldown. Bump `buildstream` in `pyproject.toml` and `uv.lock`
+(`uv lock --upgrade-package buildstream`), and move `BST2_IMAGE` in `mise.toml` to the bst2
+tag fdsdk's `.gitlab-ci.yml` pins (`DOCKER_IMAGE_ID`), so `--container` runs the same
+version. To read an image tag's BuildStream version, follow its `elements/freedesktop-sdk.bst`
+ref in freedesktop-sdk-docker-images to that fdsdk's `components/buildstream2.bst`. The
+wheel bundles buildbox (`buildstream/subprojects/buildbox/`), so a buildbox minimum raised
+by a new BuildStream (2.8.0 needs 1.3.41) comes with the lock bump. Compare
+`bst show --deps all --format '%{name} %{key}'` under both versions before claiming the
+bump doesn't touch the image.
+
 ### A moved element is a different recipe: check its files against the shipped image
 
 Repointing a reference to an element's new home makes the graph load, but the new element
@@ -3912,15 +3927,22 @@ junctions that already have it patched in".
 every parent project's `project.conf` remotes to the junctioned project's own
 list, so a toplevel entry is now consulted for every junctioned element too. The
 2.7.0 wheel has no such loop (both read 2026-10-31 with `pip download --no-deps
-buildstream==<v>`). Krytis pins 2.7.0 (`uv.lock`), so the scoping rule and #942's
-table below still describe today's builds. zirconium-hawaii `d459758` deleted its
+buildstream==<v>`). zirconium-hawaii `d459758` deleted its
 patches that added a cache to fdsdk/fdsdk-extra `project.conf` for exactly this
 reason ("buildstream 2.8.0 … automatically includes the host project's CAS
-server configs in any junctions"). **On the 2.8 upgrade**, re-run the
-`bst artifact pull --deps none` probe below: the gbm/fdsdk rows will gain any
-entry krytis declares. The ref-namespace filter (next paragraphs) does not
-change, so a foreign cache still serves nothing for `krytis/…` refs; what 2.8
+server configs in any junctions").
+
+Krytis moved from 2.7.0 to 2.8.2 (`uv.lock`) on 2026-12-04, because gnome-build-meta's
+`project.conf` started requiring 2.8 (#1893). The `bst artifact pull --deps none` probe
+below printed the same remote list per project under both versions for all three
+rows of #942's table. Krytis declares no remote in its own `project.conf`, so there is
+nothing to hand down. The table still holds. It changes only when krytis adds an
+entry, and then the gbm/fdsdk rows gain it. The ref-namespace filter (next paragraphs)
+does not change, so a foreign cache still serves nothing for `krytis/…` refs. What 2.8
 adds is the option of declaring one cache for every junction from the toplevel.
+The bump also left every cache key alone: `bst show --deps all --format
+'%{name} %{key}' oci/krytis/image.bst` printed all 935 keys byte-identical under
+both versions.
 
 **krytis dropped both gbm entries on measured evidence (#942).** The cheap way
 to see the scoping is `bst artifact pull --deps none <element>`: its heading

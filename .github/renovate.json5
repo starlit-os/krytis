@@ -189,7 +189,6 @@
       "automerge": false,
       "prBodyNotes": [
         ":warning: BuildStream is coupled to the freedesktop-sdk junction — check whether `elements/freedesktop-sdk.bst` and `elements/gnome-build-meta.bst` need bumping in lockstep before merging.",
-        ":warning: BuildStream 2.8.0 changes how cache remotes reach junctions: parent-project `project.conf` remotes now apply to every junctioned project. Re-check `project.conf`'s cache comment and docs/skills/bst.md § Remote cache declarations in `project.conf` are project-scoped.",
       ],
     },
     {

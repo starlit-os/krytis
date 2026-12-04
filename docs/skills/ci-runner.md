@@ -338,7 +338,7 @@ merging with it. Since #1507 the native path layers the temporary config over th
 default one (`scripts/bst-merge-user-config.py`), so the box's `scheduler:` sizing now
 reaches `--pull` builds too. The history below is why that matters.
 
-Verified empirically against the pinned BuildStream 2.7.0, not inferred from the
+Verified empirically against BuildStream 2.7.0 (the pin at the time), not inferred from the
 `--config FILE  Configuration file to use` help text: with
 `XDG_CONFIG_HOME/buildstream.conf` containing an unknown key, a bare `bst` command
 dies with `Error loading user configuration: … Unexpected key: bogus_key_xyz`,
