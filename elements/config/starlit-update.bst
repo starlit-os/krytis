@@ -9,9 +9,9 @@
 # until the orphan is removed.
 #
 # Gated on ConditionACPower= (native) plus a busctl check-conditions.sh
-# script for power-profile and metered-network state. NetworkManager and
-# UPower/power-profiles-daemon are already present transitively on this
-# image — see docs/skills/bst.md § NetworkManager Is Present and Running.
+# script for power-profile and metered-network state. NetworkManager
+# (stacks/base-system.bst), UPower and power-profiles-daemon
+# (stacks/desktop.bst) are declared in the stacks (#1890).
 kind: manual
 
 build-depends:

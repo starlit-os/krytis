@@ -43,8 +43,13 @@ depends:
   # ── Network config ─────────────────────────────────────────────────
   - freedesktop-sdk.bst:vm/config/networkd.bst
   - freedesktop-sdk.bst:vm/config/resolved.bst
-  # NetworkManager (pulled in transitively, see docs/skills/bst.md §
-  # NetworkManager Is Present and Running) owns every physical interface
+  # NetworkManager is krytis's network manager: noctalia's network panel
+  # drives it over D-Bus (org.freedesktop.NetworkManager). Declared here
+  # (#1890); until then it arrived only through Nautilus -> localsearch, so
+  # dropping Nautilus would have dropped networking.
+  - gnome-build-meta.bst:core-deps/NetworkManager.bst
+  # NetworkManager (see docs/skills/bst.md § NetworkManager Is Present and
+  # Running) owns every physical interface
   # before systemd-networkd's own matching runs, leaving networkd's
   # aggregate online state permanently wrong. Masks systemd-networkd.service
   # and systemd-networkd-wait-online.service — see config/networkd-mask.bst

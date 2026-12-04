@@ -1,7 +1,7 @@
 # flatpak-preinstall: installs krytis's system Flatpak apps, each at most once
 # per system (per-app ledger, so additions reach existing installs, #1319).
 # The service retries on later boots if the network was unavailable.
-# Flatpak binary is already present transitively via xdg-desktop-portal.
+# Flatpak itself is declared in stacks/desktop.bst (#1890).
 # Closes #66.
 #
 # Also carries flatpak-cursor-path, a second oneshot that writes krytis's

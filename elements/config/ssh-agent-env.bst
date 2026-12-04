@@ -1,7 +1,8 @@
 # ssh-agent-env: vendored fish drop-in pointing SSH_AUTH_SOCK at
 # gcr-ssh-agent's socket.
 #
-# gcr-4 (gnome-build-meta.bst:sdk/gcr.bst, pulled in by desktop/noctalia.bst)
+# gcr-4 (gnome-build-meta.bst:sdk/gcr.bst, a runtime dep below since #1890;
+# before that it arrived only through desktop/krytis-prompter.bst and gvfs)
 # ships /usr/libexec/gcr-ssh-agent plus gcr-ssh-agent.socket/.service as user
 # units, listening on $XDG_RUNTIME_DIR/gcr/ssh. Nothing exported the variable,
 # so every shell fell back to no agent at all — oo7 replaced gnome-keyring and
@@ -14,6 +15,10 @@ kind: manual
 
 build-depends:
 - freedesktop-sdk.bst:public-stacks/runtime-gnu.bst
+
+# gcr-ssh-agent is what SSH_AUTH_SOCK points at (#1890).
+depends:
+- gnome-build-meta.bst:sdk/gcr.bst
 
 variables:
   strip-binaries: ''
