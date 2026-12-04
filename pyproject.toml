@@ -3,7 +3,7 @@ name = "krytis"
 version = "0.1.0"
 requires-python = ">=3.12"
 dependencies = [
-  "buildstream>=2.5.0",
+  "buildstream>=2.8.0",
   "buildstream-plugins>=2.5.0",
   "buildstream-plugins-community>=2.3.1",
   # click 8.3.0 breaks BST 2.5.x internal API — do not unpin without testing
