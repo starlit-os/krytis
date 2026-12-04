@@ -164,21 +164,51 @@ With a UKI, the kernel cmdline is **frozen inside the signed PE**. `bootc kargs`
 
 If users need runtime karg changes, signed UKI addons (`.addon.efi` in `loader/addons/` or `<uki>.efi.extra.d/`) are the mechanism (travier documents this). Out of scope for this epic but noted for future.
 
-### 2. Bootloader signing: install-time, no shim (#33)
+### 2. Bootloader signing and the boot chain: shim on every install (#33, #1822)
 
-**Decision:** Sign `systemd-boot` with `sbsign` during the `seal-uki` Containerfile step. No shim initially. (Since #1329 the signer is `systemd-sbsign` with `SOURCE_DATE_EPOCH` pinned, for reproducible signatures; see `docs/skills/secure-boot.md` § Sign with `systemd-sbsign` and a pinned `SOURCE_DATE_EPOCH`, not `sbsign` (#1329).)
+**Decision:** Sign `systemd-boot` during the seal step (`systemd-sbsign` with
+`SOURCE_DATE_EPOCH` pinned since #1329; see `docs/skills/secure-boot.md` § Sign with
+`systemd-sbsign` and a pinned `SOURCE_DATE_EPOCH`, not `sbsign` (#1329)), and boot it
+through Fedora's Microsoft-signed shim on every sealed install:
+shim → Krytis-signed systemd-boot (installed as `grubx64.efi`) → sealed UKI. This replaced
+the original "no shim" decision on 2026-11-30 (owner direction on #1364, scope in #1822).
 
-krytis's boot flow uses `bootc install --bootloader systemd`, which installs `systemd-boot` to the ESP at install time. Signing happens in the expanded `Containerfile` alongside the UKI build — `sbsign --key db.key --cert db.crt` on the `systemd-boot` binary, using the db key passed via a `--secret` mount. `bootc install` then installs the pre-signed copy.
+- **Why shim now.** Stock firmware trusts Microsoft's keys, so Secure Boot works without
+  firmware Setup Mode or replacing PK/KEK/db: the user confirms the Krytis key once in
+  MokManager. Dakota ships this end to end, and the #1364 VM run showed the chain works for
+  Krytis.
+- **One layout on every install**, fully enrolled machines included: shim verifies the loader
+  against firmware `db` as well as MokList, and the Microsoft UEFI CA that signs shim is in
+  our `db.auth` (#464), so both trust modes boot the same chain and the same `:sealed` image.
+- **Who maintains the ESP.** `bootc install --bootloader systemd` still writes systemd-boot to
+  `\EFI\systemd\` and `\EFI\BOOT\BOOTX64.EFI`; bootc never rewrites ESP loaders later.
+  `krytis-secure-boot-update.service` (`config/secure-boot-chain.bst`) installs the chain in
+  A/B slots under `\EFI\krytis\` plus `\EFI\BOOT\`, keeps the `StarlitOS Krytis` boot
+  entries, and migrates installs made before #1822. The live installer does the same at
+  install time (#1822 part 3), because factory firmware refuses a Krytis-signed systemd-boot
+  before any service could run. This is the "fights bootc's install-time model" cost the
+  original decision rejected; Dakota shows it is manageable.
+- **Costs accepted** (#1822 "Consequences"): Fedora's vendor certificate is trusted wherever
+  shim runs; the firmware must trust the Microsoft UEFI CA that signed this shim (some
+  Secured-core PCs disable the third-party CA); MOK enrollment changes PCR 7, so any future
+  TPM unlock needs a reseal; and revocation has two paths. Shim applies SBAT and `MokListX`
+  to what it loads, while firmware applies `dbx` to shim itself. On MOK machines `dbx`
+  updates come through fwupd/LVFS (Microsoft KEK); on fully enrolled machines through
+  `dbx-append` (#1060, Krytis KEK). `krytis-secure-boot status` reports which applies.
 
-**No shim:** The user's db key is enrolled directly via systemd-boot's native `loader/keys/` mechanism (see decision 3 below). shim is only needed for MOK fallback enrollment or firmware that only trusts Microsoft's keys. Add shim later only if those scenarios arise.
-
-**Rejected alternative:** Ship pre-signed `shim` + `systemd-boot` in the image at `/boot/EFI/` (fdsdk approach). Rejected because it fights bootc's install-time bootloader model, adds shim chainloading / `BOOT<ARCH>.EFI` remapping complexity, and complicates the upgrade flow.
+**Rejected alternative (2026-11-30):** merging keys in Setup Mode (#1364 option A). It keeps
+Krytis's PK but still needs Setup Mode and per-machine key sets; it's revisited only if a
+machine hits an OEM `db` or option-ROM loss that the MOK path can't serve.
 
 ### 3. Key enrollment: systemd-boot native (#309)
 
 See `docs/secure-boot-enrollment.md` for the real-hardware step-by-step.
 
-**Decision:** Use systemd-boot's native key enrollment via `loader/keys/` on the ESP, automated by bootc's `/usr/lib/bootc/install/secureboot-keys` mechanism.
+**Decision:** The default since #1822 is the MOK path (decision 2): `krytis-secure-boot enroll`
+queues the Krytis db certificate with `mokutil`, and the user confirms it once in MokManager.
+Full enrollment through systemd-boot's native `loader/keys/` stays as the advanced,
+"own your machine" path, unchanged, and is what the rest of this section describes.
+It's automated by bootc's `/usr/lib/bootc/install/secureboot-keys` mechanism.
 
 bootc documents this flow (`bootc install` man page, "Secure Boot Keys" section): place signed EFI signature lists (`.auth` files) at `/usr/lib/bootc/install/secureboot-keys/auto/` in the image. At `bootc install --bootloader systemd` time, bootc copies them to `ESP/loader/keys/auto/`. systemd-boot enrolls them at first boot.
 
@@ -188,7 +218,7 @@ bootc documents this flow (`bootc install` man page, "Secure Boot Keys" section)
 
 **`secure-boot-enroll` in `loader.conf`:** systemd-boot does **not** auto-enroll on real hardware by default. The default `secure-boot-enroll=if-safe` only auto-enrolls in recognized VMs. On real hardware, the user must manually select the key set in the boot menu, or enrollment is a silent no-op. Set `secure-boot-enroll manual` in `loader.conf` and document the firmware-setup-mode + boot-menu flow.
 
-**No `mokutil` or `sbctl` needed** in the image — build-time signing uses `sbsign`/`ukify` directly, and enrollment is handled by systemd-boot natively. Neither `mokutil` nor `sbctl` exists in the fdsdk junction.
+**`mokutil` ships since #1822**, from the junction (`gnome-build-meta.bst:freedesktop-sdk-extra.bst:components/mokutil.bst`), for the MOK path. `sbctl` is still not needed: build-time signing uses `systemd-sbsign`/`ukify`, and full enrollment is handled by systemd-boot natively.
 
 **`secure-boot-enroll manual` cannot be baked into `/usr`.** `loader.conf` lives on the ESP, which `bootc install` writes. `elements/config/secureboot-loader-conf.bst` ships a first-boot oneshot (`secure-boot-enroll.service`) that appends the line to `/boot/loader/loader.conf` instead — which is why the enrollment policy a guest reads back can post-date the firmware's own decision (trap T-4 in `docs/design/secure-boot-testing.md`). Since bootc v1.17.4 an image *can* ship an install-time `loader.conf` at `/usr/lib/bootc/install/systemd-boot/loader.conf`; whether krytis should is open (`docs/skills/secure-boot.md` § `secure-boot-enroll manual` works — but not on the first boot after install).
 
@@ -198,12 +228,16 @@ bootc documents this flow (`bootc install` man page, "Secure Boot Keys" section)
 
 | Alternative | Why rejected |
 |-------------|--------------|
-| `mokutil --import` | Not in fdsdk junction (would need new element). Interactive prompt at first boot. Not bootc-integrated. |
+| `mokutil --import` | Rejected for #309; adopted as the default path in #1822 (decision 2). It's in the junction after all (gnome-build-meta's freedesktop-sdk-extra), and the MokManager prompt is a one-time confirmation. |
 | `sbctl enroll-keys` | Not in fdsdk junction (would need new element). Manual command from running system. Not bootc-integrated. |
 
 #### Additive enrollment investigation (#1364)
 
-**Recommendation for the Design and Security Gates:** pursue merging in Setup
+**Superseded (2026-11-30):** the owner chose shim + MOK on every install with full
+enrollment kept as the advanced path (decision 2, #1822). The recommendation below is the
+investigation's record, kept as written.
+
+**Recommendation for the Design and Security Gates (2026-11-26):** pursue merging in Setup
 Mode (A), subject to the OEM firmware check in #536. Krytis retains its PK,
 sealed UKI, and existing key rotation and dbx append paths. Preserving OEM and
 Microsoft KEKs delegates authority to those holders to update db and dbx,

@@ -17,6 +17,14 @@
 # what the GUI installer writes on any machine with a TPM 2.0 (#1276) — see
 # mise/tasks/tpm-install-test.
 #
+# FISHERMAN_VIA_INSTALLER=1 (env, optional) reaches fisherman the way the GUI
+# installer does instead of `sudo /usr/local/bin/fisherman <recipe>`: the
+# installer Flatpak stages BOOTC_FISHERMAN_PATH on the host and runs it through
+# pkexec, recipe on stdin (scripts/iso-install-via-installer.py, #1822). A
+# screendump of the live session afterwards is saved as
+# /var/tmp/krytis-install-screen.ppm, to show the notification krytis-fisherman
+# sent.
+#
 # sshpass and socat are used when present and transparently substituted
 # when not — see scripts/e2e-lib.sh.
 
@@ -111,7 +119,31 @@ echo "Uploaded recipe — running fisherman (this takes several minutes)..."
 # never shipped — it looked for the deployment under ostree/{bootc/,}deploy,
 # found nothing in krytis's state/deploy layout, and printed a warning instead
 # of patching anything, on every single run.
-$SSH 'sudo /usr/local/bin/fisherman /tmp/krytis-recipe.json'
+if [ "${FISHERMAN_VIA_INSTALLER:-0}" = 1 ]; then
+    echo "Through the installer Flatpak's own staging and pkexec path (FISHERMAN_VIA_INSTALLER=1)..."
+    # The sandbox has its own /tmp: the driver goes in the home directory, which
+    # the installer's filesystems=host shares.
+    $SCP "${SCRIPT_DIR}/iso-install-via-installer.py" liveuser@127.0.0.1:iso-install-via-installer.py
+    $SSH 'export XDG_RUNTIME_DIR=/run/user/$(id -u) DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$(id -u)/bus
+          app=$(flatpak list --app --columns=application | grep -m1 "^org.bootcinstaller.Installer")
+          echo "In the sandbox, /run/host/etc/bootc-installer holds:"
+          flatpak run --command=ls "$app" -la /run/host/etc/bootc-installer/
+          flatpak run --command=python3 \
+              --env=BOOTC_FISHERMAN_PATH=/run/host/etc/bootc-installer/krytis-fisherman \
+              "$app" "$HOME/iso-install-via-installer.py" </tmp/krytis-recipe.json'
+    sleep 3
+    e2e_monitor "${MONITOR_LIVE}" "screendump /var/tmp/krytis-install-screen.ppm"
+    echo "Saved the live session's screen: /var/tmp/krytis-install-screen.ppm"
+else
+    $SSH 'sudo /usr/local/bin/fisherman /tmp/krytis-recipe.json'
+fi
+
+# /usr/local/bin/fisherman is krytis-fisherman: after the install it put the shim
+# chain on a sealed target, pointed NVRAM at it and queued the MOK (#1822, part 3).
+# Check what it left on the target ESP and in the live VM's NVRAM before anything
+# else touches either.
+$SCP "${SCRIPT_DIR}/iso-assert-secure-boot-install.sh" liveuser@127.0.0.1:/tmp/iso-assert-secure-boot-install.sh
+$SSH "sudo bash /tmp/iso-assert-secure-boot-install.sh ${DISK}"
 
 echo "Patching BLS entries to add serial console..."
 $SSH "sudo bash -c \"

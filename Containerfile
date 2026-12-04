@@ -89,10 +89,25 @@ COPY files/microsoft-uefi-certs/ /tmp/microsoft-uefi-certs/
 RUN --mount=type=secret,id=db_key --mount=type=secret,id=db_crt \
     --mount=type=secret,id=kek_key --mount=type=secret,id=kek_crt \
     --mount=type=secret,id=pk_key --mount=type=secret,id=pk_crt \
+    --mount=type=bind,source=scripts/sbat-check.py,target=/run/sbat-check.py \
     if [ "$SEAL_SECURE_BOOT" = "true" ]; then \
         set -ex && \
         [ "$(openssl pkey -in /run/secrets/db_key -pubout)" = "$(openssl x509 -in /run/secrets/db_crt -pubkey -noout)" ] || \
             { echo "FATAL: db_key does not match db_crt" >&2; exit 1; } && \
+        openssl x509 -in /run/secrets/db_crt -outform DER -out /tmp/db-check.der && \
+        { cmp /usr/lib/krytis/secure-boot/krytis-db.cer /tmp/db-check.der || { \
+            echo "FATAL: /usr/lib/krytis/secure-boot/krytis-db.cer (files/secure-boot/krytis-db.cer) is not" >&2; \
+            echo "       the certificate this image is signed with. MokManager would enroll a key that" >&2; \
+            echo "       verifies nothing. Regenerate it from files/boot-keys/db.crt (#1822)." >&2; \
+            exit 1; }; } && \
+        rm -f /tmp/db-check.der && \
+        openssl x509 -in /run/secrets/kek_crt -outform DER -out /tmp/kek-check.der && \
+        { cmp /usr/lib/krytis/secure-boot/krytis-kek.cer /tmp/kek-check.der || { \
+            echo "FATAL: /usr/lib/krytis/secure-boot/krytis-kek.cer (files/secure-boot/krytis-kek.cer) is not" >&2; \
+            echo "       the KEK this image's keys are enrolled with. krytis-secure-boot status would" >&2; \
+            echo "       misreport full enrollment. Regenerate it from files/boot-keys/KEK.crt (#1822)." >&2; \
+            exit 1; }; } && \
+        rm -f /tmp/kek-check.der && \
         mkdir -p /var/tmp /usr/lib/bootc/install/secureboot-keys/auto && \
         SOURCE_DATE_EPOCH=$(python3 -c 'import ssl, sys; print(int(ssl.cert_time_to_seconds(sys.argv[1])))' \
             "$(openssl x509 -in /run/secrets/db_crt -noout -startdate | cut -d= -f2)") && \
@@ -102,6 +117,7 @@ RUN --mount=type=secret,id=db_key --mount=type=secret,id=db_crt \
             --output /usr/lib/systemd/boot/efi/systemd-bootx64.efi.signed \
             /usr/lib/systemd/boot/efi/systemd-bootx64.efi && \
         sbverify --cert /run/secrets/db_crt /usr/lib/systemd/boot/efi/systemd-bootx64.efi.signed && \
+        python3 /run/sbat-check.py /usr/lib/systemd/boot/efi/systemd-bootx64.efi.signed systemd-boot && \
         mv /usr/lib/systemd/boot/efi/systemd-bootx64.efi.signed \
             /usr/lib/systemd/boot/efi/systemd-bootx64.efi && \
         GUID=$(cat /proc/sys/kernel/random/uuid) && \

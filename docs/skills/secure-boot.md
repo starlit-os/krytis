@@ -1446,8 +1446,7 @@ Two limits apply even when it works:
   place is equal or newer, and `--graceful` turns the skip into exit 0. A same-version
   re-sign never reaches an installed machine. That's acceptable because #447 decided
   krytis's keys never rotate, so a re-sign never has to propagate. The gate also stops a
-  rollback from downgrading the loader. SBAT bumps don't matter here: SBAT is enforced by
-  shim, and krytis's chain has no shim.
+  rollback from downgrading the loader. Since #1822 the ESP has a second owner, below.
 - **It only acts when `/EFI/systemd/` is non-empty.** That holds for bootc installs.
 
 **On a LUKS root it never ran, until `config/esp-automount.bst`.** The unit logged
@@ -1500,6 +1499,135 @@ The first version of this gate fell into exactly that and reported a false FAIL.
 Anything else that has to rewrite the loader, or check it, must still find the ESP
 from `LoaderDevicePartUUID` itself and not rely on `/boot` or `/efi` being mounted.
 `dbx-append`'s ESP scan already reads the ESP with mtools that way.
+
+**Two owners on the ESP since #1822** (systemd v262 `src/bootctl/bootctl-install.c`).
+`bootctl update` refreshes `\EFI\systemd\systemd-bootx64.efi`. It skips an existing
+`\EFI\BOOT\BOOTX64.EFI` it identifies as another loader (shim), but it enumerates sibling
+`.efi` files in `\EFI\BOOT\` and refreshes `\EFI\BOOT\grubx64.efi`, which identifies as
+systemd-boot; that's harmless, the content is the same signed file. Then
+`krytis-secure-boot-update.service` (`After=systemd-boot-update.service`) puts shim at
+`\EFI\BOOT\BOOTX64.EFI`, keeps the A/B slots `\EFI\krytis\{a,b}\` and the
+`StarlitOS Krytis` boot entries, and never touches `\EFI\systemd\`.
+`mise run esp-update-test` checks both owners after one boot.
+
+**How `update` keeps a bootable entry through a failure.** Two rules, both covered by
+`mise run secure-boot-chain-test`:
+- It creates the new `StarlitOS Krytis` and `(previous)` entries before deleting the old
+  ones. An `efibootmgr -c` that fails then leaves the old entries in place, so the
+  firmware still has a path to a loader.
+- If `BootCurrent` is this ESP's `StarlitOS Krytis (previous)` entry, the user picked the
+  older slot at the firmware menu, most likely because the newer one doesn't boot.
+  `update` keeps that running slot as `(previous)` and rewrites the other one. Choosing
+  the slot from the `StarlitOS Krytis` entry alone would overwrite the one slot known to
+  boot.
+
+## SBAT and shim updates (#1822)
+
+*Shipped with #1822 part 1, 2026-12-02. Shim is in the image but not yet on the ESP.*
+
+**What carries SBAT.** Checked with `pefile` on the built image (2026-12-01/02):
+
+| Binary | Records |
+|---|---|
+| `shimx64.efi`, `mmx64.efi` (Fedora 16.1-7) | `shim,4`, `shim.rh,3`, `shim.redhat,3`, `shim.fedora,3` |
+| `systemd-bootx64.efi` | `systemd-boot,1`, `systemd-boot.gnome-os,1` (systemd 262.2) |
+| `linuxx64.efi.stub` (so every UKI) | `systemd-stub,1`, `systemd-stub.gnome-os,1` |
+
+The systemd records come from gnome-build-meta's systemd build, not from krytis. A
+systemd or gnome-build-meta bump could drop or change them. `scripts/sbat-check.py` runs
+in both seal steps (`Containerfile` on the signed systemd-boot, `Containerfile.seal-uki`
+on the UKI). Following shim 16.1's parser (rhboot/shim `sbat.c`), it fails the seal
+unless:
+- the first record is the `sbat,1` header
+- every record has six non-empty fields (shim rejects an empty field in any column)
+- every generation is ASCII digits fitting a UINT16
+- the component record is present
+- the vendor record is present. That one is Krytis's own packaging rule, not a shim
+  requirement.
+
+It can't tell whether a generation is still at or above the `SbatLevel` a given machine
+enforces. That's revocation policy, which shim applies at boot.
+
+**Who enforces what.** Shim applies its SBAT policy (`SbatLevel`, rhboot/shim
+`SbatLevel_Variable.txt`) to what it loads. Firmware applies `dbx` to shim itself. An
+SBAT revocation of `systemd-boot` or `systemd-stub` generation 1 would need a systemd
+built with a higher generation, which only gnome-build-meta can provide. A revocation of
+`shim` generation 4 needs a newer Fedora shim.
+
+**How a shim bump is noticed.** `core/fedora-shim.bst` pins a Koji RPM by SHA-256. No
+`tarball-update` provider fits Koji, and a shim bump changes what Secure Boot trusts, so
+the element is `PINNED` in `mise/tasks/update-path-check`, and #1850 is where Bodhi
+releases and SBAT revocations are watched. Pin only Bodhi-pushed builds: Koji
+garbage-collects untagged ones.
+
+**The public db certificate lives in the repo** (`files/secure-boot/krytis-db.cer`,
+installed by `config/secure-boot-cert.bst`; owner decision, 2026-12-02). The sealed stage
+`cmp`s it against the signing certificate, so a rotation (#447) that forgets to
+regenerate it fails the seal rather than shipping a certificate MokManager would enroll
+uselessly. `Containerfile.seal-uki` gets its own `db_key`/`db_crt` secrets, so it also
+`sbverify`s the UKI against the image's `krytis-db.cer`: a phase-2 run given a different
+key than phase 1 fails there too (checked 2026-12-04 by sealing with a throwaway key:
+the first `sbverify` passed, the second failed the build).
+
+## The shim chain on a real install, and MokManager in a VM (#1822)
+
+*Found implementing #1822 part 2, 2026-12-02/03, shim 16.1-7, edk2 `OVMF_CODE_4M.secboot.fd`.*
+
+- **bootc doesn't name the UKI after the image.** A composefs install puts it at
+  `EFI/Linux/bootc/bootc_composefs-<digest>.efi`; `/boot/EFI/Linux/krytis.efi` exists only
+  inside the sealed image. A `ConditionPathExists=` on the image's name never matches, and
+  the unit is skipped without a word on the console. `krytis-secure-boot` treats a target
+  as sealed when every UKI under `EFI/Linux/` verifies, and its unit uses
+  `ConditionDirectoryNotEmpty=/boot/EFI/Linux`.
+- **`/boot` is an automount, so `findmnt --target /boot` names `systemd-1`.** List the
+  mountpoint's sources (`findmnt -nr -o SOURCE --mountpoint /boot`) after touching the
+  directory, and take the `/dev/` one.
+- **MokManager deletes `MokNew` from NVRAM the moment it starts** (`check_mok_request` in
+  `MokManager.c`), keeping it only in memory. A MokManager session that ends without
+  enrolling loses the request; only `MokAuth` is left, and the menu then offers
+  "Reset MOK" instead of "Enroll MOK". After the default 10-second countdown runs out,
+  MokManager continues the boot unenrolled. So `krytis-secure-boot enroll` runs
+  `mokutil --timeout -1` after `--import`, as Dakota's `dakota-secure-boot` does:
+  `draw_countdown()` returns at once for a negative timeout, and MokManager waits on its
+  menu.
+- **MokManager draws to the serial console too** (OVMF puts the serial terminal in ConOut
+  and ConIn), so `scripts/mokmanager.py` reads its screens as text. The password box
+  (`get_password` → `console_print_box_at`) doesn't come through as text.
+- **Answering MokManager in a VM resets the guest.** After a keypress (serial or the
+  emulated keyboard, with or without VGA, at every timing tried), the next screen starts
+  to draw and the guest requests a clean reset: QEMU `-d cpu_reset` logs a second CPU reset
+  and no triple fault, and `-no-reboot` exits. One early run got through to the
+  confirmation and couldn't be reproduced. Release OVMF writes nothing to the 0x402 debug
+  port, so the cause is open. `mise run shim-boot-test` therefore proves only that a queued
+  request reaches MokManager (`mok-prompt`), seeds the MOK with `virt-fw-vars --add-mok`
+  for the rest, and leaves the real enrollment to `--leg manual-mok`, for a person. A
+  person answering through VNC got through Enroll MOK → password → Reboot without a reset
+  (2026-12-03, `manual-mok: PASS`), so the reset is tied to how the automated driver
+  sends keys, not to MokManager under QEMU as such.
+- **`manual-mok` shows MokManager in a browser tab, not a QEMU window.** melog's QEMU is
+  built with only the `none` and `dbus` displays and no VNC server, so the leg runs the
+  same QEMU command inside the pinned `qemus/qemu` image with `-vnc …,websocket=5700` and
+  serves that image's noVNC on port 6080. QEMU's websocket server answers only on `/` and
+  returns 404 for any other path, while noVNC asks for `/websockify` by default. Without
+  `path=` (empty) in the `vnc.html` URL, noVNC sits in a connecting/reconnecting loop and
+  never reaches the VM. Check with `curl -i` and the four websocket upgrade headers against
+  `http://127.0.0.1:5700/` (101) and `/websockify` (404).
+- **A missing MOK is visible on serial:** shim prints `Verification failed: (0x1A)
+  Security Violation` after the countdown. That's the rejection evidence the negative
+  legs look for.
+- **`mokutil --list-new` prints nothing when no request is queued.** The image's mokutil
+  has a "%s is empty" string, but with no `MokNew` variable at all it printed an empty
+  line (2026-12-04, an unsealed install in the live VM). Grepping for "MokNew is empty"
+  therefore fails on exactly the case it means to pass. Use `krytis-secure-boot status`'s
+  `mok_pending` for "nothing queued", as `scripts/iso-assert-secure-boot-install.sh`
+  does.
+- **`esp-update-test --old-image` must be a signed tag.** The host's `policy.json` requires
+  a signature for `ghcr.io/starlit-os/krytis`, and tags from before image signing
+  (`26.08.202610111750-sealed`, `26.08.202611011748-sealed`) fail `podman pull` with "A
+  signature was required, but no signature exists". The default is
+  `26.08.202611090934-sealed` (systemd-boot 262.1, checked 2026-12-03), which pulls and is
+  older than 262.2. When the image's systemd-boot moves past it, pick a newer signed tag
+  whose `#### LoaderInfo` is still older than the image's.
 
 ## A sealed UKI's frozen cmdline breaks every installer that expects to inject kargs
 
