@@ -1544,7 +1544,10 @@ garbage-collects untagged ones.
 installed by `config/secure-boot-cert.bst`; owner decision, 2026-12-02). The sealed stage
 `cmp`s it against the signing certificate, so a rotation (#447) that forgets to
 regenerate it fails the seal rather than shipping a certificate MokManager would enroll
-uselessly.
+uselessly. `Containerfile.seal-uki` gets its own `db_key`/`db_crt` secrets, so it also
+`sbverify`s the UKI against the image's `krytis-db.cer`: a phase-2 run given a different
+key than phase 1 fails there too (checked 2026-12-04 by sealing with a throwaway key:
+the first `sbverify` passed, the second failed the build).
 
 ## A sealed UKI's frozen cmdline breaks every installer that expects to inject kargs
 

@@ -41,6 +41,12 @@
 # the embedded kernel by asking the signtool, and systemd-sbsign can't answer
 # (SystemdSbSign.verify raises NotImplementedError in systemd v262 ukify.py).
 # sbsign's answer was "sign it" for our unsigned vmlinuz, so this keeps that.
+#
+# The UKI is verified twice: against the signing certificate, and against the
+# krytis-db.cer the image ships (config/secure-boot-cert.bst), which is the
+# certificate krytis-secure-boot enrolls as the MOK. If the two ever differ,
+# sealing fails here instead of producing a UKI that shim refuses on every
+# machine that enrolled the shipped certificate (#1822).
 FROM localhost/krytis:sealed-base AS uki-builder
 ARG SEAL_SECURE_BOOT=false
 
@@ -59,6 +65,8 @@ RUN --mount=type=secret,id=db_key --mount=type=secret,id=db_crt \
             --sign-kernel \
             --output /out/krytis.efi && \
         sbverify --cert /run/secrets/db_crt /out/krytis.efi && \
+        openssl x509 -inform DER -in /target/usr/lib/krytis/secure-boot/krytis-db.cer -out /tmp/image-db.pem && \
+        sbverify --cert /tmp/image-db.pem /out/krytis.efi && \
         python3 /run/sbat-check.py /out/krytis.efi systemd-stub \
     ; fi
 
