@@ -1903,7 +1903,7 @@ Three things that bit while writing it, both worth knowing before adding a provi
   `CURRENT_TAG` extraction does the same.
 
 **Series-pinned elements need a constrained tracker, not the latest release.**
-`desktop/zig-0.16.bst` exists because falcond and seance are built on Zig 0.16 while
+`desktop/zig-0.16.bst` exists because falcond is built on Zig 0.16 while
 `desktop/zig.bst` follows ghostty (0.15.2 until ghostty 1.4.0 moved it to 0.17.0, #1435).
 Tracking "latest Zig" would silently move it to 0.17 and break falcond, so its provider is `zig-series` with the series as the locator. Any element that is
 pinned to a major/minor on purpose wants the same treatment — check *why* a version is pinned
@@ -2407,7 +2407,7 @@ the fetch claim. Use `source checkout`, which stages, as the check.
 **Krytis exposure** (re-run 2026-11-15; `grep -rlE 'kind: (patch|patch_queue)$' elements`
 against the `track` matrix in `.github/workflows/track-bst-sources.yml`). Seven tracked
 elements carry `kind: patch` sources. Since the 2026-10-21 run, `desktop/oo7.bst` dropped
-its patches and `desktop/seance.bst` joined the list:
+its patches and `desktop/seance.bst` joined the list (seance left the image in #1868):
 
 - `core/efitools.bst`: two patches and `track: master`, so every upstream commit is a
   candidate.
@@ -2415,7 +2415,7 @@ its patches and `desktop/seance.bst` joined the list:
   community-plugins, where every catalog-bot commit moves the ref. The most exposed.
 - `desktop/ananicy-cpp.bst`
 - `desktop/noctalia.bst`
-- `desktop/seance.bst`
+- `desktop/seance.bst` (removed in #1868)
 - `overrides/vim.bst`
 
 The same holds for patched elements that a task updates instead of `bst source track`:
@@ -3315,11 +3315,12 @@ Zig has no lockfile BST can consume and no BST source kind understands `build.zi
 Every Zig element therefore pins the whole dependency graph as one `kind: remote` source
 per tarball, staged into `zig-deps/`, and calls `zig fetch` on each in `build-commands` to
 populate a `ZIG_GLOBAL_CACHE_DIR` the offline sandbox builds against. `elements/desktop/`
-has three: `ghostty.bst`, `seance.bst` (both large), `falcond.bst` (small).
+has two: `ghostty.bst` (large) and `falcond.bst` (small). `seance.bst`, also large, was the
+third until seance left the image (#1868); the lessons below came from writing it.
 
 **The dep list is generated, never hand-written.** `mise/lib/zig_zon.py` holds the shared
-resolver; `mise/tasks/{ghostty,seance}-update` supply only the version/URL policy. Both
-take `-- --regenerate` to re-resolve at the currently pinned version, which is how you test
+resolver; `mise/tasks/ghostty-update` supplies only the version/URL policy. It
+takes `-- --regenerate` to re-resolve at the currently pinned version, which is how you test
 a resolver change without bumping anything.
 
 ### Four things the resolver has to get right
@@ -3343,9 +3344,9 @@ Each was a real failure while writing `seance.bst` (#956), and each is silent if
   dep it is an immediate 404.
 - **Check whether BST actually strips the source tarball.** `kind: tar`'s default
   `base-dir: '*'` only strips when exactly one top-level member matches. seance's release
-  tarball also contains a `./` entry, so nothing was stripped and the project landed one
+  tarball also contained a `./` entry, so nothing was stripped and the project landed one
   directory down — `zig fetch` failed with `no build.zig file found, in the current
-  directory or any parent directories`. Fix is an explicit `base-dir: 'seance-*'`, not a
+  directory or any parent directories`. Fix was an explicit `base-dir: 'seance-*'`, not a
   `cd` in every command. Symptom is identical to falcond's genuinely-nested layout, so check
   the tarball (`tar tzf … | awk -F/ '{print $1}' | sort -u`) before assuming which it is.
 
@@ -3357,7 +3358,7 @@ into `ghostty.bst` verbatim, and `build-changed` died at "Resolving elements" wi
 alias in `include/aliases.yml` (`hexops_files`), the matching prefix in
 `mise/lib/zig_zon.py`'s `URL_ALIASES`, and the one URL in the element (or rerun the
 updater with `-- --regenerate`). Before merging any Zig tracker PR,
-`grep -n 'url: https' elements/desktop/{ghostty,seance}.bst` should print nothing.
+`grep -n 'url: https' elements/desktop/ghostty.bst` should print nothing.
 Land the alias in its **own PR first**. `build-changed` skips the build for any diff that
 touches `include/aliases.yml` (it treats that as a project-wide input), so a tracker PR
 carrying both the alias and the version bump goes green without building the new version.
@@ -3394,7 +3395,7 @@ rather than assuming it still holds.
 instead 2.43.0` line with `-Dtarget=native-native-gnu.2.43`.** It is only a warning, and
 naming an explicit glibc version makes the target non-native — at which point Zig uses its
 own bundled libc headers and stops searching `/usr/include` at all. seance's build then
-dies in translate-c with `/usr/include/gtk-4.0/gdk/x11/gdkx.h:29:10: fatal error:
+died in translate-c with `/usr/include/gtk-4.0/gdk/x11/gdkx.h:29:10: fatal error:
 'X11/Xlib.h' not found`, because `x11.pc` carries no `-I` of its own and the header only
 ever came from the default system include path. The warning is the correct outcome: Zig
 picks the highest ABI it knows, and everything in the graph fits inside it.
@@ -3420,7 +3421,7 @@ its autotools run installs `libonig.so*`, `usr/bin/onig-config`, the headers, **
 `%{libdir}/pkgconfig/oniguruma.pc`.
 
 So an element needing system oniguruma depends on `freedesktop-sdk.bst:components/jq.bst`.
-seance does: `build.zig` links `freetype2`, `harfbuzz` and `oniguruma` itself with
+seance did, until it left the image (#1868): `build.zig` linked `freetype2`, `harfbuzz` and `oniguruma` itself with
 `use_pkg_config = .force`, because libghostty is consumed as a static archive built with
 system integration and those libraries are therefore not embedded in it. Without the dep
 the build dies late with `thread N panic: pkg-config failed for library oniguruma` — note
@@ -3431,34 +3432,16 @@ Generalises: when a library exists on the image but no element seems to own it, 
 SBOM rather than the element tree — `python3 -c "…" < /usr/manifest.json` over the
 `modules` list finds the real producer, including submodule-vendored ones.
 
-### seance: relocating libghostty resources to avoid a fatal overlap
+### A `linuxdeploy-plugin-gtk` AppImage always runs on XWayland
 
-seance vendors ghostty as a submodule and installs `share/ghostty/{shell-integration,themes}`
-plus a compiled `share/terminfo/` database — paths `desktop/ghostty.bst` and fdsdk's ncurses
-already own. `project.conf` makes overlaps fatal, so `oci/krytis/runtime.bst` fails to stage.
-
-Move them in `install-commands` rather than adding an `overlap-whitelist` entry:
-
-```yaml
-- |
-  mkdir -p "%{install-root}%{datadir}/seance"
-  mv "%{install-root}%{datadir}/ghostty" "%{install-root}%{datadir}/seance/ghostty"
-  mv "%{install-root}%{datadir}/terminfo" "%{install-root}%{datadir}/seance/terminfo"
-```
-
-This is upstream-supported, not a hack: `src/ghostty_bridge.zig` probes
-`share/seance/ghostty` *before* `share/ghostty` on every candidate prefix, and derives
-`TERMINFO` as its sibling — added for exactly this reason by the AUR package. A whitelist
-would have been wrong here: both copies are real and neither should win.
-
-### Why seance is built from source rather than shipped as its AppImage
-
-Upstream's AppImage is produced by `linuxdeploy-plugin-gtk`, whose AppRun hook contains an
-unconditional `export GDK_BACKEND=x11`. It overrides whatever the caller sets, so the
-AppImage always runs on XWayland — there is no environment-variable workaround from
-outside it. seance's own `build.zig` links both `x11` and `wayland-client`; a source build
-runs natively on Wayland. Verified on a live niri session (before #1567): the AppImage's window
-reported `xwayland-satellite`'s pid to `niri msg --json windows`, the source build reports its own
+Found while packaging seance (#956; seance left the image in #1868), which krytis built
+from source instead of shipping upstream's AppImage. That AppImage is produced by
+`linuxdeploy-plugin-gtk`, whose AppRun hook contains an unconditional
+`export GDK_BACKEND=x11`. It overrides whatever the caller sets, so the AppImage always
+runs on XWayland — there is no environment-variable workaround from outside it. seance's
+own `build.zig` linked both `x11` and `wayland-client`; a source build ran natively on
+Wayland. Verified on a live niri session (before #1567): the AppImage's window
+reported `xwayland-satellite`'s pid to `niri msg --json windows`, the source build reported its own
 with `app_id=com.seance.app`. Generalises to any `linuxdeploy-plugin-gtk` AppImage.
 
 ## Python Projects (`kind: pyproject`)
@@ -4683,7 +4666,7 @@ Even with mesa built `-Degl=enabled -Dgles2=enabled`, a plain `dependency('egl')
 
 **But the `.pc` files are recoverable, and that is now the standing fix.** `freedesktop-sdk.bst:components/mesa-headers.bst` regenerates `egl.pc`, `glesv2.pc` and `gl.pc` (plus the EGL/GLES2/KHR headers) at the *standard* `%{libdir}/pkgconfig`, so `dependency('egl')`/`dependency('glesv2')` resolve with no `PKG_CONFIG_PATH` trickery. `libEGL.so.1`/`libGLESv2.so.2` themselves still come from `components/libglvnd.bst`, already a runtime dep of `extensions/mesa/mesa.bst`. `desktop/wlroots.bst` build-depends on it to compile `-Drenderers=gles2,vulkan` (`e3edc13`, needed by `desktop/umbriel.bst`'s umbrielfx, a GLES2-only renderer that `#include`s `<wlr/render/egl.h>`); `desktop/cage.bst` and `desktop/noctalia-greeter.bst` carry it for the same reason, since wlroots' `.pc` then lists `egl`/`glesv2` in `Requires.private`. Under `-Drenderers=auto` and without mesa-headers, gles2 was silently skipped — no error, just a missing renderer.
 
-**It is not only a meson concern.** Zig's `linkSystemLibrary("egl", .{ .use_pkg_config = .force })` hits the same wall, and `elements/desktop/seance.bst` is the non-meson consumer: its `build.zig` aborts before any compilation unless `pkg-config --exists gl egl` succeeds. mesa-headers' split-rule is `devel: '/**'`, so `build-depends`-only adds nothing to the image. When the app links `-lGL`/`-lEGL` for real, also name `components/libglvnd.bst` in `depends:` — it ships the `libGL.so`/`libEGL.so` devel symlinks, and mesa-headers only *`runtime-depends`* on it, so a build-only dep's runtime deps never reach the image.
+**It is not only a meson concern.** Zig's `linkSystemLibrary("egl", .{ .use_pkg_config = .force })` hits the same wall, and `desktop/seance.bst` was the non-meson consumer until it left the image (#1868): its `build.zig` aborted before any compilation unless `pkg-config --exists gl egl` succeeds. mesa-headers' split-rule is `devel: '/**'`, so `build-depends`-only adds nothing to the image. When the app links `-lGL`/`-lEGL` for real, also name `components/libglvnd.bst` in `depends:` — it ships the `libGL.so`/`libEGL.so` devel symlinks, and mesa-headers only *`runtime-depends`* on it, so a build-only dep's runtime deps never reach the image.
 
 `libepoxy` (dlopen-based GL/EGL loading, no `.pc` needed at compile time) is the other way out, and it is what upstreams reach for when they write `dependency('egl', required: false)`. It is no longer the branch krytis takes: since mesa-headers landed, noctalia-greeter's optional `dependency('egl')`/`dependency('glesv2')` **succeed**, so the greeter compositor links `libEGL.so.1`/`libGLESv2.so.2` directly (both already ship via `extensions/mesa/mesa.bst` → `components/libglvnd.bst`). `desktop/noctalia-greeter.bst` still lists `components/libepoxy.bst` in `depends:`, but the epoxy fallback is not exercised — don't read that dependency as evidence the gap is unfixed.
 

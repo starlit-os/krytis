@@ -1,11 +1,11 @@
 kind: manual
 
 # /etc/xdg/xdg-terminals.list: pins the terminal xdg-terminal-exec runs
-# commands in to ghostty, and excludes seance from fallback selection.
+# commands in to ghostty.
 #
 # Without it, xdg-terminal-exec picks among every TerminalEmulator desktop
-# entry by its own fallback ordering -- which on krytis lands on seance, a
-# terminal that ignores `-e`. The file header carries the evidence; the
+# entry by its own fallback ordering -- which on krytis once landed on seance
+# (removed in #1868), a terminal that ignored `-e`. The file header carries the evidence; the
 # lesson is in docs/skills/desktop.md § TerminalEmulator is a category, not
 # a capability. krytis#1005.
 #

@@ -2,7 +2,7 @@ kind: manual
 
 # Zig 0.17.0, for ghostty (1.4.0 declares minimum_zig_version = "0.17.0").
 # Bumped by hand when ghostty-update warns that ghostty needs a newer Zig.
-# falcond and seance stay on desktop/zig-0.16.bst.
+# falcond stays on desktop/zig-0.16.bst.
 
 sources:
 - kind: tar

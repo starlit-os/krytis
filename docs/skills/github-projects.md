@@ -247,7 +247,8 @@ and krytis is `starlit-os`, the forks are `kitten-lily`. Recreate instead, as do
 **Moving an issue can make `mise run upstream-policy-check` report STALE.** The check counts
 upstream refs only in krytis docs and *open krytis* issue bodies. A ref cited only in the moved
 issue drops out of the scan. If krytis still has a stake upstream, cite the ref where that
-stake is tracked (here: no1msd/seance#21 in #1018's stage 3). Run the check after the move.
+stake is tracked (here: seance's upstream issue in #1018's stage 3, while krytis still carried
+seance; it left the image in #1868). Run the check after the move.
 
 ---
 

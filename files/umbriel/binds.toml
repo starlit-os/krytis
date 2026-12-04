@@ -22,7 +22,7 @@
 #     `scratchpad-toggle` and `scratchpad-focus-next` are left without a key;
 #     the other two scratchpad binds remain.
 #
-# Action syntax: `<action> <args...>`, space-separated -- "spawn seance",
+# Action syntax: `<action> <args...>`, space-separated -- "spawn ghostty",
 # "column-move-to-workspace 1". Upstream e8ab5b00 (2026-10-29) dropped the old
 # `<action>:<arg>` form outright, with no compatibility parse: a colon-form
 # action is now an unknown action name, the bind is skipped, and
@@ -32,12 +32,12 @@
 [keybinds]
 
 # ── Applications and session ─────────────────────────────────────────────────
-# niri: `Mod+Return hotkey-overlay-title=... { spawn "seance"; }`. Overrides
+# niri: `Mod+Return hotkey-overlay-title=... { spawn "ghostty"; }`. Overrides
 # upstream's `spawn kitty`. Only `action` is set so upstream's own repeat = false
-# merges through key-by-key. seance is the terminal a human opens; ghostty
-# stays the command-executing terminal via /etc/xdg/xdg-terminals.list
-# (krytis#1005).
-"Mod+Return" = { action = "spawn seance" }
+# merges through key-by-key. ghostty is both the terminal a human opens and the
+# command-executing one (/etc/xdg/xdg-terminals.list, krytis#1005); it replaced
+# seance here when seance left the image (#1868).
+"Mod+Return" = { action = "spawn ghostty" }
 # Luciole default trial (#1845); rollback restores `spawn nautilus`.
 "Mod+E" = "spawn luciole"
 

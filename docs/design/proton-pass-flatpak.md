@@ -113,7 +113,7 @@ Then run the verification below. If it passes, do the removal.
 
 ## Verification (no repo changes)
 
-Run this on a krytis machine with a real Umbriel session. Do every clipboard step. Paste into a Wayland-native text field such as seance or Zen's address bar.
+Run this on a krytis machine with a real Umbriel session. Do every clipboard step. Paste into a Wayland-native text field such as ghostty or Zen's address bar.
 
 1. **Baseline the native build.** Click-copy a username, a password and a TOTP code, and
    paste each with Ctrl+V and with middle-click. If native already fails somewhere, the
@@ -165,8 +165,9 @@ lists below came from a grep for `proton-pass`, `Proton Pass`, `me.proton.Pass` 
 - the `proton_me` alias in `include/aliases.yml`. The element is its only user; grep
   `mise/` again first.
 
-The element's other runtime deps stay in the image: `desktop/xdg-utils.bst` is in
-`stacks/desktop.bst`, seance uses libnotify, and noctalia uses libsecret. Diff
+The element's other runtime deps mostly stay in the image: `desktop/xdg-utils.bst` is in
+`stacks/desktop.bst` and noctalia uses libsecret. libnotify leaves with it: seance was its
+other user until #1868, and as of 2026-12-04 nothing else in the image depends on it. Diff
 `mise run bst -- show --deps run stacks/desktop-apps.bst` before and after to confirm
 nothing else leaves.
 

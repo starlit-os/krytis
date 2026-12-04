@@ -6,9 +6,9 @@ understands `build.zig.zon`. Every Zig element in this repo therefore carries on
 `zig fetch` on each of them in `build-commands` to populate a `ZIG_GLOBAL_CACHE_DIR`
 the offline BST sandbox can build against.
 
-Regenerating that list by hand is not viable — ghostty is 30+ deps and seance
-(which vendors ghostty as a submodule) is more. `mise/tasks/{ghostty,seance}-update`
-generate it from the release tarball instead, using the primitives here.
+Regenerating that list by hand is not viable — ghostty is 30+ deps.
+`mise/tasks/ghostty-update` generates it from the release tarball instead, using
+the primitives here.
 
 Not a mise task: `mise` only scans `mise/tasks/`, so this module is importable
 without becoming a runnable task. Tasks import it with:
@@ -241,7 +241,8 @@ def render_sources(source_tarball: tuple[str, str], entries: list[tuple[str, str
 
     `base_dir` is for tarballs BST will not auto-strip: the default `*` only
     fires when exactly one top-level member matches, and an archive that also
-    carries a `./` entry (seance's release tarball does) leaves the project one
+    carries a `./` entry (seance's release tarball did, before seance left the
+    image in #1868) leaves the project one
     directory down, where `zig fetch` and `zig build` cannot see build.zig.
     """
     lines = [

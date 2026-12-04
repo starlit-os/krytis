@@ -53,10 +53,6 @@ depends:
 
   # ── Terminal ────────────────────────────────────────────────────────────
   - desktop/ghostty.bst
-  # seance: GTK4 scrolling multiplexer for AI coding agents, terminal
-  # emulation via libghostty. Ships its ghostty resources under
-  # share/seance/ so it does not collide with ghostty.bst above.
-  - desktop/seance.bst
 
   # ── Virtual console (VT2-4) ─────────────────────────────────────────────
   # kmscon replaces fbcon with a KMS/DRM-rendered console on VT2-4, leaving
@@ -199,8 +195,8 @@ depends:
   # xdg-terminal-exec: XDG terminal execution spec — allows apps and the desktop
   # to open a terminal without hardcoding a specific emulator. Closes #171.
   - desktop/xdg-terminal-exec.bst
-  # xdg-terminals.list: pins the command-executing terminal to ghostty and
-  # excludes seance, which ignores `-e` (krytis#1005).
+  # xdg-terminals.list: pins the command-executing terminal to ghostty
+  # (krytis#1005).
   - config/xdg-terminals-list.bst
   # desktop-file-utils: provides update-desktop-database, which builds the
   # mimeinfo.cache that GIO reads to answer "which app handles this MIME type

@@ -1460,7 +1460,7 @@ following comes for free: `containers/podman#27779` lands on the
 `github.com/podman-container-tools/podman` row with no alias table. Two consequences.
 The policy doc is excluded from its own scan, or every row would justify itself
 through the citations in its Details section. And `--no-issues` turns off the STALE
-row check, because about a quarter of the upstreams (seance, umbriel, Flathub,
+row check, because about a quarter of the upstreams (umbriel, Flathub,
 rust-lang/rust) are cited only in open krytis issue bodies. It needs network and
 `gh` auth, so unlike `patch-inventory-check` it is not a `checks.yml` gate: run it
 when adding a carry or citing a new upstream issue.
@@ -1748,7 +1748,7 @@ does this today; the last one was `equibop-update`'s icon-drift probe, removed w
 native Equibop element in #1194.
 
 Python trackers don't get this from curl, so they reimplement it. `mise/lib/zig_zon.py`'s
-`download()` is used by `ghostty-update`/`seance-update` for the source tarball and every
+`download()` is used by `ghostty-update` for the source tarball and every
 dep in the transitive Zig closure, 30+ fetches per run. It retries the same transient set
 (HTTP 408/429/500/502/503/504, or a timeout), 3 times with a 10s delay, and reopens the
 destination `"wb"` on each attempt (#1023). A new Python tracker needs the same policy;
