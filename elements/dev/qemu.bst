@@ -35,6 +35,7 @@ build-depends:
 
 depends:
 - freedesktop-sdk.bst:components/dtc.bst             # meson subproject check, unconditional on target-list
+- freedesktop-sdk.bst:components/elfutils.bst        # libdw.so.1 is linked (#573)
 - freedesktop-sdk.bst:components/glib.bst
 - freedesktop-sdk.bst:components/libslirp.bst       # -netdev user (boot-test's SSH port-forward)
 - freedesktop-sdk.bst:components/liburing.bst

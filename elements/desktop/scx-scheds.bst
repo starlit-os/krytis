@@ -35,13 +35,12 @@ build-depends:
 
 depends:
 - freedesktop-sdk.bst:public-stacks/runtime-gnu.bst
-# Runtime link target for the vendored-built libbpf.so each binary
-# dynamically links against (libbpf-rs default feature is
-# vendored-libbpf, not static — see build-depends comment above).
-# Same upstream libbpf release (v1.7.0) as krytis's own
-# components/libbpf.bst, so the SONAME the linker recorded matches.
-# Pulls elfutils.bst/zlib.bst runtime .so transitively.
-- freedesktop-sdk.bst:components/libbpf.bst
+# libbpf-sys's vendored-libbpf feature links libbpf into each binary
+# statically: no scx_* binary names libbpf.so in DT_NEEDED. What they do
+# link is libbpf's own dependencies, libelf.so.1 and libz.so.1 (#573; this
+# element used to declare components/libbpf.bst to reach them).
+- freedesktop-sdk.bst:components/elfutils.bst
+- freedesktop-sdk.bst:components/zlib.bst
 
 variables:
   cargo-home: '%{build-root}/.cargo'

@@ -16,6 +16,8 @@ build-depends:
 depends:
 - freedesktop-sdk.bst:public-stacks/runtime-gnu.bst
 - freedesktop-sdk.bst:components/gtk3.bst
+# libasound.so.2 is in DT_NEEDED of the bundled libxul (#573).
+- freedesktop-sdk.bst:components/alsa-lib.bst
 
 variables:
   version: "1.25b"

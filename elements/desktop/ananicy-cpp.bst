@@ -53,10 +53,13 @@ build-depends:
 # sed (used by install-commands below) is not part of runtime-gnu.bst's closure —
 # gnome-build-meta's core-deps/systemd-base.bst takes the same explicit dependency.
 - freedesktop-sdk.bst:bootstrap/sed.bst
+# systemd.pc (unit directories) at configure time; nothing links the daemon.
+- freedesktop-sdk.bst:components/systemd.bst
 
 depends:
 - freedesktop-sdk.bst:public-stacks/runtime-gnu.bst
-- freedesktop-sdk.bst:components/systemd.bst
+# libsystemd.so.0 (#573: was components/systemd.bst, which ships no library).
+- freedesktop-sdk.bst:components/systemd-libs.bst
 - freedesktop-sdk.bst:components/fmtlib.bst
 - freedesktop-sdk.bst:bootstrap/pcre2.bst
 - desktop/spdlog.bst

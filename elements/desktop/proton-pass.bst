@@ -29,6 +29,8 @@ depends:
 - freedesktop-sdk.bst:components/alsa-lib.bst
 - freedesktop-sdk.bst:components/cups.bst
 - freedesktop-sdk.bst:components/dbus.bst
+# Not in DT_NEEDED: Chromium dlopens libudev.so.1 (strings on the binary),
+# which reaches the image through systemd.bst's systemd-libs edge (#573).
 - freedesktop-sdk.bst:components/systemd.bst
 # libgbm.so.1, also DT_NEEDED. fdsdk installs mesa under a non-standard prefix
 # (%{libdir}/GL/default/lib), so this dep alone does not make it loadable — what

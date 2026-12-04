@@ -1,0 +1,269 @@
+#!/usr/bin/env python3
+#MISE description="List declared runtime depends: of krytis elements that none of their ELFs link (candidates for #573)"
+#MISE depends=["generate-image-version"]
+#USAGE flag "--tag <tag>" default="localhost/krytis:latest" help="Image to scan (must already be built/loaded from this tree)"
+#USAGE flag "--all" help="Also list non-library deps and elements that ship no ELF (manual review only)"
+"""Find `depends:` entries that a krytis element's binaries never link (#573).
+
+Reading every pinned upstream build system by hand does not scale to 125
+elements. This compares what each element *declares* with what its ELFs
+*link*, so a human only has to look at the short list that disagrees.
+
+  Graph     `bst show` runtime deps of every element in the closure of
+            oci/krytis/stack.bst, and `bst artifact list-contents` of each, so
+            every shared library file in the image maps to the element that
+            ships it.
+  Image     DT_NEEDED of every ELF under /usr of the built image (inside
+            `podman unshare`, like mise/tasks/gtk3-audit).
+
+For each krytis-owned element E that ships at least one ELF, each declared
+runtime dependency D is one of:
+
+  linked     D ships a soname some ELF of E names in DT_NEEDED. Fine.
+  CANDIDATE  D ships shared libraries, and no ELF of E links any of them.
+             The edge is vestigial, or covers something static analysis
+             can't see (dlopen, a plugin directory, GI typelibs, a
+             subprocess). "would lose" lists the sonames E links that are
+             reached ONLY through D: declare those directly before dropping D,
+             or the image loses them (the toml++ trap in docs/skills/bst.md).
+  non-lib    D ships no shared library (data, executables, Python, config).
+             Not decidable from ELF links; shown with --all.
+
+Nothing here fails: it prints a list to triage. Confirmed edges are removed
+in ordinary PRs, each with its own build and boot-test, and a kept edge gets a
+comment in the element saying why (`# runtime: dlopen …`), so the next run of
+this task can be read against the comments.
+"""
+
+import json
+import os
+import re
+import subprocess
+import sys
+
+STACK = "oci/krytis/stack.bst"
+ANSI = re.compile(r"\x1b\[[0-9;]*m")
+SONAME_FILE = re.compile(r"^(lib|ld-linux).*\.so(\.\d+)*$")
+LIBDIR = re.compile(r"^usr/lib(64)?(/[^/]+-linux-gnu)?/")
+# Aggregates by design: their deps are what they ship, not what they link.
+SKIP_ELEMENT = re.compile(r"^(stacks/|oci/|plugins/|freedesktop-sdk\.bst$|gnome-build-meta\.bst$)")
+# Conventional base every element names; never a meaningful "unused" finding.
+SKIP_DEP = re.compile(r":public-stacks/")
+
+
+def bst(*args):
+    out = subprocess.run(["./mise/tasks/bst", *args], check=True,
+                         capture_output=True, text=True).stdout
+    return [ANSI.sub("", l) for l in out.splitlines()]
+
+
+def runtime_graph():
+    deps, cur = {}, None
+    for line in bst("show", "--deps", "all", "--format", "@@%{name}|%{runtime-deps}", STACK):
+        if line.startswith("@@"):
+            cur, line = line[2:].split("|", 1)
+            deps[cur] = []
+        if cur is not None and line.strip().startswith("- "):
+            deps[cur].append(line.strip()[2:].strip())
+    if STACK not in deps:
+        sys.exit(f"ERROR: bst show printed no record for {STACK}")
+    closure, todo = set(), [STACK]
+    while todo:
+        n = todo.pop()
+        if n not in closure:
+            closure.add(n)
+            todo.extend(deps.get(n, ()))
+    return deps, closure
+
+
+def short(name):
+    """`list-contents` headers drop junction prefixes: a:b:c/d.bst prints as c/d.bst."""
+    return name.rsplit(":", 1)[-1]
+
+
+def contents(elements):
+    """{element: [path, …]} from `bst artifact list-contents`.
+
+    Headers carry only the element's name inside its own project, so names that
+    collide once the junction prefix is gone (fdsdk's components/x.bst vs
+    gnome-build-meta's freedesktop-sdk-extra.bst:components/x.bst) are listed
+    one call each.
+    """
+    files, names = {}, sorted(elements)
+    count = {}
+    for n in names:
+        count[short(n)] = count.get(short(n), 0) + 1
+    batches = [n for n in names if count[short(n)] == 1]
+    calls = [batches[i:i + 100] for i in range(0, len(batches), 100)]
+    calls += [[n] for n in names if count[short(n)] > 1]
+    for call in calls:
+        full = {short(n): n for n in call}
+        cur = None
+        for line in bst("artifact", "list-contents", *call):
+            if line.startswith("  ") and line.rstrip().endswith(".bst:"):
+                cur = full.get(line.strip()[:-1])
+                if cur:
+                    files[cur] = []
+            elif line.startswith("\t") and cur:
+                files[cur].append(line.strip())
+    missing = set(names) - set(files)
+    if missing:
+        print(f"WARNING: {len(missing)} element(s) have no cached artifact; their libraries "
+              f"are invisible: {' '.join(sorted(missing)[:8])}{' …' if len(missing) > 8 else ''}")
+    return files
+
+
+def scan_mounted(root, wanted):
+    """{relpath: [needed sonames]} for the listed paths that are ELF files."""
+    elves = []
+    for rel in wanted:
+        p = os.path.join(root, rel)
+        try:
+            if os.path.islink(p) or not os.path.isfile(p):
+                continue
+            with open(p, "rb") as f:
+                if f.read(4) == b"\x7fELF":
+                    elves.append(p)
+        except OSError:
+            continue
+    needed = {}
+    for i in range(0, len(elves), 256):
+        batch = elves[i:i + 256]
+        out = subprocess.run(["readelf", "-d", "-W", *batch], capture_output=True, text=True).stdout
+        cur = batch[0] if len(batch) == 1 else None
+        if cur:
+            needed[os.path.relpath(cur, root)] = []
+        for line in out.splitlines():
+            if line.startswith("File: "):
+                cur = line[6:]
+                needed[os.path.relpath(cur, root)] = []
+            elif "(NEEDED)" in line and cur:
+                needed[os.path.relpath(cur, root)].append(line.rsplit("[", 1)[-1].rstrip("]"))
+    return needed
+
+
+def scan_image(tag, wanted):
+    root = subprocess.run(["podman", "image", "mount", tag], check=True,
+                          capture_output=True, text=True).stdout.strip()
+    try:
+        return scan_mounted(root, wanted)
+    finally:
+        subprocess.run(["podman", "image", "unmount", tag], capture_output=True)
+
+
+def image_needed(tag, wanted):
+    if os.geteuid() == 0:
+        return scan_image(tag, wanted)
+    env = dict(os.environ, VESTIGIAL_DEPS_SCAN=tag)
+    out = subprocess.run(["podman", "unshare", sys.executable, os.path.abspath(__file__)],
+                         input=json.dumps(sorted(wanted)), check=True,
+                         capture_output=True, text=True, env=env).stdout
+    return json.loads(out)
+
+
+def closure_of(root, deps, drop=None):
+    seen, todo = set(), [d for d in deps.get(root, ()) if d != drop]
+    while todo:
+        n = todo.pop()
+        if n not in seen:
+            seen.add(n)
+            todo.extend(deps.get(n, ()))
+    return seen
+
+
+def main():
+    if "VESTIGIAL_DEPS_SCAN" in os.environ:
+        json.dump(scan_image(os.environ["VESTIGIAL_DEPS_SCAN"], json.load(sys.stdin)), sys.stdout)
+        return
+
+    os.chdir(subprocess.run(["git", "rev-parse", "--show-toplevel"], check=True,
+                            capture_output=True, text=True).stdout.strip())
+    tag = os.environ.get("usage_tag") or "localhost/krytis:latest"
+    show_all = os.environ.get("usage_all") == "true"
+
+    print(f"==> Graph: runtime closure of {STACK}")
+    deps, closure = runtime_graph()
+    files = contents(closure)
+    provides = {}  # soname -> {element}
+    libs_of = {}   # element -> {soname}
+    shipped = {}   # element -> {basename of every .so it ships, any directory}
+    for el, paths in files.items():
+        for p in paths:
+            base = p.rsplit("/", 1)[-1]
+            if "/debug/" not in p and SONAME_FILE.match(base):
+                shipped.setdefault(el, set()).add(base)
+            if LIBDIR.match(p) and "/debug/" not in p and SONAME_FILE.match(base):
+                provides.setdefault(base, set()).add(el)
+                libs_of.setdefault(el, set()).add(base)
+
+    def effective_libs(d, seen=None):
+        """Libraries d ships, looking through elements that ship nothing themselves
+        (fdsdk's components/xz.bst is an empty wrapper around bootstrap/xz.bst)."""
+        seen = seen if seen is not None else set()
+        if d in seen:
+            return set()
+        seen.add(d)
+        if files.get(d) or d not in files:
+            return libs_of.get(d, set())
+        return set().union(*(effective_libs(x, seen) for x in deps.get(d, ())))
+
+    ours = sorted(e for e in closure if ":" not in e and not SKIP_ELEMENT.match(e))
+    wanted = {p for e in ours for p in files.get(e, ()) if "/debug/" not in p}
+    print(f"==> Image: DT_NEEDED of {len(ours)} krytis elements' files in {tag}")
+    needed_by_path = image_needed(tag, wanted)
+
+    candidates = 0
+    no_elf = []
+    for e in ours:
+        elves = [p for p in files.get(e, ()) if p in needed_by_path]
+        if not elves:
+            no_elf.append(e)
+            continue
+        needed = {s for p in elves for s in needed_by_path[p]}
+        own = libs_of.get(e, set())
+        rows = []
+        reach = closure_of(e, deps) | {e}
+        unreached = sorted(s for s in needed - own if provides.get(s) and not provides[s] & reach)
+        # A soname nothing in the closure ships, in a library directory or anywhere
+        # else (bundled private libraries such as zen-browser's count as the
+        # element's own): either a missing library or a provider whose artifact
+        # isn't cached, so report it rather than drop it.
+        anywhere = set().union(*shipped.values()) if shipped else set()
+        unprovided = sorted(s for s in needed - shipped.get(e, set())
+                            if not provides.get(s) and s not in anywhere)
+        for d in deps.get(e, ()):
+            if SKIP_DEP.search(d):
+                continue
+            dlibs = effective_libs(d)
+            if dlibs & needed:
+                continue
+            if not dlibs:
+                if show_all:
+                    rows.append(f"    non-lib    {d}")
+                continue
+            without = closure_of(e, deps, drop=d) | {e}
+            lose = sorted(s for s in needed - own - set(unreached)
+                          if provides.get(s) and not provides[s] & without)
+            rows.append(f"    CANDIDATE  {d}" + (f"\n               would lose: {' '.join(lose)}" if lose else ""))
+            candidates += 1
+        if unprovided:
+            rows.append(f"    UNPROVIDED {' '.join(unprovided)}\n"
+                        "               linked, but no element in the closure ships it")
+        if unreached:
+            rows.append(f"    UNDECLARED {' '.join(unreached)}\n"
+                        "               linked, but no runtime dep of this element reaches a provider")
+        if rows:
+            print(f"  {e} ({len(elves)} ELF)")
+            print("\n".join(rows))
+
+    if show_all and no_elf:
+        print(f"==> {len(no_elf)} element(s) ship no ELF; their deps need a manual read:")
+        for e in no_elf:
+            if [d for d in deps.get(e, ()) if not SKIP_DEP.search(d)]:
+                print(f"    {e}")
+    print(f"==> {candidates} candidate edge(s). Check each for dlopen, plugins, typelibs and "
+          "subprocesses before removing it (docs/skills/bst.md § Vestigial runtime depends).")
+
+
+if __name__ == "__main__":
+    main()

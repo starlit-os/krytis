@@ -54,6 +54,10 @@ depends:
 - freedesktop-sdk.bst:components/wayland.bst
 - freedesktop-sdk.bst:components/wayland-protocols.bst
 - freedesktop-sdk.bst:components/libinput.bst
+# libxkbcommon.so.0 is linked, so `depends` as well as `build-depends` (#573).
+# xcb-util-image and xcb-util-keysyms were dropped then: wlroots 0.20's
+# xwayland/meson.build asks for neither.
+- freedesktop-sdk.bst:components/libxkbcommon.bst
 - freedesktop-sdk.bst:components/libseat.bst
 - freedesktop-sdk.bst:components/libdrm.bst
 - freedesktop-sdk.bst:components/pixman.bst
@@ -66,8 +70,6 @@ depends:
 - freedesktop-sdk.bst:components/libdisplay-info.bst
 - freedesktop-sdk.bst:components/xorg-lib-xcb.bst
 - freedesktop-sdk.bst:components/xcb-util-wm.bst
-- freedesktop-sdk.bst:components/xcb-util-image.bst
-- freedesktop-sdk.bst:components/xcb-util-keysyms.bst
 - freedesktop-sdk.bst:components/xcb-util-renderutil.bst
 - freedesktop-sdk.bst:extensions/mesa/mesa.bst
 - freedesktop-sdk.bst:components/vulkan-icd-loader.bst

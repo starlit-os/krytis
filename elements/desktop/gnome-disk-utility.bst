@@ -66,6 +66,9 @@ build-depends:
 - freedesktop-sdk.bst:components/desktop-file-utils.bst
 - freedesktop-sdk.bst:components/docbook-xsl.bst
 - freedesktop-sdk.bst:components/libxslt.bst
+# meson.build asks for libnotify at top level (see the header), but with the
+# notification plug-in off nothing links it, so it is build-only (#573).
+- gnome-build-meta.bst:sdk/libnotify.bst
 
 depends:
 - gnome-build-meta.bst:core-deps/libcanberra.bst
@@ -75,7 +78,6 @@ depends:
 - gnome-build-meta.bst:sdk/adwaita-icon-theme.bst
 - gnome-build-meta.bst:sdk/glib.bst
 - gnome-build-meta.bst:sdk/gtk+-3.bst
-- gnome-build-meta.bst:sdk/libnotify.bst
 - gnome-build-meta.bst:sdk/libsecret.bst
 - freedesktop-sdk.bst:components/pwquality.bst
 - freedesktop-sdk.bst:public-stacks/runtime-minimal.bst

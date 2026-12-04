@@ -1169,6 +1169,57 @@ Rootless `podman image mount` only works inside `podman unshare`. Re-exec only t
 there (the task sets `GTK3_AUDIT_SCAN` and parses its JSON) and keep `bst` outside, so
 BuildStream never runs as namespace-root against your user-owned cache.
 
+### Vestigial runtime depends
+
+*Source: `mise/tasks/vestigial-deps` (#573, 2026-12-03).*
+
+`mise run vestigial-deps [--tag] [--all]` compares each krytis element's declared
+runtime `depends:` with the DT_NEEDED of the ELFs it installs, so a human reads a short
+candidate list instead of 125 upstream build systems. It reuses the two halves above
+(graph from `bst show`, `readelf` in `podman unshare`) and adds a third: `bst artifact
+list-contents` of every element in the closure, which maps each `lib*.so*` file to the
+element that ships it. Each line it prints is one of:
+
+- **CANDIDATE**: the dep ships libraries and no ELF of the element links any of them.
+  `would lose:` lists sonames the element links that only that dep reaches; declare
+  those before removing it, or the image loses them (#573's `noctalia` → `sdk/gtk.bst`
+  edge was the only path to `libsndfile.so.1`).
+- **UNDECLARED**: a linked soname that no runtime dep reaches at all. The element
+  works only because something else ships the library, usually a library that sits in
+  `build-depends` only (`core/openssh.bst` and `core/pam-u2f.bst` linked libfido2,
+  libpam and libcrypto with all three build-only until #573).
+- **UNPROVIDED**: a linked soname that no element in the closure ships anywhere (a
+  `.so` bundled inside the element itself, like zen-browser's, counts as its own). Either
+  the library is missing from the image or its provider's artifact isn't cached; the
+  `WARNING` line at the top lists uncached elements. None on 2026-12-03.
+
+What the first run (2026-12-03, 37 candidates) taught about reading it:
+
+- **Most candidates are real but deliberate.** dlopen (`desktop/proton-pass.bst`'s
+  libsecret/libnotify), a subprocess (`core/bootc.bst` → util-linux, composefs, podman,
+  skopeo), an interpreter (`deps/i2c-tools.bst` → perl, `deps/python3-evdev.bst` →
+  python3), a driver its loader dlopens (`desktop/mesa-all-codecs.bst` → libva,
+  libvdpau, opencl, vulkan-icd-loader), or a fdsdk gap the dep covers (systemd-libs for
+  libfido2, § libfido2 libudev runtime dependency). Keep those, and say why in a comment on
+  the line, so the next run reads against the comment.
+- **Verbatim mirrors are out of scope** (`overrides/*.bst`, `desktop/mesa-all-codecs.bst`):
+  their deps must match the element they copy, or the drift check fails and, for mesa,
+  the remote-cache reuse goes.
+- **`components/systemd.bst` ships no library.** `libsystemd.so.0` and `libudev.so.1` are
+  in `components/systemd-libs.bst`; an element that links them and declares `systemd.bst`
+  only reaches them through the daemon's own runtime edge. Put `systemd.bst` in
+  `build-depends` when configure needs `systemd.pc`, and `systemd-libs.bst` in `depends`.
+- **A fdsdk element can ship nothing itself.** `components/xz.bst` and
+  `components/tomlplusplus.bst` have empty artifacts and pass their library through a
+  runtime edge (`bootstrap/xz.bst`). The task looks through empty elements; a hand check
+  with `list-contents` must too.
+- **`list-contents` headers drop the junction prefix** (`gnome-build-meta.bst:sdk/pango.bst`
+  prints as `sdk/pango.bst:`), so names that collide without it have to be listed one per
+  call.
+- **Vendored static libraries look like unused deps.** scx-scheds' Rust crates link libbpf
+  statically, so its `components/libbpf.bst` edge only supplied libelf and zlib, which
+  the binaries do link. Declare those instead (#573).
+
 ## Adding a Package
 
 1. Create `elements/desktop/<name>.bst` (or `elements/deps/`, `elements/config/`, etc. depending on what it is — copy a similar existing element)
@@ -3123,10 +3174,11 @@ build-depends:
 - freedesktop-sdk.bst:components/libfido2.bst
 
 depends:
+- freedesktop-sdk.bst:components/libfido2.bst     # linked, so runtime too
 - freedesktop-sdk.bst:components/systemd-libs.bst # libfido2 ≥1.10 hard libudev dep
 ```
 
-This is the same pattern `elements/core/openssh.bst` uses (line 12: `components/systemd-libs.bst # libfido2 depends on udev`) — note it is the krytis mirror that carries the dep, since `components/openssh.bst` is overridden to `core/openssh.bst`. It applies to any element that links against libfido2 — `core/pam-u2f.bst`, security key middleware, etc.
+`elements/core/openssh.bst` and `elements/core/pam-u2f.bst` both carry it. Note it is the krytis mirror that carries the dep, since `components/openssh.bst` is overridden to `core/openssh.bst`. Both also link libfido2, libpam and libcrypto themselves, so those go in `depends:` as well as `build-depends:` (they were build-only until #573; § Vestigial runtime depends).
 
 ### Common mistakes
 
