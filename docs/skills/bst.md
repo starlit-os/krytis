@@ -1016,8 +1016,11 @@ OneDrive (#1865), override both `sdk-deps/gvfs.bst` and `core/gvfs-daemon.bst`.
 The Meson mirror removes the two build dependencies and disables both features.
 The daemon mirror drops their explicit runtime dependencies and preserves the
 client split and license overlap rules. The upstream client filter follows the
-Meson override automatically. Both recipes have rows in `gtk3-mirror-check`;
-compare the runtime closure at `oci/krytis/stack.bst`, which is staged into the image.
+Meson override automatically. Both recipes have rows in `gtk3-mirror-check`.
+Retire the build mirror once upstream disables both features and removes both
+build dependencies. Partial adoption is drift. The daemon filter has its own
+runtime-dependency check. Compare the runtime closure at `oci/krytis/stack.bst`,
+which is staged into the image.
 
 ### Overriding a gnome-build-meta-namespace element
 

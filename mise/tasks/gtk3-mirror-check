@@ -23,9 +23,9 @@ elements/<junction>.bst and compared against the mirror:
                == the mirror's tokens;
   4. the rest  kind, config and public must be identical.
 
-Exit condition, checked first: if upstream already lacks the removed dependencies or
-already sets the option, the mirror has no reason to exist. The task fails
-with "delete this mirror".
+Exit conditions are checked first. The GVfs build needs both the dependency
+removal and the explicit feature options. The daemon filter only has dependency
+changes. GTK3 mirrors retain their existing dependency-or-option rule.
 
 Not checked: the project-scope variables each mirror pins (meson-global,
 project_licensedir, fdsdk's LTOJOBS). They come from the junction's
@@ -52,11 +52,11 @@ import urllib.request
 import yaml
 
 # mirror | junction | upstream path | removed dep lines | added option tokens |
-# added `depends` lines (what the removed GTK3 dep was carrying in undeclared)
+# added `depends` lines | require both dependency removal and feature options to retire
 MIRRORS = [
     ("elements/overrides/gvfs.bst", "gnome-build-meta",
      "elements/sdk-deps/gvfs.bst", ["core-deps/gnome-online-accounts.bst", "core-deps/msgraph.bst"],
-     ["-Dgoa=false", "-Donedrive=false"], []),
+     ["-Dgoa=false", "-Donedrive=false"], [], True),
     ("elements/overrides/gvfs-daemon.bst", "gnome-build-meta",
      "elements/core/gvfs-daemon.bst", ["core-deps/gnome-online-accounts.bst", "core-deps/msgraph.bst"], [], []),
     ("elements/overrides/libportal.bst", "gnome-build-meta",
@@ -158,7 +158,7 @@ def sources(element):
     return [{k: s.get(k) for k in SOURCE_KEYS if k in s} for s in element.get("sources") or []]
 
 
-def check(mirror_path, junction, upstream_path, removed, added, added_deps, sha):
+def check(mirror_path, junction, upstream_path, removed, added, added_deps, require_both=False, *, sha):
     j = JUNCTIONS[junction]
     url = j["raw"].format(sha=sha, path=upstream_path)
     upstream = yaml.safe_load(fetch(url))
@@ -168,11 +168,23 @@ def check(mirror_path, junction, upstream_path, removed, added, added_deps, sha)
     # Exit condition first: a mirror whose reason is gone is the most useful
     # thing this task can report.
     upstream_deps = set().union(*(deps(upstream, k) for k in DEP_KEYS))
-    options_already_set = added and all(t in tokens(upstream) for t in added)
-    if upstream_deps.isdisjoint(removed) or options_already_set:
-        return [f"upstream {junction}:{upstream_path} no longer depends on "
-                f"{', '.join(removed)} or already sets {' '.join(added)}: "
-                f"delete this mirror and its overrides entry"], True
+    remaining_deps = upstream_deps.intersection(removed)
+    upstream_options = set(tokens(upstream)).intersection(added)
+    options_already_set = bool(added) and upstream_options == set(added)
+    if require_both:
+        if not remaining_deps and options_already_set:
+            return [f"upstream {junction}:{upstream_path} removed {', '.join(removed)} "
+                    f"and sets {' '.join(added)}: delete this mirror and its overrides entry"], True
+        if remaining_deps != set(removed) or upstream_options:
+            problems.append(
+                "upstream partially adopted the feature removal: "
+                f"remaining dependencies {sorted(remaining_deps)}, "
+                f"disabled options {sorted(upstream_options)}"
+            )
+    elif not remaining_deps or options_already_set:
+        reason = f"removed {', '.join(removed)}" if not remaining_deps else f"sets {' '.join(added)}"
+        return [f"upstream {junction}:{upstream_path} {reason}: "
+                "delete this mirror and its overrides entry"], True
 
     if sources(upstream) != sources(mirror):
         problems.append(f"source drift:\n      upstream {sources(upstream)}\n"
@@ -219,13 +231,12 @@ def check(mirror_path, junction, upstream_path, removed, added, added_deps, sha)
 def main():
     shas = {j: junction_sha(j) for j in JUNCTIONS}
     failed = False
-    for mirror_path, junction, upstream_path, removed, added, added_deps in MIRRORS:
+    for mirror_path, junction, upstream_path, *rules in MIRRORS:
         if not (ROOT / mirror_path).exists():
             print(f"==> {mirror_path}: missing from the tree but still in MIRRORS")
             failed = True
             continue
-        problems, retire = check(mirror_path, junction, upstream_path, removed, added, added_deps,
-                                  shas[junction])
+        problems, retire = check(mirror_path, junction, upstream_path, *rules, sha=shas[junction])
         label = f"{mirror_path} vs {junction}@{shas[junction][:12]}:{upstream_path}"
         if not problems:
             print(f"==> ok    {label}")
