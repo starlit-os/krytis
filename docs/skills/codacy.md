@@ -35,15 +35,34 @@ analysis. On #1916 (2026-12-05), its second pass found three more HIGH and MEDIU
 the fixes for its first pass. A fix pushed without a re-review is only checked by the
 person who wrote it.
 
-**Rule:** after pushing fixes for a pass that raised anything above minor (any `HIGH RISK`
-or `MEDIUM RISK` comment), request another pass:
+**Rule:** request another pass only after fixing a `HIGH RISK` comment, and at most twice per
+PR:
 
 ```bash
 mise run codacy-review <pr>
 ```
 
-Repeat until a pass raises nothing above minor. Then resolve the threads you fixed. A pass
-that raised only minor points doesn't need a re-review.
+- **`HIGH RISK`:** fix it, then request a pass. One re-requested pass covers every HIGH
+  fixed since the last one. A HIGH you disprove with evidence needs no pass: reply and
+  resolve it.
+- **`MEDIUM RISK` and below:** fix it or reply, then resolve the thread. That alone doesn't
+  call for another pass.
+- **After two re-requested passes,** stop asking. Triage what's left: fix what is real and
+  cheap, reply with evidence where the reviewer is wrong or the case is already guarded, and
+  file a follow-up issue for anything structural. Link the issue in the reply. Then resolve
+  the threads and merge on the usual gates. A real bug that breaks something or loses data
+  still blocks the merge: fix it, or get the owner to accept it, whatever the pass count.
+  Only gaps that are guarded, narrow, or need a redesign go to follow-ups.
+- **Stop sooner** when a pass only finds narrower edge cases of a mechanism the earlier passes
+  already covered. That pattern doesn't converge; a follow-up issue does.
+
+Why the cap: each pass reads the new fixes and finds the next edge case in them. #1916 took
+eight passes and was split, and the lock it split out (#1925) took five more. Some findings
+were wrong (a symlink check it called missing was already there and tested) or were
+already guarded (a retag the ID check catches). The real gaps left by pass five went to
+#1929 and #1930. The cap does give up some coverage: on #1925 a deadlock between two machines
+only came up in pass four. Ask the owner before going past two passes, for example on a PR
+that changes locking or concurrency.
 
 The task calls `triggerPullRequestAiReview` (`POST /api/v3/analysis/organizations/gh/starlit-os/repositories/krytis/pull-requests/<n>/ai-reviewer/trigger`)
 through the CLI's own bundled API client and auth: `CODACY_API_TOKEN`, or the token from
