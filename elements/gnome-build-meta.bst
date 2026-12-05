@@ -4,7 +4,7 @@ sources:
 - kind: git_repo
   url: gnome:gnome-build-meta.git
   track: gnome-51
-  ref: 51.1-66-gdb69d872ba90a7bb96b53bbcc8a88ea8e9c6c9f0
+  ref: 51.1-69-gec1fa27342c4f5ae018fe2f06b20d6756ff98a13
 
 config:
   options:
