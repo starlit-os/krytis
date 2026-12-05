@@ -161,14 +161,14 @@ adds: "Never ignore a failed `zig fetch`."
 Krytis confirmed the same cause independently: it was the "changing false hash mismatches"
 blocker on the ghostty 1.4 port, which `elements/desktop/ghostty.bst` now normalizes (see
 "Ghostty 1.4 / Zig 0.17 transition" below). `zig.bst` is 0.17.0 for ghostty.
-`seance.bst` and `falcond.bst` build on `zig-0.16.bst` and fetch tarballs directly, and the
-tarball form isn't broken there. Two things follow:
+`falcond.bst` builds on `zig-0.16.bst` and fetches tarballs directly (as `seance.bst` did
+until #1868), and the tarball form isn't broken there. Two things follow:
 
 - **On Zig 0.17, a hash mismatch on a dep that fetched cleanly is this, not a bad pin.**
   Move the element to ghostty's fetch-then-normalize loop rather than rewriting zon hashes.
 - **On Zig 0.16, don't use `|| true` / `|| echo WARNING` in fetch loops.** A dep that
   failed there resurfaces much later as a network-fetch or hash error inside `zig build`,
-  far from the cause. `seance.bst` fails fast, and says why in its Stage 2 comment.
+  far from the cause. Fail fast (`seance.bst` did, until #1868 removed it).
   `ghostty.bst` warns on purpose: some of its staged tarballs are lazy deps for other
   targets, with pre-0.14 manifests that Zig 0.17 rejects. Under `zig build --system`, a
   package the build does need still fails and names the missing hash.
@@ -274,7 +274,7 @@ error: unable to discover remote git server capabilities: NameServerFailure
 
 **Ghostty 1.4 / Zig 0.17 transition (#1452, 2026-11-01):** ghostty skipped
 0.16 and declares `minimum_zig_version = "0.17.0"`. `zig.bst` therefore moved
-straight to 0.17.0, while `zig-0.16.bst` stays for falcond and seance.
+straight to 0.17.0, while `zig-0.16.bst` stays for falcond (and seance, until #1868).
 Ghostty's old `place_git_dep` stage and `allow-shlib-undefined.patch` were
 dropped.
 
@@ -338,7 +338,7 @@ tracker PR for a Zig-bumping ghostty release still needs the Zig element and
 build-mode hand edit.
 
 **Current state (2026-11-01):** `zig.bst` = 0.17.0 (ghostty 1.4.0);
-`zig-0.16.bst` = 0.16.0 (falcond, seance).
+`zig-0.16.bst` = 0.16.0 (falcond; seance until #1868).
 
 ### `-Dpie=true` is project-specific — check `build.zig` first
 

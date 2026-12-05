@@ -132,7 +132,7 @@ runtime closures, excluding stacks/oci/config; from the same graph dump):
 | xdg-user-dirs-gtk (redirect) | 0 |
 | libportal | 1 (`core/nautilus.bst`) |
 | gnome-desktop | 2 (nautilus, xdg-desktop-portal-gnome) |
-| libcanberra | 2 (gnome-disk-utility, seance) |
+| libcanberra | 1 (gnome-disk-utility; seance too until #1868) |
 | plymouth | 1 (`core/initramfs.bst`) |
 | libdecor | 7 (sdl3, sdl2-compat, ffmpeg, gstreamer-libav, codecs-extra ffmpeg/libde265/libheif) |
 | gstreamer-plugins-good | 1 (`core/gst-thumbnailers.bst`) |
@@ -148,7 +148,7 @@ is a one-time rebuild into the bow cache, not a permanent cost.
 
 Lands first, so every later step has a before/after and a regression guard.
 
-`mise/tasks/gtk3-audit` (python3, like `mise/tasks/seance-update`):
+`mise/tasks/gtk3-audit` (python3, like `mise/tasks/ghostty-update`):
 
 1. **Graph half.** Run `mise run bst -- --no-colors show --deps all --format
    '%{name}|%{runtime-deps}' oci/krytis/stack.bst`, compute the runtime closure of
@@ -354,7 +354,7 @@ gnome-build-meta at the junction SHA, plus the delta:
 |---|---|---|
 | `overrides/libportal.bst` | `sdk/gtk+-3.bst` | `-Dbackend-gtk3=disabled` in `meson-local` |
 | `overrides/gnome-desktop.bst` | `sdk/gtk+-3.bst` | `-Dlegacy_library=false`. Keep the `qrcodegen` `git_repo` source and the `meson subprojects packagefiles --apply` configure command verbatim. |
-| `overrides/libcanberra.bst` | `sdk/gtk+-3.bst`; the `libcanberra-gtk3.so` split-rule line | `conf-local: --disable-gtk3`. `runtime-depends: core-deps/xdg-sound-theme.bst` stays; seance needs plain `libcanberra.so.0`. |
+| `overrides/libcanberra.bst` | `sdk/gtk+-3.bst`; the `libcanberra-gtk3.so` split-rule line | `conf-local: --disable-gtk3`. `runtime-depends: core-deps/xdg-sound-theme.bst` stays. seance linked plain `libcanberra.so.0` until it left the image (#1868); check whether anything still does before mirroring rather than dropping libcanberra. |
 
 **Drift check.** Add one table-driven `mise/tasks/gtk3-mirror-check` for all eight GTK3-strip
 mirrors in steps 4–5, not eight near-identical `*-check` tasks.
@@ -379,7 +379,6 @@ mirrors in steps 4–5, not eight near-identical `*-check` tasks.
   - Nautilus opens and thumbnails;
   - a Flatpak or portal file chooser opens (Umbriel routes FileChooser to xdp-gnome, which
     links `libgnome-desktop-4`);
-  - seance launches (it links plain `libcanberra.so.0`, confirmed with `readelf`);
   - gnome-disks still opens.
 - The image contains no `libportal-gtk3`, `libgnome-desktop-3` or `libcanberra-gtk3`.
 - `mise run gtk3-mirror-check` passes. Delete the allowlist rows.

@@ -2430,7 +2430,6 @@
 /./usr/bin/scx_loader	desktop/scx-loader.bst	monthly
 /./usr/bin/sdiff	bootstrap/diffutils.bst	monthly
 /./usr/bin/sdl2-config	components/sdl2-compat.bst	monthly
-/./usr/bin/seance	desktop/seance.bst	monthly
 /./usr/bin/secret-tool	sdk/libsecret.bst	monthly
 /./usr/bin/sed	bootstrap/sed.bst	monthly
 /./usr/bin/sefcontext_compile	bootstrap/libselinux.bst	monthly
@@ -171464,7 +171463,6 @@
 /./usr/share/apparmor/extra-profiles/usr.sbin.vsftpd	components/_private/apparmor-base.bst	monthly
 /./usr/share/apparmor/extra-profiles/usr.sbin.xinetd	components/_private/apparmor-base.bst	monthly
 /./usr/share/applications/com.mitchellh.ghostty.desktop	desktop/ghostty.bst	monthly
-/./usr/share/applications/com.seance.app.desktop	desktop/seance.bst	monthly
 /./usr/share/applications/cups.desktop	components/_private/cups-base.bst	monthly
 /./usr/share/applications/dev.noctalia.Noctalia.desktop	desktop/noctalia.bst	monthly
 /./usr/share/applications/gnome-disk-image-mounter.desktop	desktop/gnome-disk-utility.bst	monthly
@@ -327890,7 +327888,6 @@
 /./usr/share/icons/Papirus/index.theme	desktop/papirus-icon-theme.bst	monthly
 /./usr/share/icons/hicolor/1024x1024/apps/com.mitchellh.ghostty.png	desktop/ghostty.bst	monthly
 /./usr/share/icons/hicolor/128x128/apps/com.mitchellh.ghostty.png	desktop/ghostty.bst	monthly
-/./usr/share/icons/hicolor/128x128/apps/com.seance.app.png	desktop/seance.bst	monthly
 /./usr/share/icons/hicolor/128x128/apps/cups.png	components/_private/cups-base.bst	monthly
 /./usr/share/icons/hicolor/128x128/apps/org.freedesktop.fwupd.png	components/fwupd.bst	monthly
 /./usr/share/icons/hicolor/128x128/apps/qemu.png	dev/qemu.bst	monthly
@@ -327898,7 +327895,6 @@
 /./usr/share/icons/hicolor/128x128/apps/zen-browser.png	desktop/zen-browser.bst	monthly
 /./usr/share/icons/hicolor/128x128@2/apps/com.mitchellh.ghostty.png	desktop/ghostty.bst	monthly
 /./usr/share/icons/hicolor/16x16/apps/com.mitchellh.ghostty.png	desktop/ghostty.bst	monthly
-/./usr/share/icons/hicolor/16x16/apps/com.seance.app.png	desktop/seance.bst	monthly
 /./usr/share/icons/hicolor/16x16/apps/cups.png	components/_private/cups-base.bst	monthly
 /./usr/share/icons/hicolor/16x16/apps/gtk3-demo-symbolic.symbolic.png	sdk/gtk+-3.bst	monthly
 /./usr/share/icons/hicolor/16x16/apps/gtk3-demo.png	sdk/gtk+-3.bst	monthly
@@ -327914,7 +327910,6 @@
 /./usr/share/icons/hicolor/22x22/apps/gtk3-widget-factory-symbolic.symbolic.png	sdk/gtk+-3.bst	monthly
 /./usr/share/icons/hicolor/22x22/apps/gtk3-widget-factory.png	sdk/gtk+-3.bst	monthly
 /./usr/share/icons/hicolor/22x22/apps/terminal-distrobox-icon.png	components/distrobox.bst	monthly
-/./usr/share/icons/hicolor/24x24/apps/com.seance.app.png	desktop/seance.bst	monthly
 /./usr/share/icons/hicolor/24x24/apps/gtk3-demo-symbolic.symbolic.png	sdk/gtk+-3.bst	monthly
 /./usr/share/icons/hicolor/24x24/apps/gtk3-demo.png	sdk/gtk+-3.bst	monthly
 /./usr/share/icons/hicolor/24x24/apps/gtk3-widget-factory-symbolic.symbolic.png	sdk/gtk+-3.bst	monthly
@@ -327922,7 +327917,6 @@
 /./usr/share/icons/hicolor/24x24/apps/qemu.png	dev/qemu.bst	monthly
 /./usr/share/icons/hicolor/24x24/apps/terminal-distrobox-icon.png	components/distrobox.bst	monthly
 /./usr/share/icons/hicolor/256x256/apps/com.mitchellh.ghostty.png	desktop/ghostty.bst	monthly
-/./usr/share/icons/hicolor/256x256/apps/com.seance.app.png	desktop/seance.bst	monthly
 /./usr/share/icons/hicolor/256x256/apps/gtk3-demo-symbolic.symbolic.png	sdk/gtk+-3.bst	monthly
 /./usr/share/icons/hicolor/256x256/apps/gtk3-demo.png	sdk/gtk+-3.bst	monthly
 /./usr/share/icons/hicolor/256x256/apps/gtk3-widget-factory-symbolic.symbolic.png	sdk/gtk+-3.bst	monthly
@@ -327949,7 +327943,6 @@
 /./usr/share/icons/hicolor/32x32/apps/zen-browser.png	desktop/zen-browser.bst	monthly
 /./usr/share/icons/hicolor/32x32@2/apps/com.mitchellh.ghostty.png	desktop/ghostty.bst	monthly
 /./usr/share/icons/hicolor/36x36/apps/terminal-distrobox-icon.png	components/distrobox.bst	monthly
-/./usr/share/icons/hicolor/48x48/apps/com.seance.app.png	desktop/seance.bst	monthly
 /./usr/share/icons/hicolor/48x48/apps/gtk3-demo-symbolic.symbolic.png	sdk/gtk+-3.bst	monthly
 /./usr/share/icons/hicolor/48x48/apps/gtk3-demo.png	sdk/gtk+-3.bst	monthly
 /./usr/share/icons/hicolor/48x48/apps/gtk3-widget-factory-symbolic.symbolic.png	sdk/gtk+-3.bst	monthly
@@ -327968,17 +327961,8 @@
 /./usr/share/icons/hicolor/72x72/apps/terminal-distrobox-icon.png	components/distrobox.bst	monthly
 /./usr/share/icons/hicolor/96x96/apps/terminal-distrobox-icon.png	components/distrobox.bst	monthly
 /./usr/share/icons/hicolor/index.theme	components/hicolor-icon-theme.bst	monthly
-/./usr/share/icons/hicolor/scalable/actions/bell-outline-symbolic.svg	desktop/seance.bst	monthly
-/./usr/share/icons/hicolor/scalable/actions/branch-arrow-symbolic.svg	desktop/seance.bst	monthly
-/./usr/share/icons/hicolor/scalable/actions/call-merge-symbolic.svg	desktop/seance.bst	monthly
-/./usr/share/icons/hicolor/scalable/actions/camera-flash-symbolic.svg	desktop/seance.bst	monthly
-/./usr/share/icons/hicolor/scalable/actions/check-round-outline-symbolic.svg	desktop/seance.bst	monthly
 /./usr/share/icons/hicolor/scalable/actions/completion-snippet-symbolic.svg	sdk/gtksourceview.bst	monthly
 /./usr/share/icons/hicolor/scalable/actions/completion-word-symbolic.svg	sdk/gtksourceview.bst	monthly
-/./usr/share/icons/hicolor/scalable/actions/cross-large-circle-outline-symbolic.svg	desktop/seance.bst	monthly
-/./usr/share/icons/hicolor/scalable/actions/exclamation-mark-symbolic.svg	desktop/seance.bst	monthly
-/./usr/share/icons/hicolor/scalable/actions/execute-to-symbolic.svg	desktop/seance.bst	monthly
-/./usr/share/icons/hicolor/scalable/actions/info-outline-symbolic.svg	desktop/seance.bst	monthly
 /./usr/share/icons/hicolor/scalable/actions/lang-class-symbolic.svg	sdk/gtksourceview.bst	monthly
 /./usr/share/icons/hicolor/scalable/actions/lang-define-symbolic.svg	sdk/gtksourceview.bst	monthly
 /./usr/share/icons/hicolor/scalable/actions/lang-enum-symbolic.svg	sdk/gtksourceview.bst	monthly
@@ -327992,12 +327976,6 @@
 /./usr/share/icons/hicolor/scalable/actions/lang-typedef-symbolic.svg	sdk/gtksourceview.bst	monthly
 /./usr/share/icons/hicolor/scalable/actions/lang-union-symbolic.svg	sdk/gtksourceview.bst	monthly
 /./usr/share/icons/hicolor/scalable/actions/lang-variable-symbolic.svg	sdk/gtksourceview.bst	monthly
-/./usr/share/icons/hicolor/scalable/actions/pause-symbolic.svg	desktop/seance.bst	monthly
-/./usr/share/icons/hicolor/scalable/actions/pin-symbolic.svg	desktop/seance.bst	monthly
-/./usr/share/icons/hicolor/scalable/actions/right-symbolic.svg	desktop/seance.bst	monthly
-/./usr/share/icons/hicolor/scalable/actions/spinner-symbolic.svg	desktop/seance.bst	monthly
-/./usr/share/icons/hicolor/scalable/actions/warning-outline-symbolic.svg	desktop/seance.bst	monthly
-/./usr/share/icons/hicolor/scalable/apps/com.seance.app.svg	desktop/seance.bst	monthly
 /./usr/share/icons/hicolor/scalable/apps/gnome-disks-state-standby-symbolic.svg	desktop/gnome-disk-utility.bst	monthly
 /./usr/share/icons/hicolor/scalable/apps/goa-account-exchange.svg	core-deps/gnome-online-accounts.bst	monthly
 /./usr/share/icons/hicolor/scalable/apps/goa-account-fedora.svg	core-deps/gnome-online-accounts.bst	monthly
@@ -363968,7 +363946,6 @@
 /./usr/share/man/zh_TW/man8/usermod.8	components/shadow.bst	monthly
 /./usr/share/mdadm/mdcheck	components/mdadm.bst	monthly
 /./usr/share/metainfo/com.mitchellh.ghostty.metainfo.xml	desktop/ghostty.bst	monthly
-/./usr/share/metainfo/com.seance.app.metainfo.xml	desktop/seance.bst	monthly
 /./usr/share/metainfo/fr.apdu.pcsclite.metainfo.xml	components/pcsc-lite.bst	monthly
 /./usr/share/metainfo/org.freedesktop.appstream.cli.metainfo.xml	components/appstream.bst	monthly
 /./usr/share/metainfo/org.freedesktop.appstream.compose.metainfo.xml	components/appstream.bst	monthly
@@ -364698,632 +364675,6 @@
 /./usr/share/qemu/vof.bin	dev/qemu.bst	monthly
 /./usr/share/request-key-debug.sh	components/keyutils.bst	monthly
 /./usr/share/scx_loader/config.toml	desktop/scx-loader.bst	monthly
-/./usr/share/seance/bin/agy	desktop/seance.bst	monthly
-/./usr/share/seance/bin/claude	desktop/seance.bst	monthly
-/./usr/share/seance/bin/codex	desktop/seance.bst	monthly
-/./usr/share/seance/bin/omp	desktop/seance.bst	monthly
-/./usr/share/seance/bin/opencode	desktop/seance.bst	monthly
-/./usr/share/seance/bin/pi	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/shell-integration/README.md	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/shell-integration/bash/bash-preexec.sh	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/shell-integration/bash/ghostty.bash	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/shell-integration/elvish/lib/ghostty-integration.elv	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/shell-integration/fish/vendor_conf.d/ghostty-shell-integration.fish	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/shell-integration/nushell/vendor/autoload/ghostty.nu	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/shell-integration/zsh/.zshenv	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/shell-integration/zsh/ghostty-integration	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/0x96f	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/12-bit Rainbow	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/3024 Day	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/3024 Night	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Aardvark Blue	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Aardvark Ink	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Abernathy	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Acid Lime	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Adventure	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Adventure Time	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Adwaita	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Adwaita Dark	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Afterglow	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Aizen Dark	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Aizen Light	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Alabaster	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Alien Blood	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Amber CRT Retro	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Andromeda	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Apple Classic	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Apple System Colors	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Apple System Colors Light	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Arcoiris	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Ardoise	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Argonaut	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Arthur	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Atelier Sulphurpool	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Atlas Ragnarok	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Atom	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Atom One Dark	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Atom One Light	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Aubade	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Aura	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Aura Dark	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Aurora	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Ayu	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Ayu Light	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Ayu Mirage	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Banana Blueberry	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Batman	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Belafonte Day	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Belafonte Night	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Birds Of Paradise	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Black Metal	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Black Metal (Bathory)	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Black Metal (Burzum)	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Black Metal (Dark Funeral)	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Black Metal (Gorgoroth)	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Black Metal (Immortal)	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Black Metal (Khold)	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Black Metal (Marduk)	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Black Metal (Mayhem)	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Black Metal (Nile)	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Black Metal (Venom)	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Blazer	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Blue Berry Pie	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Blue Dolphin	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Blue Matrix	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Bluloco Dark	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Bluloco Light	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Borland	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Box	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Breadog	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Breeze	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Bright Lights	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Broadcast	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Brogrammer	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Builtin Dark	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Builtin Light	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Builtin Pastel Dark	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Builtin Tango Dark	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Builtin Tango Light	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/C64	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/CGA	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/CLRS	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/CRT Amber	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Calamity	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Carbonfox	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Cassette Tape	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Catppuccin Frappe	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Catppuccin Latte	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Catppuccin Macchiato	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Catppuccin Mocha	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Chalk	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Chalkboard	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Challenger Deep	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Chester	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Ciapre	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Citrus Ink	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Citruszest	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Claude	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Claude Dark	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Claude Light	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Clear Dark	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Clear Light	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Cobalt Neon	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Cobalt Next	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Cobalt Next Dark	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Cobalt Next Minimal	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Cobalt2	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Coffee Theme	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Cool Night	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Crayon Pony Fish	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Cursor Dark	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Cursor Light	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Cutie Pro	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Cyberdyne	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Cyberpunk	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Cyberpunk Scarlet Protocol	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Dalton Dark	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Dark Modern	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Dark Pastel	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Dark+	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Darkermatrix	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Darkmatrix	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Darkside	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Dawnfox	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Daybreak	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Dayfox	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Deep	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Desert	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Detuned	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Dimidium	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Dimmed Monokai	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Django	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Django Reborn Again	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Django Smooth	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Dogxi Misty	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Doom One	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Doom Peacock	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Dot Gov	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Dracula	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Dracula+	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Driftwood	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Duckbones	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Duotone Dark	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Duskfox	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/ENCOM	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Earthsong	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Eclipse	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Electron Highlighter	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Electron Highlighter Day	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Elegant	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Elemental	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Elementary	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Embark	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Embers Dark	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Emerald Synth	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Espresso	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Espresso Libre	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Everblush	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Everforest Dark Hard	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Everforest Dark Med	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Everforest Dark Soft	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Everforest Light Hard	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Everforest Light Med	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Everforest Light Soft	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Fahrenheit	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Fairyfloss	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Farmhouse Dark	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Farmhouse Light	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Fideloper	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Firefly Traditional	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Firefox Dev	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Firewatch	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Fish Tank	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Flat	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Flatland	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Flexoki Dark	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Flexoki Light	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Floraverse	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Forest Blue	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Forge Ember	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Framer	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Front End Delight	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Frostbyte	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Fun Forrest	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Galaxy	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Galizur	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Ghostty Default Style Dark	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/GitHub	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/GitHub Dark	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/GitHub Dark Colorblind	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/GitHub Dark Default	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/GitHub Dark Dimmed	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/GitHub Dark High Contrast	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/GitHub Light Colorblind	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/GitHub Light Default	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/GitHub Light High Contrast	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/GitLab Dark	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/GitLab Dark Grey	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/GitLab Light	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Glacier	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Gleam	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Gleam Classic	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Grape	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Graphite	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Grass	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Green Phosphor CRT	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Grey Green	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Grok Day	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Grok Night	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Gruber Darker	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Gruvbox Dark	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Gruvbox Dark Hard	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Gruvbox Light	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Gruvbox Light Hard	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Gruvbox Material	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Gruvbox Material Dark	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Gruvbox Material Light	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Guezwhoz	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/HaX0R Blue	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/HaX0R Gr33N	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/HaX0R R3D	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Hacktober	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Hardcore	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Harper	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Havn Daggry	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Havn Skumring	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Heeler	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Highway	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Hipster Green	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Hivacruz	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Homebrew	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Hopscotch	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Hopscotch.256	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Horizon	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Horizon Bright	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Hot Dog Stand	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Hot Dog Stand (Mustard)	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Hurtado	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Hybrid	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/IBM 5153 CGA	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/IBM 5153 CGA (Black)	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/IC Green PPL	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/IC Orange PPL	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/IR Black	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/IRIX Console	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/IRIX Terminal	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Iceberg Dark	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Iceberg Light	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Idea	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Idle Toes	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Jackie Brown	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Japanesque	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Jellybeans	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/JetBrains Darcula	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/JetBrains Islands Dark	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/JetCalm Light	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Jubi	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Kanagawa Dragon	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Kanagawa Lotus	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Kanagawa Wave	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Kanagawabones	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Kanso Ink	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Kanso Mist	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Kanso Pearl	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Kanso Zen	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Karasu Night	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Karasu Snow	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Karma Dark	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Karma Dark Dimmed	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Karma Dark HC	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Karma Light	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Karma Light Dimmed	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Karma Light HC	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Keys Ocean Sunset	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Keys Ocean Sunset HC	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Kibble	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Kitty Default	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Kitty Low Contrast	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Klein Void	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Kolorit	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Konsolas	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Kurokula	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Lab Fox	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Laser	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Later This Evening	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Lavandula	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Letterpress	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Light Owl	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Liquid Carbon	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Liquid Carbon Transparent	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/London Bonfire Night	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/London Columbia Road	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/London Embankment Dusk	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/London Soho Night	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Lovelace	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Man Page	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Mariana	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Matcha Zen	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Material	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Material Dark	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Material Darker	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Material Design Colors	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Material Ocean	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Mathias	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Matrix	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Matte Black	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Medallion	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Melange Dark	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Melange Light	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Mellifluous	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Mellow	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Mesila One	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Miami Heat	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Miasma	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Midnight Arcade	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Midnight In Mojave	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Mirage	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Misterioso	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Modus Operandi	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Modus Operandi Deuteranopia	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Modus Operandi Tinted	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Modus Operandi Tritanopia	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Modus Vivendi	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Modus Vivendi Deuteranopia	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Modus Vivendi Tinted	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Modus Vivendi Tritanopia	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Molokai	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Mona Lisa	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Monokai Classic	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Monokai Pro	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Monokai Pro Light	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Monokai Pro Light Sun	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Monokai Pro Machine	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Monokai Pro Octagon	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Monokai Pro Ristretto	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Monokai Pro Spectrum	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Monokai Remastered	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Monokai Soda	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Monokai SublimeText	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Monokai Vivid	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Monospace Dark	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Monospace Light	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Moonfly	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Moonwalk	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/N0Tch2K	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Nebula Drift	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Neobones Dark	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Neobones Light	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Neon	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Neon Purple	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Neopolitan	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Neutron	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Night Lion V1	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Night Lion V2	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Night Owl	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Night Owlish Light	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Nightfox	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Niji	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/No Clown Fiesta	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/No Clown Fiesta Light	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Noctis	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Noctis Azureus	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Noctis Bordo	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Noctis Hibernus	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Noctis Lilac	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Noctis Lux	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Noctis Minimus	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Noctis Obscuro	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Noctis Sereno	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Noctis Uva	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Noctis Viola	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Nocturnal Winter	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Nord	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Nord Light	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Nord Wave	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Nordfox	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Novel	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Nvim Dark	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Nvim Light	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Obsidian	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Ocean	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Oceanic Material	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Oceanic Next	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Ollie	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/One Dark Two	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/One Double Dark	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/One Double Light	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/One Half Dark	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/One Half Light	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Onenord	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Onenord Light	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Opaline	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Operator Mono Dark	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Outrun Electric	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Overnight Slumber	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Oxblood	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Oxide	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Oxocarbon	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Pale Night Hc	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Pandora	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Paraiso Dark	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Patina	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Patina Dark	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Patina Dark Soft	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Patina Lichen	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Patina Light	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Patina Moss	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Patina Stellar	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Paul Millr	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Pencil Dark	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Pencil Light	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Peppermint	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Phala Green Dark	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Piatto Light	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Pierre Dark	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Pierre Light	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Pnevma	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Poimandres	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Poimandres Darker	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Poimandres Storm	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Poimandres White	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Popping And Locking	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Porcelain	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Powershell	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Primary	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Prism	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Pro	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Pro Light	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Purple Portal	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Purple Rain	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Purplepeter	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Pyrokai	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Pyrokai Light	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Rapture	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Raycast Dark	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Raycast Light	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Rebecca	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Red Alert	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Red Planet	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Red Sands	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Relaxed	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Retro	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Retro Legends	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Rippedcasts	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Rose Pine	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Rose Pine Dawn	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Rose Pine Moon	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Rouge 2	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Royal	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Ryuuko	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Sakura	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Sandstone Classic	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Sandstone Ink	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Sandstone Warm	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Sauber	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Scarlet Protocol	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Sea Shells	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Seafoam Pastel	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/SeedFlip Abyss	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/SeedFlip Amethyst	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/SeedFlip Canopy	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/SeedFlip Carbon	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/SeedFlip Coral	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/SeedFlip Ember	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/SeedFlip Glacier	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/SeedFlip Inkwell	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/SeedFlip Ivory	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/SeedFlip Nightfall	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/SeedFlip Phosphor	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/SeedFlip Pulse	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/SeedFlip Ultraviolet	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/SeedFlip Voltage	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/SeedFlip Wavelength	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Selenized Black	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Selenized Dark	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Selenized Light	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Seoulbones Dark	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Seoulbones Light	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Sequoia Monochrome Dark	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Sequoia Monochrome Light	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Sequoia Moonlight Dark	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Sequoia Moonlight Light	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Sequoia Retro Dark	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Sequoia Retro Light	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Serendipity Midnight	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Serendipity Morning	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Serendipity Sunset	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Seti	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Shades Of Purple	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Shaman	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Shokunin	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Slate	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Sleepy Hollow	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Smyck	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Snazzy	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Snazzy Soft	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Soft Server	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Solarized Darcula	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Solarized Dark Higher Contrast	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Solarized Dark Patched	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Solarized Osaka Night	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Sonokai	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Spacedust	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Spacegray	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Spacegray Bright	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Spacegray Eighties	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Spacegray Eighties Dull	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Spiderman	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Spring	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Square	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Squintless	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Squirrelsong Dark	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Srcery	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Starlight	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Sublette	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Subliminal	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Sugarplum	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Sumi Linen	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Sumi Phosphor	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Sundried	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Sunset Drive	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Symfonic	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Synthwave	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Synthwave Alpha	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Synthwave Everything	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Tango Adapted	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Tango Half Adapted	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Tearout	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Teerb	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Terafox	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Terminal Basic	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Terminal Basic Dark	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Terminal Green 1999	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Thayer Bright	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/The Hulk	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Tinacious Design Dark	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Tinacious Design Light	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Token Dark	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Token Light	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/TokyoNight	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/TokyoNight Day	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/TokyoNight Moon	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/TokyoNight Night	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/TokyoNight Storm	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Tomorrow	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Tomorrow Night	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Tomorrow Night Blue	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Tomorrow Night Bright	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Tomorrow Night Burns	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Tomorrow Night Eighties	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Toy Chest	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Trapped in Amber	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Treehouse	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Twilight	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Ubuntu	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Ultra Dark	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Ultra Violent	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Under The Sea	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Unikitty	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Urple	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Vague	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Vaporwave Sunset	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Vaughn	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Velvet Court	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Vercel	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Verdigris	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Vesper	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Vibrant Ink	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Vimbones	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Violet Dark	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Violet Light	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Violite	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Warm Burnout Dark	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Warm Burnout Light	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Warm Neon	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Wez	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Whimsy	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Wild Cherry	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Wilmersdorf	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Wombat	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Wryan	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Xcode Dark	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Xcode Dark hc	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Xcode Light	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Xcode Light hc	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Xcode WWDC	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Y2K Chrome	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Zenbones	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Zenbones Dark	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Zenbones Light	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Zenburn	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Zenburned	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Zenwritten Dark	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/Zenwritten Light	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/base16-icy	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/branch	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/cyberpunk-icy	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/datum (dark)	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/datum (light)	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/hazyland	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/iTerm2 Dark Background	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/iTerm2 Default	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/iTerm2 Light Background	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/iTerm2 Pastel Dark Background	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/iTerm2 Smoooooth	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/iTerm2 Solarized Dark	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/iTerm2 Solarized Light	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/iTerm2 Tango Dark	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/iTerm2 Tango Light	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/novmbr	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/owl	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/traffic	desktop/seance.bst	monthly
-/./usr/share/seance/ghostty/themes/urban	desktop/seance.bst	monthly
-/./usr/share/seance/omp/seance.mjs	desktop/seance.bst	monthly
-/./usr/share/seance/opencode/seance.mjs	desktop/seance.bst	monthly
-/./usr/share/seance/shell-integration/bash-integration.sh	desktop/seance.bst	monthly
-/./usr/share/seance/shell-integration/zsh-integration.sh	desktop/seance.bst	monthly
-/./usr/share/seance/terminfo/g/ghostty	desktop/seance.bst	monthly
-/./usr/share/seance/terminfo/x/xterm-ghostty	desktop/seance.bst	monthly
 /./usr/share/smbios-utils/__pycache__/cli.cpython-314.opt-1.pyc	components/_private/libsmbios.bst	monthly
 /./usr/share/smbios-utils/__pycache__/cli.cpython-314.opt-2.pyc	components/_private/libsmbios.bst	monthly
 /./usr/share/smbios-utils/__pycache__/cli.cpython-314.pyc	components/_private/libsmbios.bst	monthly

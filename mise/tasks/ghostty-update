@@ -3,8 +3,8 @@
 #MISE hide=true
 """Regenerate elements/desktop/ghostty.bst from upstream's release tarball.
 
-Dependency resolution lives in mise/lib/zig_zon.py, shared with seance-update —
-both elements pin a Zig project's whole dep graph as `kind: remote` sources.
+Dependency resolution lives in mise/lib/zig_zon.py: the element pins a Zig
+project's whole dep graph as `kind: remote` sources.
 
 Usage:
     mise run ghostty-update                # bump to the latest tag

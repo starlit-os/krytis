@@ -117,7 +117,6 @@ element does, its row's text is a review question.
 | `config/battery-power-profile-hook.bst` | Battery/AC power-profile switch script for noctalia's hooks. Opt-in. |
 | `config/idle-suspend-on-battery.bst` | Helper for the skel's 15-minute idle rule. Suspends only on battery (#1774). |
 | `desktop/ghostty.bst` | Ghostty terminal. |
-| `desktop/seance.bst` | Séance, a GTK4 terminal multiplexer for AI coding agents, built on libghostty. |
 | `config/kmscon.bst` | Enables kmscon on VT2-4. |
 | `desktop/xdg-desktop-portal-umbriel.bst` | Umbriel's Screencast/Screenshot portal backend. |
 | `config/xdg-desktop-portal-routing.bst` | krytis's portal routing for Umbriel (#1028, #1029). |
@@ -133,7 +132,7 @@ element does, its row's text is a review question.
 | `config/gtk-settings.bst` | System-wide GTK theme and icon theme settings, plus dconf defaults. |
 | `desktop/xdg-utils.bst` | xdg-utils (`xdg-open` and friends). |
 | `desktop/xdg-terminal-exec.bst` | xdg-terminal-exec. |
-| `config/xdg-terminals-list.bst` | Pins the command-running terminal to ghostty and excludes seance (#1005). |
+| `config/xdg-terminals-list.bst` | Pins the command-running terminal to ghostty (#1005). |
 | `desktop/ddcutil.bst` | ddcutil, DDC/CI monitor control. |
 | `config/plymouth-theme.bst` | Plymouth spinner theme with the krytis watermark. |
 | `desktop/game-devices-udev.bst` | Game controller udev rules. |
@@ -211,7 +210,7 @@ element does, its row's text is a review question.
 |---|---|---|
 | `desktop/nlohmann-json.bst` | `desktop/ananicy-cpp.bst`, `desktop/luciole.bst`, `desktop/noctalia-greeter.bst`, `desktop/noctalia.bst`, `desktop/umbriel.bst`, `desktop/xdg-desktop-portal-umbriel.bst` | nlohmann/json headers. fdsdk dropped its element. |
 | `desktop/stb.bst` | `desktop/luciole.bst`, `desktop/noctalia-greeter.bst`, `desktop/noctalia.bst`, `desktop/xdg-desktop-portal-umbriel.bst` | stb single-file headers. |
-| `desktop/zig-0.16.bst` | `desktop/falcond.bst`, `desktop/seance.bst` | Zig 0.16 toolchain. Prebuilt. |
+| `desktop/zig-0.16.bst` | `desktop/falcond.bst` | Zig 0.16 toolchain. Prebuilt. |
 | `desktop/zig.bst` | `desktop/ghostty.bst` | Zig 0.17 toolchain. Prebuilt. |
 
 ### Junction replacements
