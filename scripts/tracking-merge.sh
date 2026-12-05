@@ -12,8 +12,8 @@
 # the same head, which --match-head-commit cannot see, so an edit made in the
 # same run could restart CI under the merge decision.
 #
-# The gate: "CI passed" must be present and pass, and every other check on the
-# head must pass or be skipped. "CI passed" (scripts/ci-rollup.sh) waits for
+# The gate: "CI passed" must pass (skipped is not enough: it is the rollup),
+# and every other check on the head must pass or be skipped. "CI passed" (scripts/ci-rollup.sh) waits for
 # every pull_request workflow on the head, including Build changed elements.
 # That workflow concludes skipped only when its planner found no targets. The
 # wider filter adds the checks that are not workflows in this repo (CodeQL,
@@ -49,7 +49,9 @@ if ! CHECKS=$(gh pr checks "$PR_NUMBER" -R "$REPO" --json name,bucket 2>/dev/nul
 fi
 
 BLOCKERS=$(jq -r '
-  (if any(.[]; .name == "CI passed") then empty else "CI passed: missing" end),
+  (if any(.[]; .name == "CI passed" and .bucket == "pass") then empty
+   elif any(.[]; .name == "CI passed") then "CI passed: \(map(select(.name == "CI passed"))[0].bucket) (must pass)"
+   else "CI passed: missing" end),
   (.[] | select(.bucket != "pass" and .bucket != "skipping") | "\(.name): \(.bucket)")
 ' <<<"$CHECKS")
 if [ -n "$BLOCKERS" ]; then

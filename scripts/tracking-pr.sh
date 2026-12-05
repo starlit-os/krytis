@@ -65,17 +65,29 @@ EXEMPT=$(trailer Tracking-Cooldown)
 NEXT_SEEN=$(trailer Tracking-Next-First-Seen)
 NEXT_READY=$(trailer Tracking-Next-Ready-At)
 
+# One merge sentence, decided once, so an opted-out or pre-Merge-At head never
+# also claims that it merges itself.
+if [ "${TRACKING_AUTOMERGE:-true}" = false ]; then
+  MERGE_NOTE="**Not auto-merged:** this job needs a manual merge (\`TRACKING_AUTOMERGE: \"false\"\` in track-bst-sources.yml)."
+elif [ -z "$MERGE_AT" ]; then
+  MERGE_NOTE="**Not auto-merged:** the head commit predates the \`Tracking-Merge-At\` trailer. The next tracking run that recommits it adds one."
+elif [ -n "$EXEMPT" ]; then
+  MERGE_NOTE="Merges itself once CI passes."
+else
+  MERGE_NOTE="Merges itself from ${MERGE_AT} once CI passes."
+fi
+
 BODY=$(cat "$BODY_FILE")
 if [ -n "$EXEMPT" ]; then
   READY=1
-  NOTE="> First-party source: no cooldown (\`Tracking-Cooldown: ${EXEMPT}\`). Merges itself once CI passes."
+  NOTE="> First-party source: no cooldown (\`Tracking-Cooldown: ${EXEMPT}\`). ${MERGE_NOTE}"
 elif [ -n "$READY_AT" ] && [ "$(date -u +%s)" -ge "$(date -u -d "$READY_AT" +%s)" ]; then
   READY=1
-  NOTE="> Cooled: first seen ${FIRST_SEEN}, ready since ${READY_AT}. Merges itself from ${MERGE_AT:-?} once CI passes."
+  NOTE="> Cooled: first seen ${FIRST_SEEN}, ready since ${READY_AT}. ${MERGE_NOTE}"
 elif [ -n "$READY_AT" ]; then
   READY=0
   NOTE="> [!IMPORTANT]
-> **Cooling until ${READY_AT}.** This update was first seen ${FIRST_SEEN}. The PR stays a draft until then, and merges itself from ${MERGE_AT:-?} once CI passes. A newer upstream release waits for this one instead of replacing it; closing the PR restarts the clock. See \`docs/skills/bst.md\` § Tracking cooldown: ready at 12h, auto-merge at 24h."
+> **Cooling until ${READY_AT}.** This update was first seen ${FIRST_SEEN}. The PR stays a draft until then. ${MERGE_NOTE} A newer upstream release waits for this one instead of replacing it; closing the PR restarts the clock. See \`docs/skills/bst.md\` § Tracking cooldown: ready at 12h, auto-merge at 24h."
 else
   READY=0
   NOTE="> [!WARNING]
@@ -85,15 +97,6 @@ if [ -n "$NEXT_SEEN" ]; then
   NOTE="${NOTE}
 >
 > A newer update, first seen ${NEXT_SEEN}, is held back. A tracking run proposes it after this PR merges, or replaces this update with it once it has cooled (${NEXT_READY})."
-fi
-if [ "${TRACKING_AUTOMERGE:-true}" = false ]; then
-  NOTE="${NOTE}
->
-> **Not auto-merged:** this job needs a manual merge (\`TRACKING_AUTOMERGE: \"false\"\` in track-bst-sources.yml)."
-elif [ -z "$MERGE_AT" ]; then
-  NOTE="${NOTE}
->
-> **Not auto-merged:** the head commit predates the \`Tracking-Merge-At\` trailer. The next tracking run that recommits it adds one."
 fi
 printf '%s\n\n%s\n' "$NOTE" "$BODY" >"$BODY_FILE.cooldown"
 
