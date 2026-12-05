@@ -29,12 +29,25 @@ HEAVY_JOB_PATTERN='[p]odman build --squash-all|[b]st .*build|[m]ise/tasks/(build
 # file is created world-writable only when missing and then opened read-only
 # without O_CREAT. flock needs no write access.
 #
+# The path sits in a shared directory, so another user could plant a symlink
+# there. The create uses noclobber, which makes it O_EXCL: it never follows a
+# symlink, dangling or not, so nothing is created anywhere else. bash can't
+# open with O_NOFOLLOW, so after the open the descriptor's file is compared
+# with the path itself (lstat): a symlink, even one swapped in between the
+# two, is refused rather than locked.
+#
 # KRYTIS_HEAVY_LOCK_HELD=1 is exported so a nested heavy-lock or remote-build
 # doesn't take the lock again: from a child process that would wait on its
 # own parent forever.
 heavy_lock_take() {
-    [ -e "$HEAVY_LOCK" ] || (umask 000; : >>"$HEAVY_LOCK") 2>/dev/null || true
+    [ -e "$HEAVY_LOCK" ] || [ -L "$HEAVY_LOCK" ] ||
+        (umask 000; set -C; : >"$HEAVY_LOCK") 2>/dev/null || true
     exec 9<"$HEAVY_LOCK" || { echo "$1: cannot open $HEAVY_LOCK" >&2; return 1; }
+    if [ "$(stat -L -c %d:%i "/proc/$BASHPID/fd/9" 2>/dev/null)" != "$(stat -c %d:%i "$HEAVY_LOCK" 2>/dev/null)" ]; then
+        exec 9<&-
+        echo "$1: $HEAVY_LOCK is not a plain file (a symlink?); refusing it. Remove it and retry." >&2
+        return 1
+    fi
     if ! flock -n 9; then
         echo "$1: another heavy job holds $HEAVY_LOCK; waiting for it to finish" >&2
         flock 9 || { echo "$1: cannot lock $HEAVY_LOCK" >&2; return 1; }
@@ -51,23 +64,47 @@ _heavy_alive() {  # $1 still exists and isn't a zombie
     state=$(awk '{print $3}' "/proc/$1/stat" 2>/dev/null) || return 1
     [ -n "$state" ] && [ "$state" != Z ]
 }
+# Add the descendants of every live tracked process to _heavy_pids. Re-run at
+# every poll, so a process the job starts while it shuts down is waited for
+# as well. Those are not sent TERM: they are usually the job's own cleanup
+# (remote-build's rex block close, e2e_qemu_stop), and they get KILL only if
+# the grace period runs out. One
+# that forks and leaves the tree between two polls (a double-forking daemon)
+# is not tracked; nor is any daemon, as above.
+_heavy_refresh() {
+    local p q new=""
+    for p in $_heavy_pids; do
+        _heavy_alive "$p" || continue
+        for q in $(_heavy_tree "$p"); do
+            case " $_heavy_pids $new " in *" $q "*) ;; *) new="$new $q" ;; esac
+        done
+    done
+    _heavy_pids="$_heavy_pids$new"
+}
+_heavy_left() {   # the tracked processes still alive
+    local p left=""
+    for p in $_heavy_pids; do if _heavy_alive "$p"; then left="$left $p"; fi; done
+    echo "$left"
+}
 # Every command here tolerates failure: under the caller's `set -e` a kill of
 # a process that has just exited would end the shell and drop the lock early.
 _heavy_stop() {   # $1: exit status
     trap '' TERM HUP INT
-    local pids p n left=""
-    pids="$_heavy_child $(_heavy_tree "$_heavy_child")"
+    local n left grace="${KRYTIS_HEAVY_LOCK_GRACE:-60}"
+    _heavy_pids="$_heavy_child $(_heavy_tree "$_heavy_child")"
     # shellcheck disable=SC2086 # split the PID list on purpose
-    kill -TERM $pids 2>/dev/null || true
-    for n in $(seq 1 "${KRYTIS_HEAVY_LOCK_GRACE:-60}"); do
-        left=""
-        for p in $pids; do if _heavy_alive "$p"; then left="$left $p"; fi; done
+    kill -TERM $_heavy_pids 2>/dev/null || true
+    n=0
+    while [ "$n" -lt $((grace * 5)) ]; do
+        _heavy_refresh
+        left=$(_heavy_left)
         [ -z "$left" ] && break
-        [ "$n" = 1 ] && echo "heavy-lock: stopping the job; the lock is released once it has exited" >&2
-        sleep 1
+        [ "$n" = 0 ] && echo "heavy-lock: stopping the job; the lock is released once it has exited" >&2
+        n=$((n + 1))
+        sleep 0.2
     done
     if [ -n "$left" ]; then
-        echo "heavy-lock: still running after ${KRYTIS_HEAVY_LOCK_GRACE:-60}s, sending KILL:$left" >&2
+        echo "heavy-lock: still running after ${grace}s, sending KILL:$left" >&2
         # shellcheck disable=SC2086
         kill -KILL $left 2>/dev/null || true
     fi
@@ -76,12 +113,12 @@ _heavy_stop() {   # $1: exit status
     # Releasing it early would let the next heavy job overlap this one.
     n=0
     while :; do
-        left=""
-        for p in $pids; do if _heavy_alive "$p"; then left="$left $p"; fi; done
+        _heavy_refresh
+        left=$(_heavy_left)
         [ -z "$left" ] && break
-        [ $((n % 12)) = 0 ] && echo "heavy-lock: holding the lock until these exit (stop them as root if needed):$left" >&2
+        [ $((n % 60)) = 0 ] && echo "heavy-lock: holding the lock until these exit (stop them as root if needed):$left" >&2
         n=$((n + 1))
-        sleep 5
+        sleep 1
     done
     wait "$_heavy_child" 2>/dev/null || true
     exit "$1"

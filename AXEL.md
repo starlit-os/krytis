@@ -97,12 +97,14 @@ The lock only covers jobs started under it. Two gaps remain:
     sock=/tmp/krytis-qemu-live.sock
     mise run iso-boot-live || exit
     trap "e2e_qemu_stop $sock \"live VM\"; exit 143" TERM INT HUP
-    pid=$(cat "$sock.pid")
+    pid=$(cat "$sock.pid" 2>/dev/null) || true
+    [ -n "$pid" ] || { echo "no QEMU pidfile at $sock.pid" >&2; exit 1; }
     while [ -d "/proc/$pid" ]; do sleep 5 & wait $!; done'
   ```
 
   Check `/proc/<pid>`, not `kill -0`. QEMU runs as root there, so `kill -0` from your user
-  fails with EPERM, and the loop would end and release the lock straight away. The QEMU
+  fails with EPERM, and the loop would end and release the lock straight away. A missing or
+empty pidfile ends the command instead of waiting on `/proc/` forever. The QEMU
   process has daemonized out of the job's process tree, so the trap stops it: closing the
   pane or stopping `heavy-lock` runs `e2e_qemu_stop`. That sends `quit` on the monitor and
   waits for QEMU to exit, falling back to KILL. Only then is the lock released. Run the
@@ -174,8 +176,12 @@ the new pane, and the test passed.
    ```shell
    rex split -s <session-id> -b <stream-block-id> --split=right --ratio 45 \
      --label "boot-test #<issue>" --keep-open --focus=false -c <worktree> --json -- \
-     sh -c 'mise run boot-test 2>&1 | tee /var/tmp/<branch>-boot-test.log; echo "exit=$?" >>/var/tmp/<branch>-boot-test.log'
+     sh -c 'mise run heavy-lock -- mise run boot-test --image localhost/krytis:gh<issue> 2>&1 | tee /var/tmp/<branch>-boot-test.log; echo "exit=$?" >>/var/tmp/<branch>-boot-test.log'
    ```
+
+   `heavy-lock` queues the run behind any other heavy job on the machine (§ Builds and VM runs
+   share the machine with other threads), and `--image` boots your build, not whatever
+   `latest` is by then.
 
    In `sh` the `$?` after the pipeline is `tee`'s status, so judge the run by the task's own
    `==> boot-test PASSED` / `FAILED` line, not by `exit=`.
@@ -208,13 +214,19 @@ the new pane, and the test passed.
 `iso-boot-live` needs root for `/dev/kvm`, so it goes in a pane too. Build the ISO with
 `--debug` first, or the live session has no sshd to wait for. Chain both in one pane, split
 below the boot-test pane or beside the stream. Put `echo exit=$?` inside the braces so it
-reports the chain's status, not `tee`'s:
+reports the chain's status, not `tee`'s. Both steps run under `heavy-lock`. The second is the
+locked `iso-boot-live` command from § Builds and VM runs share the machine with other threads,
+saved as a script, because a lock around `mise run iso-boot-live` alone ends when QEMU
+daemonizes:
 
 ```shell
 rex split -s <session-id> -b <anchor-block-id> --split=below \
   --label "iso-boot-live #<issue>" --keep-open --focus=false -c <worktree> --json -- \
-  sh -c '{ mise run build-iso --debug && mise run iso-boot-live; echo "exit=$?"; } 2>&1 | tee /var/tmp/<branch>-iso.log'
+  sh -c '{ mise run heavy-lock -- mise run build-iso --debug && mise run heavy-lock -- bash /var/tmp/<branch>-iso-live.sh; echo "exit=$?"; } 2>&1 | tee /var/tmp/<branch>-iso.log'
 ```
+
+Here `/var/tmp/<branch>-iso-live.sh` holds the `bash -c` body of that command. The pane stays
+busy while the VM is up, and stopping the VM as described there ends it and releases the lock.
 
 `iso-boot-live` daemonizes QEMU and returns once SSH answers, leaving the VM up. The agent
 then checks the live session from its own shell, with no root needed: liveuser's password is

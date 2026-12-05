@@ -82,6 +82,37 @@ check "TERM exits 143" '[ "$RC" = 143 ]'
 check "the grandchild finished its cleanup" '[ -e "$T/g.done" ]'
 check "the lock is free once the tree has exited" '! locked'
 
+# A child the job starts while it shuts down, which outlives the process that
+# started it, keeps the lock held too.
+cat >"$T/late.sh" <<EOF
+trap '(sleep 2; touch $T/l.done) & sleep 0.3; exit 0' TERM
+touch $T/l.up
+while :; do sleep 0.1; done
+EOF
+KRYTIS_HEAVY_LOCK_GRACE=10 "$HL" -- bash "$T/late.sh" 2>/dev/null &
+l=$!
+CLEAN+=("$l")
+wait_for "$T/l.up"
+kill -TERM "$l"
+sleep 1.2
+check "a child started during shutdown keeps the lock" 'locked'
+wait_exit "$l"
+check "the lock is released only after that child finished" '[ -e "$T/l.done" ] && ! locked'
+
+# A symlink at the lock path is refused, dangling or not, and nothing is
+# created where it points.
+ln -s "$T/elsewhere" "$T/dangling"
+KRYTIS_HEAVY_LOCK="$T/dangling" "$HL" -- touch "$T/s1.ran" 2>"$T/s1.err"
+RC=$?
+check "a dangling symlink lock path is refused" '[ "$RC" != 0 ] && [ ! -e "$T/s1.ran" ] && [ ! -e "$T/elsewhere" ]'
+: >"$T/target"
+ln -s "$T/target" "$T/link"
+KRYTIS_HEAVY_LOCK="$T/link" "$HL" -- touch "$T/s2.ran" 2>"$T/s2.err"
+RC=$?
+check "a symlink to a file is refused" '[ "$RC" != 0 ] && [ ! -e "$T/s2.ran" ] && grep -q "not a plain file" "$T/s2.err"'
+KRYTIS_HEAVY_LOCK="$T/fresh" "$HL" -- true
+check "a new lock file is created world-writable" '[ "$(stat -c %a "$T/fresh")" = 666 ]'
+
 # TERM ignored: KILL after the grace period, lock held until then.
 rm -f "$T/i"*
 "$HL" -- sh -c "trap '' TERM; touch $T/i.up; exec sleep 30" 2>"$T/i.err" &
