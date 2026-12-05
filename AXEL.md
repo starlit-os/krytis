@@ -62,10 +62,15 @@ so a build that fails or is killed never leaves it stuck. Killing the wrapper wi
 Ctrl-C (closing its Rex pane, for instance) sends TERM to the job's whole process tree,
 including QEMU or `bst` under `mise run`. The lock is released only once all of it has exited,
 and anything still running after 60 s gets KILL. The job never inherits the lock's descriptor,
-so a daemon it leaves behind can't hold the lock. The stop re-checks the job's process tree
-every 0.2 s and waits for anything new in it too. A process that forks a child and exits
-between two checks orphans that child out of the tree, and the lock doesn't wait for it, the
-same as for a daemon. Tracking the job by cgroup instead would close that gap (#1929).
+so a daemon it leaves behind can't hold the lock. The job runs in its own transient scope of
+your systemd user manager (`krytis-heavy-<pid>-<n>.scope`, see
+`systemctl --user list-units 'krytis-heavy-*'`). While stopping, the lock waits for every
+process in that scope as well as the process tree, so a cleanup step that backgrounds work
+and exits at once still holds it. Rootless podman's pause process (`catatonit`) is never
+waited on or killed, even if it lands in the scope. Without a user manager (a bare SSH
+login, CI) only the process tree is tracked, and a process that forks a child and exits
+between two 0.2 s checks can orphan that child out of it. A job's own normal exit doesn't
+wait for what it leaves behind, as before.
 `kill -9` on the wrapper can't be forwarded:
 the lock goes while the job keeps running. So stop a job by signalling the wrapper normally,
 or kill the job itself. The lock code is `scripts/heavy-lock-lib.sh`, and

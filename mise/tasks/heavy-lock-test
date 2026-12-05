@@ -90,8 +90,8 @@ check "the lock is free once the tree has exited" '! locked'
 
 # A child the job starts while it shuts down, which outlives the process that
 # started it, keeps the lock held too. Its parent lives 1 s, five polls, so
-# the test doesn't depend on timing; a parent that exits within one poll
-# isn't covered yet (#1929).
+# the test doesn't depend on timing. A parent that exits at once is covered by
+# the scope checks below.
 cat >"$T/late.sh" <<EOF
 trap '(sleep 3; touch $T/l.done) & sleep 1; exit 0' TERM
 touch $T/l.up
@@ -106,6 +106,52 @@ sleep 2
 check "a child started during shutdown keeps the lock" 'locked'
 wait_exit "$l"
 check "the lock is released only after that child finished" '[ -e "$T/l.done" ] && ! locked'
+
+# With a user systemd manager the job runs in its own scope (#1929), so a
+# child orphaned out of the tree at once still keeps the lock: here the TERM
+# handler backgrounds work and exits immediately, between two polls.
+state=$(systemctl --user is-system-running 2>/dev/null) || true
+if [ -z "${KRYTIS_HEAVY_LOCK_NO_SCOPE:-}" ] && { [ "$state" = running ] || [ "$state" = degraded ]; }; then
+    cat >"$T/orphan.sh" <<EOF
+trap '(sleep 2; touch $T/o.done) & exit 0' TERM
+touch $T/o.up
+while :; do sleep 0.1; done
+EOF
+    KRYTIS_HEAVY_LOCK_GRACE=10 "$HL" -- bash "$T/orphan.sh" 2>/dev/null &
+    o=$!
+    CLEAN+=("$o")
+    wait_for "$T/o.up"
+    check "the job runs in its own scope" 'grep -q "/krytis-heavy-.*\.scope$" "/proc/$(pgrep -xf "bash $T/orphan.sh")/cgroup"'
+    kill -TERM "$o"
+    sleep 1
+    check "a child orphaned at once during shutdown keeps the lock" 'locked'
+    wait_exit "$o"
+    check "the lock is released only after the orphan finished" '[ -e "$T/o.done" ] && ! locked'
+
+    # A podman pause process (catatonit) that ended up in the job's scope is
+    # neither waited for nor killed: it holds every rootless container's user
+    # namespace. A script named catatonit stands in for it.
+    printf '#!/bin/sh\nwhile :; do sleep 1; done\n' >"$T/catatonit"
+    chmod +x "$T/catatonit"
+    cat >"$T/pause.sh" <<EOF
+(setsid $T/catatonit </dev/null >/dev/null 2>&1 &)
+touch $T/p.up
+while :; do sleep 0.1; done
+EOF
+    KRYTIS_HEAVY_LOCK_GRACE=3 "$HL" -- bash "$T/pause.sh" 2>/dev/null &
+    pp=$!
+    CLEAN+=("$pp")
+    wait_for "$T/p.up"
+    sleep 0.3
+    pause=$(pgrep -xf "/bin/sh $T/catatonit")
+    CLEAN+=("$pause")
+    kill -TERM "$pp"
+    wait_exit "$pp"
+    check "the stop doesn't wait for a pause process in the scope" '[ "$RC" = 143 ] && ! locked'
+    check "nor kill it" 'kill -0 "$pause" 2>/dev/null'
+else
+    echo "skip the job's scope: no user systemd manager, or KRYTIS_HEAVY_LOCK_NO_SCOPE is set"
+fi
 
 # A symlink at the lock path is refused, dangling or not, and nothing is
 # created where it points.

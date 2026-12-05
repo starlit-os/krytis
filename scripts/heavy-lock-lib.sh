@@ -73,15 +73,47 @@ _heavy_alive() {  # $1 still exists and isn't a zombie
     state=$(awk '{print $3}' "/proc/$1/stat" 2>/dev/null) || return 1
     [ -n "$state" ] && [ "$state" != Z ]
 }
-# Add the descendants of every live tracked process to _heavy_pids. Re-run at
-# every poll, so a process the job starts while it shuts down is waited for
-# as well. Those are not sent TERM: they are usually the job's own cleanup
-# (remote-build's rex block close, e2e_qemu_stop), and they get KILL only if
-# the grace period runs out. One
-# that forks and leaves the tree between two polls (a double-forking daemon)
-# is not tracked; nor is any daemon, as above. Tracking the job by cgroup (a
-# systemd-run --user --scope, waiting until it is empty) would close that gap:
-# #1929.
+# The job's own cgroup (#1929). Before running the job, its subshell moves
+# itself into a new transient scope of the user's systemd manager, so every
+# process it starts stays there, even one orphaned out of the process tree
+# (a cleanup step that backgrounds work and exits at once). Without a user
+# manager (a CI runner, a bare SSH login) the job just runs where it is, and
+# only the process tree is tracked. KRYTIS_HEAVY_LOCK_NO_SCOPE=1 forces that.
+_heavy_join_scope() {   # $1: unit name
+    local _
+    [ -z "${KRYTIS_HEAVY_LOCK_NO_SCOPE:-}" ] || return 0
+    command -v busctl >/dev/null 2>&1 || return 0
+    busctl --user call org.freedesktop.systemd1 /org/freedesktop/systemd1 \
+        org.freedesktop.systemd1.Manager StartTransientUnit 'ssa(sv)a(sa(sv))' \
+        "$1" fail 2 PIDs au 1 "$BASHPID" CollectMode s inactive-or-failed 0 \
+        >/dev/null 2>&1 || return 0
+    # The move happens when systemd runs the job: wait for it, so nothing the
+    # job forks is left behind in the old cgroup.
+    for _ in $(seq 1 40); do
+        grep -q "/$1\$" "/proc/$BASHPID/cgroup" 2>/dev/null && return 0
+        sleep 0.05
+    done
+    return 0
+}
+_heavy_scope_procs() {   # the processes in the job's scope, if it has one
+    local cg p
+    cg=$(systemctl --user show -p ControlGroup --value "$_heavy_scope" 2>/dev/null) || return 0
+    [ -n "$cg" ] || return 0
+    # Rootless podman's pause process holds the user namespace for every
+    # running container. Podman usually moves it into its own scope, but not
+    # always; never wait on it or kill it.
+    while read -r p; do
+        [ "$(cat "/proc/$p/comm" 2>/dev/null)" = catatonit ] || echo "$p"
+    done <"/sys/fs/cgroup$cg/cgroup.procs" 2>/dev/null || true
+}
+# Add the descendants of every live tracked process, and every process in the
+# job's scope, to _heavy_pids. Re-run at every poll, so a process the job
+# starts while it shuts down is waited for as well. Those are not sent TERM:
+# they are usually the job's own cleanup (remote-build's rex block close,
+# e2e_qemu_stop), and they get KILL only if the grace period runs out.
+# Without a scope, one that forks and leaves the tree between two polls is
+# not tracked; nor, either way, is a daemon that left on purpose (podman's
+# pause process, a root QEMU started through a privilege-escalation service).
 _heavy_refresh() {
     local p q new=""
     for p in $_heavy_pids; do
@@ -89,6 +121,9 @@ _heavy_refresh() {
         for q in $(_heavy_tree "$p"); do
             case " $_heavy_pids $new " in *" $q "*) ;; *) new="$new $q" ;; esac
         done
+    done
+    for q in $(_heavy_scope_procs); do
+        case " $_heavy_pids $new " in *" $q "*) ;; *) new="$new $q" ;; esac
     done
     _heavy_pids="$_heavy_pids$new"
 }
@@ -102,7 +137,7 @@ _heavy_left() {   # the tracked processes still alive
 _heavy_stop() {   # $1: exit status
     trap '' TERM HUP INT
     local n left grace="${KRYTIS_HEAVY_LOCK_GRACE:-60}"
-    _heavy_pids="$_heavy_child $(_heavy_tree "$_heavy_child")"
+    _heavy_pids="$_heavy_child $(_heavy_tree "$_heavy_child") $(_heavy_scope_procs)"
     # shellcheck disable=SC2086 # split the PID list on purpose
     kill -TERM $_heavy_pids 2>/dev/null || true
     n=0
@@ -154,7 +189,8 @@ _heavy_stop() {   # $1: exit status
 # job would carry on.
 heavy_lock_run() {
     local rc=0
-    "$@" 9<&- <&0 &
+    _heavy_scope="krytis-heavy-$BASHPID-$RANDOM.scope"
+    { _heavy_join_scope "$_heavy_scope"; "$@"; } 9<&- <&0 &
     _heavy_child=$!
     trap '_heavy_stop 143' TERM
     trap '_heavy_stop 129' HUP
