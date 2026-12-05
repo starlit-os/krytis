@@ -727,6 +727,18 @@ oci/krytis/image.bst        kind: script            (final OCI image)
       assembly commands below
 ```
 
+### Dropping junction-owned files: delete them in `image.bst`
+
+To keep files a freedesktop-sdk or gnome-build-meta element installs out of the image,
+delete them in `oci/krytis/image.bst`'s commands, as for `libgstspotify.so` (#500) and the
+installed test suites of gnome-desktop, fwupd and rtkit (#1866). The compose excludes
+(`devel`, `debug`, `static-blocklist`) are split domains each junction defines for its own
+elements, so krytis can't add a domain there without mirroring every element involved,
+and a mirror only to drop files means rebuilding its reverse dependencies. Use plain
+`rm`/`rm -r` without `-f`, so the build fails once upstream stops shipping the files and
+the command can go. When the files could reappear under another prefix, also fail the
+build on a `find` for them, as the installed-tests command does.
+
 ### `collect_initial_scripts` must build-depend on the element the image composes from
 
 The plugin collects systemd presets, sysusers and tmpfiles from the dependency

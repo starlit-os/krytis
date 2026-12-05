@@ -63,6 +63,21 @@ config:
       # the 0.102.8 ignore together.
       rm /layer%{libdir}/gstreamer-1.0/libgstspotify.so
 
+    - |
+      # Installed test suites (#1866): gnome-desktop (-Dinstalled_tests=true
+      # in overrides/gnome-desktop.bst, kept to match upstream's element),
+      # fwupd and rtkit ship ~8 MB of tests under these two directories.
+      # Nothing runs them on a user's machine. Plain `rm -r`, no -f, so the
+      # build fails if they stop shipping and this command can go; the find
+      # fails it if a suite turns up under another prefix.
+      rm -r /layer/usr/libexec/installed-tests /layer/usr/share/installed-tests
+      found=$(find /layer -name installed-tests)
+      if [ -n "$found" ]; then
+        echo "installed-tests still in the image (#1866):" >&2
+        echo "$found" >&2
+        exit 1
+      fi
+
     - glib-compile-schemas /layer/usr/share/glib-2.0/schemas
 
     - |
