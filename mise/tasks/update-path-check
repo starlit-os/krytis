@@ -68,6 +68,10 @@ DERIVED = {
         "gnome-build-meta's core/gnome-desktop.bst minus GTK3 (#1074)",
         "gtk3-mirror-check",
     ),
+    "overrides/gvfs.bst": (
+        "gnome-build-meta's sdk-deps/gvfs.bst without GOA and OneDrive (#1865)",
+        "gtk3-mirror-check",
+    ),
     "overrides/libdecor.bst": (
         "freedesktop-sdk's components/libdecor.bst minus GTK3 (#1075)",
         "gtk3-mirror-check",

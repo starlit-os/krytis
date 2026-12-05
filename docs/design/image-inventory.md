@@ -226,3 +226,5 @@ element does, its row's text is a review question.
 | `desktop/mesa-all-codecs.bst` | `freedesktop-sdk.bst:extensions/mesa/mesa.bst` | Mesa built with `video_codecs: all`. |
 | `overrides/libportal.bst` | `gnome-build-meta.bst:sdk/libportal.bst` | Built without its GTK3 backend (#1074). |
 | `overrides/gnome-desktop.bst` | `gnome-build-meta.bst:core/gnome-desktop.bst` | Built without its GTK3 library (#1074). |
+| `overrides/gvfs.bst` | `gnome-build-meta.bst:sdk-deps/gvfs.bst` | Builds GVfs without the GOA volume monitor or the OneDrive backend (#1865). |
+| `overrides/gvfs-daemon.bst` | `gnome-build-meta.bst:core/gvfs-daemon.bst` | Packages the GVfs daemons without the GOA and msgraph runtime dependencies (#1865). |
