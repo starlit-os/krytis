@@ -522,7 +522,10 @@ Each design choice exists for a reason:
   VM task names a krytis disk, socket or work dir, so long-lived VMs that aren't krytis jobs,
   such as materia's `bluefin-pilot-*` guests, can't stall the wait, or the shared lock held
   during it (#1920). The lock file is opened read-only, so one created by another user still
-  queues the build instead of failing it.
+  queues the build instead of failing it. Both locked sections run as a child under
+  `heavy_lock_run` (`scripts/heavy-lock-lib.sh`, the same code as `heavy-lock`; remote-build
+  sends its text to melog), so stopping either side keeps its lock until the whole build or
+  load has exited.
 - **Disk preflights fail before the build, not after it.** melog needs 25 GB free under
   `$HOME`, and the laptop's rootless podman store needs `KRYTIS_REMOTE_LOCAL_FREE_GB`
   (default 12). The laptop check runs first, so a 20-minute remote build never ends in

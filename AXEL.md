@@ -16,7 +16,7 @@ interfere with each other and so the machine's resources go to one job at a time
 `build-iso`, `chunkify`, `generate-disk`, and anything that boots a VM. That includes
 `boot-test`, `boot-vm`, `iso-boot-live`, `iso-e2e-test`, `oomd-test`, `upgrade-test`, and the
 `tpm-*`, `luks-*`, `shim-*` and other `*-test` tasks that start QEMU. Static checks
-(`docs-links`, `update-path-check`, `tracking-scripts-test`) and short `compositor-smoke`
+(`docs-links`, `update-path-check`, `tracking-scripts-test`, `heavy-lock-test`) and short `compositor-smoke`
 runs are light and can overlap.
 
 **Why they collide:**
@@ -61,8 +61,10 @@ so a build that fails or is killed never leaves it stuck. Killing the wrapper wi
 Ctrl-C (closing its Rex pane, for instance) sends TERM to the job's whole process tree,
 including QEMU or `bst` under `mise run`. The lock is released only once all of it has exited,
 and anything still running after 60 s gets KILL. The job never inherits the lock's descriptor,
-so a daemon it leaves behind can't hold the lock. `kill -9` on the wrapper can't be forwarded: the lock goes while the job keeps
-running. So stop a job by signalling the wrapper normally, or kill the job itself.
+so a daemon it leaves behind can't hold the lock. `kill -9` on the wrapper can't be forwarded:
+the lock goes while the job keeps running. So stop a job by signalling the wrapper normally,
+or kill the job itself. The lock code is `scripts/heavy-lock-lib.sh`, and
+`mise run heavy-lock-test` (Static gates) covers it.
 
 Put `mise run heavy-lock --` in front of the `mise run …` inside a Rex pane's `sh -c` too, so
 root steps queue the same way. The task prints `another heavy job holds … waiting` when it
@@ -111,7 +113,11 @@ The lock only covers jobs started under it. Two gaps remain:
 
 `remote-build` takes the lock itself. On the build host it holds the lock for the whole build.
 On the machine you run it from, it holds the lock from its check for other jobs through the
-`podman load` of the shipped image, so a local build can't replace `latest` in between. To tag
+`podman load` of the shipped image, so a local build can't replace `latest` in between. Both
+sections stop like `heavy-lock`: closing the build's tab on the build host, or interrupting
+`remote-build` during the load, keeps that machine's lock until the build or the load has
+exited. Interrupting `remote-build` while the remote build runs doesn't stop that build: it
+runs on in its own tab there and keeps the build host's lock until it finishes. To tag
 the shipped image in the same scope, wrap the whole thing on the machine you run it from:
 
 ```shell

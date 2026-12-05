@@ -9,24 +9,15 @@
 #   mise run heavy-lock -- mise run build --pull
 #   mise run heavy-lock -- mise run boot-test --image localhost/krytis:gh<n>
 #
-# Why not plain `flock /var/tmp/krytis-heavy.lock <cmd>`: flock(1) opens the
-# file with O_CREAT, and with fs.protected_regular=1 (the systemd default) the
-# kernel refuses an O_CREAT open of a file another user owns in a sticky
-# world-writable directory such as /var/tmp, even when the file exists. So
-# this creates the file world-writable only when it is missing and then opens
-# it read-only without O_CREAT. flock needs no write access.
-#
-# Nesting is safe: KRYTIS_HEAVY_LOCK_HELD=1 is exported to the command, and a
-# heavy-lock (or remote-build) inside it runs without taking the lock again.
-# Taking it again from a child process would wait on the parent forever.
-#
-# The command doesn't inherit the lock's file descriptor, so a daemon it leaves
-# behind (rootless podman's pause process, say) can't keep the lock. The lock
-# is released when the command exits; see the signal handling below.
+# How the lock is taken and how a stopped job is waited for:
+# scripts/heavy-lock-lib.sh.
 
 set -uo pipefail
 
-LOCK="${KRYTIS_HEAVY_LOCK:-/var/tmp/krytis-heavy.lock}"
+REPO_ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
+# shellcheck source=scripts/heavy-lock-lib.sh
+source "${REPO_ROOT}/scripts/heavy-lock-lib.sh"
+
 if [ $# -gt 0 ] && [ "$1" = "--" ]; then shift; fi
 [ $# -gt 0 ] || { echo "usage: mise run heavy-lock -- <command> [args...]" >&2; exit 2; }
 
@@ -34,73 +25,5 @@ if [ "${KRYTIS_HEAVY_LOCK_HELD:-}" = 1 ]; then
     exec "$@"
 fi
 
-[ -e "$LOCK" ] || (umask 000; : >>"$LOCK") 2>/dev/null || true
-exec 9<"$LOCK" || { echo "heavy-lock: cannot open $LOCK" >&2; exit 1; }
-if ! flock -n 9; then
-    echo "heavy-lock: another heavy job holds $LOCK; waiting for it to finish" >&2
-    flock 9
-fi
-export KRYTIS_HEAVY_LOCK_HELD=1
-
-# Run the command as a child. On TERM, HUP or INT (closing a Rex pane,
-# Ctrl-C), stop the job's whole process tree, not just the direct child, and
-# release the lock only once every process in it has exited: a QEMU or bst
-# started under `mise run` would otherwise keep running unlocked. The tree is
-# signalled process by process rather than through a process group, because a
-# job moved out of the terminal's foreground group would be stopped by SIGTTIN
-# at a PIN prompt. A privilege-escalation wrapper passes TERM on to its root
-# command, and the wait below sees root processes through /proc. Processes
-# that daemonized themselves out of the tree (rootless podman's pause process)
-# are left alone. SIGKILL can't be caught: `kill -9` on the wrapper releases
-# the lock while the job runs on, so stop a job with TERM. The explicit `<&0`
-# keeps the job's stdin: a backgrounded command in a non-interactive shell
-# otherwise reads /dev/null.
-"$@" 9<&- <&0 &
-child=$!
-
-tree() {   # every descendant of $1, parents before children
-    local p
-    for p in $(pgrep -P "$1"); do echo "$p"; tree "$p"; done
-}
-alive() {  # $1 still exists and isn't a zombie
-    local state
-    state=$(awk '{print $3}' "/proc/$1/stat" 2>/dev/null) || return 1
-    [ -n "$state" ] && [ "$state" != Z ]
-}
-stop() {
-    trap '' TERM HUP INT
-    local pids p n left=""
-    pids=$(tree $$)
-    # shellcheck disable=SC2086 # split the PID list on purpose
-    [ -z "$pids" ] || kill -TERM $pids 2>/dev/null
-    for n in $(seq 1 60); do
-        left=""
-        for p in $pids; do if alive "$p"; then left="$left $p"; fi; done
-        [ -z "$left" ] && break
-        [ "$n" = 1 ] && echo "heavy-lock: stopping the job; the lock is released once it has exited" >&2
-        sleep 1
-    done
-    if [ -n "$left" ]; then
-        echo "heavy-lock: still running after 60s, sending KILL:$left" >&2
-        # shellcheck disable=SC2086
-        kill -KILL $left 2>/dev/null
-    fi
-    # Hold the lock for as long as any of the job is alive, even if KILL
-    # failed (a root process this user can't signal) or TERM was ignored.
-    # Releasing it early would let the next heavy job overlap this one.
-    n=0
-    while :; do
-        left=""
-        for p in $pids; do if alive "$p"; then left="$left $p"; fi; done
-        [ -z "$left" ] && break
-        [ $((n % 12)) = 0 ] && echo "heavy-lock: holding the lock until these exit (stop them as root if needed):$left" >&2
-        n=$((n + 1))
-        sleep 5
-    done
-    wait "$child" 2>/dev/null
-    exit "$1"
-}
-trap 'stop 143' TERM
-trap 'stop 129' HUP
-trap 'stop 130' INT
-wait "$child"
+heavy_lock_take heavy-lock || exit 1
+heavy_lock_run "$@"

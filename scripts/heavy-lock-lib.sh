@@ -1,0 +1,114 @@
+# shellcheck shell=bash
+# The machine-wide heavy-job lock (AXEL.md § Builds and VM runs share the
+# machine with other threads). Sourced by mise/tasks/heavy-lock and
+# mise/tasks/remote-build, which also sends this file's text to the build
+# host, so it must stand alone: no sourcing, no repo paths.
+#
+#   heavy_lock_take <name>      take the lock on fd 9, waiting if it is held
+#   heavy_lock_run <cmd> [args] run a command (or shell function) as a child
+#                               that holds no lock descriptor, and on TERM,
+#                               HUP or INT stop its whole process tree and
+#                               keep the lock until all of it has exited
+#
+# Tested by mise run heavy-lock-test.
+
+HEAVY_LOCK="${KRYTIS_HEAVY_LOCK:-/var/tmp/krytis-heavy.lock}"
+
+# Heavy jobs started without the lock. QEMU counts only with "krytis" on its
+# command line (every krytis VM task names a krytis disk, socket or work dir),
+# so long-lived VMs that are not krytis jobs, such as materia bluefin-pilot
+# guests, don't hold a waiter forever (#1920). The brackets keep the pattern
+# from matching the shell that runs pgrep.
+# shellcheck disable=SC2034 # read by the scripts that source this
+HEAVY_JOB_PATTERN='[p]odman build --squash-all|[b]st .*build|[m]ise/tasks/(build|load-image|build-iso|chunkify|generate-disk|boot-test|boot-vm|iso-|[a-z0-9-]+-test)|[q]emu-system.*krytis'
+
+# Why not plain `flock /var/tmp/krytis-heavy.lock <cmd>`: flock(1) opens the
+# file with O_CREAT, and with fs.protected_regular=1 (the systemd default) the
+# kernel refuses an O_CREAT open of a file another user owns in a sticky
+# world-writable directory such as /var/tmp, even when the file exists. So the
+# file is created world-writable only when missing and then opened read-only
+# without O_CREAT. flock needs no write access.
+#
+# KRYTIS_HEAVY_LOCK_HELD=1 is exported so a nested heavy-lock or remote-build
+# doesn't take the lock again: from a child process that would wait on its
+# own parent forever.
+heavy_lock_take() {
+    [ -e "$HEAVY_LOCK" ] || (umask 000; : >>"$HEAVY_LOCK") 2>/dev/null || true
+    exec 9<"$HEAVY_LOCK" || { echo "$1: cannot open $HEAVY_LOCK" >&2; return 1; }
+    if ! flock -n 9; then
+        echo "$1: another heavy job holds $HEAVY_LOCK; waiting for it to finish" >&2
+        flock 9
+    fi
+    export KRYTIS_HEAVY_LOCK_HELD=1
+}
+
+_heavy_tree() {   # every descendant of $1, parents before children
+    local p
+    for p in $(pgrep -P "$1"); do echo "$p"; _heavy_tree "$p"; done
+}
+_heavy_alive() {  # $1 still exists and isn't a zombie
+    local state
+    state=$(awk '{print $3}' "/proc/$1/stat" 2>/dev/null) || return 1
+    [ -n "$state" ] && [ "$state" != Z ]
+}
+# Every command here tolerates failure: under the caller's `set -e` a kill of
+# a process that has just exited would end the shell and drop the lock early.
+_heavy_stop() {   # $1: exit status
+    trap '' TERM HUP INT
+    local pids p n left=""
+    pids="$_heavy_child $(_heavy_tree "$_heavy_child")"
+    # shellcheck disable=SC2086 # split the PID list on purpose
+    kill -TERM $pids 2>/dev/null || true
+    for n in $(seq 1 "${KRYTIS_HEAVY_LOCK_GRACE:-60}"); do
+        left=""
+        for p in $pids; do if _heavy_alive "$p"; then left="$left $p"; fi; done
+        [ -z "$left" ] && break
+        [ "$n" = 1 ] && echo "heavy-lock: stopping the job; the lock is released once it has exited" >&2
+        sleep 1
+    done
+    if [ -n "$left" ]; then
+        echo "heavy-lock: still running after ${KRYTIS_HEAVY_LOCK_GRACE:-60}s, sending KILL:$left" >&2
+        # shellcheck disable=SC2086
+        kill -KILL $left 2>/dev/null || true
+    fi
+    # Hold the lock for as long as any of the job is alive, even if KILL
+    # failed (a root process this user can't signal) or TERM was ignored.
+    # Releasing it early would let the next heavy job overlap this one.
+    n=0
+    while :; do
+        left=""
+        for p in $pids; do if _heavy_alive "$p"; then left="$left $p"; fi; done
+        [ -z "$left" ] && break
+        [ $((n % 12)) = 0 ] && echo "heavy-lock: holding the lock until these exit (stop them as root if needed):$left" >&2
+        n=$((n + 1))
+        sleep 5
+    done
+    wait "$_heavy_child" 2>/dev/null || true
+    exit "$1"
+}
+
+# The job runs as a child so that a signal to this shell (closing a Rex pane,
+# Ctrl-C, `rex block close`) can stop the whole job, not just the direct
+# child: a QEMU, bst or podman load started under it would otherwise keep
+# running unlocked. The tree is signalled process by process rather than
+# through a process group, because a job moved out of the terminal's
+# foreground group would be stopped by SIGTTIN at a PIN prompt. A
+# privilege-escalation wrapper passes TERM on to its root command, and the
+# wait sees root processes through /proc. Processes that daemonized out of the
+# tree (rootless podman's pause process) are left alone, and since the job
+# never inherits fd 9 they can't keep the lock. SIGKILL can't be caught:
+# `kill -9` on the holder releases the lock while the job runs on, so stop a
+# job with TERM. The explicit `<&0` keeps stdin: a backgrounded command in a
+# non-interactive shell otherwise reads /dev/null. A shell function runs in a
+# subshell, which doesn't inherit EXIT traps: set them inside the function.
+heavy_lock_run() {
+    local rc=0
+    "$@" 9<&- <&0 &
+    _heavy_child=$!
+    trap '_heavy_stop 143' TERM
+    trap '_heavy_stop 129' HUP
+    trap '_heavy_stop 130' INT
+    wait "$_heavy_child" || rc=$?
+    trap - TERM HUP INT
+    return "$rc"
+}

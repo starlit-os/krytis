@@ -18,6 +18,9 @@
 #                       Only `git fetch` runs there; the build uses a separate worktree.
 #   KRYTIS_REMOTE_LOCAL_FREE_GB  Free GB the local podman store needs before a load. Default 12.
 
+# The ship functions run inside load_region, which heavy_lock_run invokes by
+# name, so shellcheck sees none of them called.
+# shellcheck disable=SC2329
 set -euo pipefail
 
 # No default: the build host is one operator's machine, so it comes from
@@ -48,6 +51,10 @@ command -v rex >/dev/null || { echo "remote-build: rex is not installed" >&2; ex
 command -v zstd >/dev/null || { echo "remote-build: zstd is not installed" >&2; exit 1; }
 
 r() { rex -S "$HOST" "$@"; }
+
+REPO_ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
+# shellcheck source=scripts/heavy-lock-lib.sh
+source "${REPO_ROOT}/scripts/heavy-lock-lib.sh"
 
 # Under `mise run heavy-lock` this machine's heavy-job lock is already held.
 # If the build host is this machine, the remote side would wait on that lock
@@ -122,24 +129,15 @@ echo "remote-build: log $log"
 
 # One heavy job at a time per host: every build writes localhost/krytis:latest.
 # The same lock local builds and VM runs take (AXEL.md § Builds and VM runs
-# share the machine with other threads), held until this script exits.
-# Opened read-only: flock needs no write access, so a lock file another user
-# created (0644) still queues this job instead of failing it. A new one is
-# made world-writable for the same reason.
-lock=/var/tmp/krytis-heavy.lock
-[ -e "$lock" ] || (umask 000; : >>"$lock") 2>/dev/null || true
-exec 9<"$lock"
-if ! flock -n 9; then echo "remote-build: another heavy job holds the lock; waiting"; flock 9; fi
-# The braced block below runs with fd 9 closed for every command it starts:
-# bash keeps the lock on a close-on-exec copy, so a daemon the build leaves
-# behind (rootless podman pause process) cannot hold the lock after exit.
-{
-# Heavy jobs started without the lock: the AXEL.md pgrep list, plus podman
-# build. QEMU counts only with "krytis" on its command line (every krytis VM
-# task names a krytis disk, socket or work dir), so long-lived VMs that are not
-# krytis jobs, such as materia bluefin-pilot guests, cannot hold this lock
-# forever (#1920). The brackets keep the pattern from matching this script.
-while pgrep -f "[p]odman build --squash-all|[b]st .*build|[m]ise/tasks/(build|load-image|build-iso|chunkify|generate-disk|boot-test|boot-vm|iso-|[a-z0-9-]+-test)|[q]emu-system.*krytis" >/dev/null; do
+# share the machine with other threads), from scripts/heavy-lock-lib.sh, which
+# is prepended to this script. The build runs as a child under
+# heavy_lock_run: if this script is stopped (the Rex tab is closed, or
+# remote-build is interrupted and closes it), the lock stays held until the
+# whole build has exited, and nothing the build leaves behind holds it.
+heavy_lock_take remote-build
+build_region() {
+# Heavy jobs started without the lock (#1920 for the QEMU match).
+while pgrep -f "$HEAVY_JOB_PATTERN" >/dev/null; do
     echo "remote-build: another krytis build or VM job is running here; waiting 60s"; sleep 60
 done
 
@@ -162,8 +160,10 @@ cd "$wt"
 mise trust -q >/dev/null 2>&1 || true
 mise run build $cache $force
 echo "remote-build: image $(podman image inspect --format "{{.Id}}" localhost/krytis:latest)"
-} 9<&-
+}
+heavy_lock_run build_region
 '
+REMOTE_BUILD="$(cat "${REPO_ROOT}/scripts/heavy-lock-lib.sh")"$'\n'"$REMOTE_BUILD"
 
 created=$(r run -s "$SESSION" --label "build $SHORT" --keep-open --focus=false --json -- \
     bash -c "$REMOTE_BUILD" remote-build "$REMOTE_REPO" "$SHA" "$CACHE_FLAG" "$FORCE")
@@ -371,21 +371,22 @@ ship_attempt() {
 # Loading replaces this machine's $IMAGE tag, which another session's gates or
 # boot-test may be reading by name (docs/skills/mise.md § Standard build workflow).
 # Hold this machine's heavy-job lock from here to the end of the script, so
-# no local build can start between the check below and the load. Opened the
-# same way as mise/tasks/heavy-lock, and skipped when that task already holds
-# it for us (taking it again would wait on our own parent forever).
+# no local build can start between the check below and the load. Skipped when
+# mise run heavy-lock already holds it for us (taking it again would wait on
+# our own parent forever). The rest runs as a child under heavy_lock_run
+# (scripts/heavy-lock-lib.sh): if remote-build is stopped mid-load, the lock
+# stays held until podman load and the rest of the tree have exited, and
+# nothing left behind (the rex forward, podman's pause process) holds it.
 if [ "${KRYTIS_HEAVY_LOCK_HELD:-}" != 1 ]; then
-    lock=/var/tmp/krytis-heavy.lock
-    [ -e "$lock" ] || (umask 000; : >>"$lock") 2>/dev/null || true
-    exec 9<"$lock"
-    if ! flock -n 9; then echo "remote-build: another heavy job holds the lock here; waiting before loading"; flock 9; fi
+    heavy_lock_take remote-build
 fi
-# Everything from here to the end of the script runs with fd 9 closed for the
-# commands it starts (bash holds the lock on a close-on-exec copy), so the
-# background rex forward or podman's pause process can't keep the lock.
-{
+load_region() {
+# A subshell doesn't inherit the EXIT trap: tear down this side's attempt here.
+trap cleanup EXIT
+trap "exit 130" INT
+trap "exit 143" TERM
 # Jobs started without the lock. Same pattern as the remote side (#1920).
-while pgrep -f "[p]odman build --squash-all|[b]st .*build|[m]ise/tasks/(build|load-image|build-iso|chunkify|generate-disk|boot-test|boot-vm|iso-|[a-z0-9-]+-test)|[q]emu-system.*krytis" >/dev/null; do
+while pgrep -f "$HEAVY_JOB_PATTERN" >/dev/null; do
     echo "remote-build: a krytis build or VM job is running on this machine; waiting 60s before loading"; sleep 60
 done
 
@@ -431,4 +432,7 @@ else
     echo "remote-build: $IMAGE is $LOCAL_ID (built from $SHORT on $HOST, gates passed there)"
 fi
 echo "remote-build: next: mise run boot-test"
-} 9<&-
+}
+rc=0
+heavy_lock_run load_region || rc=$?
+exit "$rc"
