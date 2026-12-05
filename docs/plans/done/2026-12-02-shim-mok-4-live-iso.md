@@ -2,7 +2,8 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Issue:** #1822 (parent #1364) · **Status (2026-12-02):** not started. Needs part 1
+**Issue:** #1822 (parent #1364) · **Status (2026-12-05):** Tasks 1–4 done on melog; left: a
+`publish.yml` run that attaches the live UKI, then `--payload-image` on it. Was (2026-12-02): not started. Needs part 1
 (shim, `mmx64.efi`, the certificate). Its full test needs part 3. Design and Security
 Gates: decision D1 below changes where a signing key is used (approved 2026-12-02). Revised after entrapta's
 review of `5136120` (PR #1847).
@@ -201,7 +202,10 @@ boot on a sealed ISO.
   with one module file changed. It refuses, naming both module-tree digests. Hand it a UKI
   whose `.krytis` was edited after signing. It refuses on the signature, before reading
   the section.
-- [ ] **Step 5:** Run `mise run build-iso --sealed --payload-image <published digest>`,
+- [ ] **Step 5:** *(Partly, 2026-12-05: `--sealed --seal-live-uki` built and verified twice,
+  with and without `--debug`; a full unsealed `mise run build-iso` wasn't rerun, its
+  `build-iso.sh` output matched origin/main's instead; `--payload-image` waits for the
+  first publish that attaches a live UKI.)* Run `mise run build-iso --sealed --payload-image <published digest>`,
   `mise run build-iso --sealed --seal-live-uki` (local image) and `mise run build-iso`,
   then the assertions. All pass.
 - [ ] **Step 6: Commit** `feat(live): shim + signed live UKI on the sealed ISO (#1822)`.
@@ -214,7 +218,11 @@ boot on a sealed ISO.
 > resets the guest (part 2's quirk). `iso-boot-live` got `--ovmf-vars-template` and
 > `iso-install-test` `--live-secure-boot` for Step 6. Results on
 > `krytis-live-sealed.iso` (payload `87f3e98d…`): `off`, `mok`, `iso-root`, `no-mok`,
-> `cancel`, `unsigned-uki` PASS; `manual-from-disk` (a person through noVNC) PASS.
+> `cancel`, `unsigned-uki` PASS; `manual-from-disk` (a person through noVNC) PASS, twice.
+> Step 6: `mise run build-iso --sealed --seal-live-uki --debug`, then
+> `mise run iso-install-test --live-secure-boot` (payload `08a3141f…`): the installer
+> reported "trusted already (trust=mok): nothing queued", and the installed disk booted on
+> the live VM's varstore through shim with no MokManager (`installed-enrolled: PASS`).
 
 **Files:**
 - Modify: `mise/tasks/iso-boot-live`:
@@ -241,11 +249,11 @@ boot on a sealed ISO.
   ISO's ESP image (`sbattach --remove`), with the MOK enrolled. Assert systemd-boot's
   rejection on the console and no SSH within 180 s.
 - [x] **Step 5:** Run `--secure-boot off`. The live session comes up as it does today.
-- [ ] **Step 6: Install from the Secure Boot-on live session** with part 3's wrapper.
+- [x] **Step 6: Install from the Secure Boot-on live session** with part 3's wrapper.
   Boot the installed disk on that same varstore (part 3's `iso-install-test --keep-vars …
   --shim-boot`). It reaches SSH with `mode=mok` and no second MokManager prompt. This is
   the end-to-end target #1822 describes.
-- [ ] **Step 7: Commit** `test(live): boot the sealed ISO with Secure Boot on (#1822)`.
+- [x] **Step 7: Commit** `test(live): boot the sealed ISO with Secure Boot on (#1822)`.
 
 ### Task 4: User docs
 

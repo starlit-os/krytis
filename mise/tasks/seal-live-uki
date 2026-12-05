@@ -8,7 +8,7 @@
 # A sealed ISO boots shim → Krytis-signed systemd-boot → this UKI, so the live
 # kernel, the live initramfs and the live command line must be one signed file.
 # It's signed once, here, with the db key (decision D1 in
-# docs/plans/2026-12-02-shim-mok-4-live-iso.md; docs/design/secure-boot-uki.md):
+# docs/plans/done/2026-12-02-shim-mok-4-live-iso.md; docs/design/secure-boot-uki.md):
 # publish.yml runs this after pushing the sealed image and attaches the result
 # to that exact manifest, and build-iso --sealed looks it up by the payload's
 # digest, so ISO assembly never needs a key.

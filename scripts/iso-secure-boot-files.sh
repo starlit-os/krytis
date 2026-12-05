@@ -14,7 +14,7 @@
 #
 # Never falls back to an unsigned live boot: no referrer and no --seal-live-uki
 # is an error naming both ways out (decision D1 in
-# docs/plans/2026-12-02-shim-mok-4-live-iso.md).
+# docs/plans/done/2026-12-02-shim-mok-4-live-iso.md).
 #
 # Signatures are checked with sbverify inside the payload image, against the
 # payload's own certificate, before anything else reads the files: an edited
