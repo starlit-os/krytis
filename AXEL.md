@@ -36,35 +36,62 @@ runs are light and can overlap.
   failures (compare #764, where a busy guest starved `boot-test`'s probe into a timeout). Two
   builds side by side are both slower than the same two run one after the other.
 
-**Before a heavy job:**
+**Run every heavy job under one machine-wide lock.** Looking for running jobs and then
+starting your own is not enough: two threads can both find the machine idle and start
+together. `flock` takes the lock atomically, and it waits until the lock is free without
+polling:
 
-1. **Look for other work.** `axel thread ls` lists the threads, and a `working` thread on the
-   krytis project may be about to start one. Check for a heavy job already running:
+```shell
+flock /var/tmp/krytis-heavy.lock mise run build --pull
+flock /var/tmp/krytis-heavy.lock mise run boot-test --image localhost/krytis:gh<issue>
+```
 
-   ```shell
-   pgrep -af 'qemu-system|bst .*build|mise/tasks/(build|load-image|remote-build|build-iso|chunkify|generate-disk|boot-test|boot-vm|iso-|[a-z0-9-]+-test)'
-   ```
+Put `flock /var/tmp/krytis-heavy.lock` in front of the `mise run …` inside a Rex pane's
+`sh -c` too, so root steps queue the same way. If the lock is taken, tell the owner the pane
+is queued, so they don't wait at a PIN prompt that hasn't appeared. `flock -n
+/var/tmp/krytis-heavy.lock true` exits 1 while another job holds the lock, which shows
+whether yours would queue. The lock is released when its command exits, so a build that
+fails or is killed never leaves it stuck.
 
-   `pgrep` sees every user's processes, so root jobs running in other Rex panes show up too.
-   Long-lived VMs that aren't krytis jobs also match `qemu-system`, for example materia's
-   `bluefin-pilot-*` guests on melog (`-name bluefin-pilot-…`). They run for days, so don't
-   wait for them. Count them as standing load on the machine.
-2. **If something is running, wait for it.** Don't start a second heavy job alongside it. Wait
-   in the background until it exits (a `run_in_background` Bash command looping on that
-   `pgrep` with a sleep), then start yours. Prefer light work while you wait.
-3. **You can't message another thread's agents.** `send` reaches only agents on your own
-   thread. If the other thread has to pause, or its job looks stuck, tell the owner. Give them
-   the thread ID from `axel thread ls` and the PID that `pgrep` printed, and let them decide.
-   Don't kill another thread's processes or VMs.
-4. **Tag your image right after `build` finishes** (`localhost/krytis:gh<issue>`). Check its
-   `IMAGE_VERSION` against your build log, then use `--image <that tag>` for `boot-test` and
-   `load-image-root`. A tag of your own protects the image even if coordination fails.
-5. **Clean up after a VM run.** Stop VMs you started (`iso-boot-live` leaves QEMU running) and
-   keep `--debug-keep` work dirs only while you need them, so the next thread finds the ports
-   free and the disk space back.
-6. **When a heavy job overlapped yours anyway,** say so in the PR. Re-run the gates if the other
-   build's `Successfully tagged localhost/krytis:latest` came during yours. Re-run a VM test
-   that timed out while the other job was running before treating the timeout as a failure.
+The lock only covers jobs started under it. Three gaps remain:
+
+- **A job started without the lock,** such as a build the owner started by hand or an older
+  thread that doesn't know about the lock. Before you start, check for one:
+
+  ```shell
+  pgrep -a qemu-system
+  pgrep -af '[b]st .*build|[m]ise/tasks/(build|load-image|remote-build|build-iso|chunkify|generate-disk|boot-test|boot-vm|iso-|[a-z0-9-]+-test)'
+  ```
+
+  The brackets stop the pattern from matching itself. Without them, the command line of the
+  shell running `pgrep` matches too, along with any other thread's loop that waits on the
+  same pattern. `pgrep` sees every user's processes, so root jobs in other Rex panes show
+  up. Long-lived VMs that aren't krytis jobs also match `qemu-system`, for example materia's
+  `bluefin-pilot-*` guests on melog (`-name bluefin-pilot-…`). They run for days, so count
+  them as standing load and don't wait for them.
+- **A VM that outlives its task.** `iso-boot-live` puts QEMU in the background and returns, which
+  releases the lock while the VM is still up. Stop it as soon as your checks are done. The
+  `pgrep -a qemu-system` check above catches one that another thread left running.
+- **`remote-build`.** It takes the lock on the machine you run it from, not on melog where the
+  build runs. Run the checks above on melog first, over Rex.
+
+**You can't message another thread's agents.** `send` reaches only agents on your own
+thread. If another thread's job has to pause, or looks stuck, tell the owner. Give them the
+thread ID from `axel thread ls` and the PID `pgrep` printed, and let them decide. Don't kill
+another thread's processes or VMs.
+
+**Tag your image right after `build` finishes** (`localhost/krytis:gh<issue>`), check its
+`IMAGE_VERSION` against your build log, and use that tag for every later step: `--image` for
+`boot-test` and `load-image-root`, and for the gates (`docs/skills/mise.md` § Parallel builds on
+one machine share `localhost/krytis:latest`). A tag of your own protects the image even
+where the lock doesn't reach.
+
+**Clean up after a VM run.** Stop the VMs you started, and keep `--debug-keep` work dirs only
+while you need them, so the next job finds the ports free and the disk space back.
+
+**When another heavy job overlapped yours anyway,** say so in the PR. Re-run the gates against
+your tag. Re-run a VM test that timed out during the overlap before treating the timeout as
+a failure.
 
 ## Root steps run in a Rex pane, not in the agent's shell
 

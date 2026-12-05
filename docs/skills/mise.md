@@ -440,16 +440,20 @@ To keep your own image:
    done
    ```
 
-The gates still run against `latest`. A build that finishes during your gates can make
-them check the other image, so you can't be sure your own image passed. Under Axel, check
-before starting a build that no other heavy job is running (`AXEL.md` § Builds and VM runs
-share the machine with other threads). Otherwise, compare the time of the other build's
-`Successfully tagged localhost/krytis:latest` line with your gates, and re-run your gates
-if the two overlapped. They take your tag directly: `lint --tag` and
-`portal-routing-check --tag`, plus `--image` on `umbriel-config-validate`,
-`cracklib-dict-check`, `sigpolicy-check` and `swap-audit`. #1910's gates overlapped the
-#1865 build by about two minutes, and re-running all six against `localhost/krytis:gh1910`
-passed.
+The gates inside `mise run build` read `latest` again for each gate. A replacement at any
+point from your `podman load` to your last gate can make one or more of them check the
+other image, and nothing in the log shows it. Two ways to rule that out:
+
+- **Serialise heavy jobs** so that no other build can load while yours runs. Under Axel, run
+  every build under the machine-wide lock: `flock /var/tmp/krytis-heavy.lock mise run build`
+  (`AXEL.md` § Builds and VM runs share the machine with other threads).
+- **Re-run the gates against your own tag** whenever a build ran without the lock, or another
+  build's `Successfully tagged localhost/krytis:latest` came anywhere between your load and
+  your last gate. Nothing else writes your tag, so it can't change under you. The gates take
+  it directly: `lint --tag` and `portal-routing-check --tag`, and `--image` on
+  `umbriel-config-validate`, `cracklib-dict-check`, `sigpolicy-check` and `swap-audit`.
+  #1910's gates overlapped a #1865 build by about two minutes, and all six passed when
+  re-run against `localhost/krytis:gh1910`.
 
 ## Building on melog: `mise run remote-build`
 
