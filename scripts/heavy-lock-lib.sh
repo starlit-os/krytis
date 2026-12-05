@@ -37,7 +37,7 @@ heavy_lock_take() {
     exec 9<"$HEAVY_LOCK" || { echo "$1: cannot open $HEAVY_LOCK" >&2; return 1; }
     if ! flock -n 9; then
         echo "$1: another heavy job holds $HEAVY_LOCK; waiting for it to finish" >&2
-        flock 9
+        flock 9 || { echo "$1: cannot lock $HEAVY_LOCK" >&2; return 1; }
     fi
     export KRYTIS_HEAVY_LOCK_HELD=1
 }
@@ -101,6 +101,9 @@ _heavy_stop() {   # $1: exit status
 # job with TERM. The explicit `<&0` keeps stdin: a backgrounded command in a
 # non-interactive shell otherwise reads /dev/null. A shell function runs in a
 # subshell, which doesn't inherit EXIT traps: set them inside the function.
+# Call heavy_lock_run plainly, not from ||, &&, if or !: bash turns off set -e
+# for everything those run, the job included, so a failing step in a function
+# job would carry on.
 heavy_lock_run() {
     local rc=0
     "$@" 9<&- <&0 &

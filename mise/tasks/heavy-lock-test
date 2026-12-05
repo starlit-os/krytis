@@ -40,9 +40,11 @@ wait_for() {  # $1: file to appear, within 10 s
     return 1
 }
 wait_exit() {  # $1: pid; sets RC; gives up after 30 s
-    local _
+    local _ state
     for _ in $(seq 1 300); do
-        if ! kill -0 "$1" 2>/dev/null; then wait "$1"; RC=$?; return 0; fi
+        # Gone or a zombie: wait collects its status either way.
+        state=$(awk '{print $3}' "/proc/$1/stat" 2>/dev/null) || state=""
+        if [ -z "$state" ] || [ "$state" = Z ]; then wait "$1"; RC=$?; return 0; fi
         sleep 0.1
     done
     RC=timeout
@@ -125,6 +127,25 @@ wait_exit "$f"
 check "the region's EXIT trap ran" '[ -e "$T/f.done" ]'
 check "the region exits 129 under set -e" '[ "$RC" = 129 ]'
 check "the lock is free after the region" '! locked'
+
+# A failing step in a function job under set -e stops the job and fails the
+# run, as remote-build's load_region relies on.
+bash -c "
+    set -euo pipefail
+    source '$LIB'
+    heavy_lock_take test 2>/dev/null
+    region() { false; touch $T/e.reached; }
+    heavy_lock_run region
+    touch $T/e.after
+"
+RC=$?
+check "a failing step fails a set -e function job" '[ "$RC" = 1 ] && [ ! -e "$T/e.reached" ] && [ ! -e "$T/e.after" ]'
+
+# A lock that can't be taken stops the job instead of running it unlocked.
+: >"$T/nolock"; chmod 000 "$T/nolock"
+KRYTIS_HEAVY_LOCK="$T/nolock" "$HL" -- touch "$T/u.ran" 2>/dev/null
+RC=$?
+check "a lock that can't be opened stops the job" '[ "$RC" != 0 ] && [ ! -e "$T/u.ran" ]'
 
 # The heavy-job pattern. Each fake process is a sleep renamed through exec -a,
 # and only its own PID is looked for, since this test is itself a *-test task.

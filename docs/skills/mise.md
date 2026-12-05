@@ -445,8 +445,11 @@ point from your `podman load` to your last gate can make one or more of them che
 other image, and nothing in the log shows it. Two ways to rule that out:
 
 - **Serialise heavy jobs** so that no other build can load while yours runs. Under Axel, run
-  every build under the machine-wide lock: `mise run heavy-lock -- mise run build --pull`
-  (`AXEL.md` § Builds and VM runs share the machine with other threads).
+  every build under the machine-wide lock, with the tag inside the same locked command
+  (`AXEL.md` § Builds and VM runs share the machine with other threads):
+  `mise run heavy-lock -- sh -c 'mise run build --pull && podman tag localhost/krytis:latest localhost/krytis:gh<issue>'`.
+  The gates run inside `mise run build`, so the lock covers them all, and the tag names the
+  image they checked. Later steps take the tag, which nothing else writes.
 - **Re-run the gates against your own tag** whenever a build ran without the lock, or another
   build's `Successfully tagged localhost/krytis:latest` came anywhere between your load and
   your last gate. Nothing else writes your tag, so it can't change under you. The gates take

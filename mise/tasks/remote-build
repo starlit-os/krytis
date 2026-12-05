@@ -433,6 +433,7 @@ else
 fi
 echo "remote-build: next: mise run boot-test"
 }
-rc=0
-heavy_lock_run load_region || rc=$?
-exit "$rc"
+# Called plainly, never from ||, && or if: bash turns off set -e for everything
+# run from those, including load_region in its subshell, and a failed load
+# would then carry on and report success.
+heavy_lock_run load_region
