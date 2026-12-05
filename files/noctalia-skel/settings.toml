@@ -29,7 +29,7 @@ behavior_order = [ "lock", "screen-off", "suspend-on-battery" ]
     timeout = 900
 
 [plugins]
-enabled = [ "dumbasaroc/bazaarsearch" ]
+enabled = [ ]
 
 [[plugins.source]]
 kind = "git"

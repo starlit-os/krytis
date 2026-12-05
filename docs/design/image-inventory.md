@@ -149,7 +149,7 @@ element does, its row's text is a review question.
 | `config/noctalia-assets.bst` | Extra images in noctalia's assets directory. |
 | `config/flatpak-preinstall.bst` | Installs krytis's system Flatpaks (Bazaar, Zed), each once per system. |
 | `config/bazaar-config.bst` | Bazaar's curated page, blocklist and `/etc` read access. |
-| `config/starlit-update.bst` | Daily timer that updates bootc, system Flatpaks, firmware and mise tools. |
+| `config/starlit-update.bst` | Daily timers that update bootc, system and user Flatpaks, firmware and mise tools. |
 
 #### `stacks/desktop-apps.bst`
 

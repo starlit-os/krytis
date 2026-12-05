@@ -12,8 +12,8 @@
 #
 # Ported from projectbluefin/common system_files/bluefin/etc/bazaar/, minus
 # the hooks (they steer users to ujust/Homebrew, which krytis doesn't have),
-# minus the bazaar.service user unit (files/umbriel/config.toml already
-# spawns bazaar-daemon, #763), and minus the
+# minus the bazaar.service user unit (krytis runs no Bazaar background
+# daemon; starlit-update's timers update Flatpaks, #1909), and minus the
 # JXL banner art (Bluefin branding; files/bazaar/curated.yaml uses gradients).
 kind: manual
 

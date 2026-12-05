@@ -343,8 +343,9 @@ podman run --rm -v "$PWD/files/umbriel:/etc/xdg/umbriel:ro,Z" \
   ahead of `xdg-desktop-portal-umbriel`'s own (`default=umbriel;gtk`). The other ten
   variables port unchanged.
 - **`general.autostart` entries are command *lines*, not argv.** Verified in a
-  headless run: `spawned 'flatpak run --command=bazaar-daemon
-  io.github.kolunmi.Bazaar --no-window'`. The niri equivalent was a
+  headless run of the former bazaar-daemon autostart (removed in #1909):
+  `spawned 'flatpak run --command=bazaar-daemon io.github.kolunmi.Bazaar
+  --no-window'`. The niri equivalent was a
   `spawn-at-startup` with separate argv tokens.
 - **`[keybinds]` merges by key, so upstream's binds survive.** The port can
   override a key but cannot *remove* one: there is no unbind syntax, and an
@@ -1392,13 +1393,16 @@ immediately: the compositor came up perfectly and all three markers were missing
 marker belongs to the process under test before trusting it; a passing grep against a
 combined stdout proves only that *something* logged it.
 
-`launch requested for 'flatpak run --command=bazaar-daemon … --no-window' (pid N) on WAYLAND_DISPLAY=` is umbriel
-reporting that it acted on krytis's `autostart`, so `--shipped-config` is also the proof that
-the `[include]` overlay really **merged** rather than merely parsed — a validator cannot tell
-those apart. The marker was `spawned 'noctalia'` until #1253 moved noctalia to `noctalia.service`, and
-`spawned '<cmd>' on` until an umbriel bump in late November 2026 reworded it to
-`launch requested for '<cmd>' (pid N) on` (read from `strings /usr/bin/umbriel`), which
-failed `--shipped-config` on `main` with the compositor working fine. A smoke marker is
+`--shipped-config` also has to prove the `[include]` overlay really **merged** rather than merely
+parsed — a validator cannot tell those apart. The task passes `-s` a probe that asks the running
+compositor `umbriel config get layout.gap` and echoes `smoke: layout.gap=<N>`. krytis sets `4` in
+`files/umbriel/layout.toml`, an include fragment, over upstream's `8`, so `<4>` proves the merge
+and `<8>` in default mode proves the empty-file isolation. Pick a probe key from an *included*
+fragment: a key set directly in `config.toml` would pass even if every include were dropped.
+Until #1909 the proof was umbriel's `launch requested for '<bazaar-daemon cmd>' (pid N)` log line
+for krytis's only `autostart`. Before that the marker was `spawned 'noctalia'` (until #1253), and an
+umbriel bump in late November 2026 reworded `spawned '<cmd>' on` to `launch requested for …`,
+which failed `--shipped-config` with the compositor working fine. A log-line marker is
 upstream log text: when one goes missing, check the binary's strings before the config.
 Observed on the reference machine (Iris Xe):
 `[wlr] [render/fx_renderer/fx_renderer.c:600] GL renderer: Mesa Intel(R) Iris(R) Xe Graphics (RPL-U)`.
@@ -2778,7 +2782,7 @@ A user manager may arm its own units. oomd accepts a ManagedOOM registration fro
 
 Count kernel OOM kills with `journalctl _TRANSPORT=kernel`, not `-k`, which reads only the current boot. The plan is `docs/plans/2026-11-22-oomd-swap-exhaustion.md`.
 
-**Don't port Ubuntu 26.10's `OOMScoreAdjust` tiering as is.** Ubuntu lowers `user@.service` and about 39 session units to `-500` and leaves apps at `DefaultOOMScoreAdjust=100`. A child inherits `oom_score_adj` at fork, and a scope has no exec context, so it has no `OOMScoreAdjust=` to reset it. Scopes accept only `RuntimeMaxSec`, `TimeoutStopSec` and `OOMPolicy` beyond cgroup settings (`load-fragment-gperf.gperf.in`). A compositor at `-500` would therefore pass `-500` to everything it spawns into a scope: Mod+Return's seance, nautilus, noctalia, bazaar-daemon, and any spawn bind a user adds. A large build in that terminal would then outlive every app systemd started at `100`. Today every session process sits at `200` (the user manager's default), so the kernel kills the largest process, and the compositor and noctalia (~200 MB) are rarely that. Tiering needs the spawner to reset the child's value first, the way niri already restores `RLIMIT_NOFILE` for its children. It was rejected for #1216 on these grounds.
+**Don't port Ubuntu 26.10's `OOMScoreAdjust` tiering as is.** Ubuntu lowers `user@.service` and about 39 session units to `-500` and leaves apps at `DefaultOOMScoreAdjust=100`. A child inherits `oom_score_adj` at fork, and a scope has no exec context, so it has no `OOMScoreAdjust=` to reset it. Scopes accept only `RuntimeMaxSec`, `TimeoutStopSec` and `OOMPolicy` beyond cgroup settings (`load-fragment-gperf.gperf.in`). A compositor at `-500` would therefore pass `-500` to everything it spawns into a scope: Mod+Return's seance, nautilus, noctalia, and any spawn bind a user adds. A large build in that terminal would then outlive every app systemd started at `100`. Today every session process sits at `200` (the user manager's default), so the kernel kills the largest process, and the compositor and noctalia (~200 MB) are rarely that. Tiering needs the spawner to reset the child's value first, the way niri already restores `RLIMIT_NOFILE` for its children. It was rejected for #1216 on these grounds.
 
 **Proof run:** `mise run oomd-test [--reuse-disk <raw>]` boots the image and checks the whole path. It starts a lingering user's manager, confirms every cgroup in `oomctl`, swap- or pressure-monitored, is some user's `app.slice`, then runs a python3 hog under `MemoryHigh=128M` in `app.slice`. The hog must be killed by oomd itself: its journal line `Marked <hog> for killing due to memory pressure for <app.slice> …` must appear, and the kernel OOM killer must not run. An idle `app.slice` sibling and a `session.slice` canary must both survive. On the first passing run (2026-10-14, image `26.08.202610141308`), oomd marked the hog when `app.slice` `full` avg10 was 92.99 %, having stayed over the 50 % limit for more than 20 s. Four details that cost runs:
 - **Root's `app.slice` is listed too.** The harness's root SSH session starts `user@0.service`, and every user manager registers its own `app.slice`.
@@ -3406,37 +3410,38 @@ this exactly or the lookup misses.
 Plugins are **installed but inactive by default** — noctalia's `official` and `community`
 git sources are pre-wired in `files/noctalia-skel/settings.toml` (`[[plugins.source]]`),
 but nothing in either source runs until listed by fully-qualified `<author>/<plugin>` id
-under `[plugins].enabled` in the same `settings.toml`:
+under `[plugins].enabled` in the same `settings.toml`. krytis enables none by default
+(`enabled = [ ]`, since #1909):
 
 ```toml
 [plugins]
-enabled = [ "dumbasaroc/bazaarsearch" ]
+enabled = [ "dumbasaroc/bazaarsearch" ]   # example: how a default would be added
 ```
 
 Same one-shot-skel caveat as everything else in this file (see above) — existing accounts
 need the key added to their own `~/.local/state/noctalia/settings.toml`, or toggled on via
-Settings → Plugins, to pick up a newly-enabled default plugin.
+Settings → Plugins, to pick up a newly-enabled default plugin. The reverse holds too: an
+account seeded while a plugin was a default keeps it enabled after the default goes.
 
-**A plugin that shells out to an external D-Bus service needs that service actually
-running** — enabling the plugin alone only makes the *launcher provider* available, it does
-not start whatever backs it. `bazaarsearch` (issue #763) queries Bazaar's
-`org.gnome.Shell.SearchProvider2` D-Bus interface via `busctl`; Bazaar ships a D-Bus-
-activatable `io.github.kolunmi.Bazaar.SearchProvider.service`, but upstream's own plugin
-docs don't rely on that activation — they call out explicit session startup as the supported
-way to guarantee the daemon is up, so krytis follows that instead of betting on the exported
-flatpak service file being visible on the session bus's `XDG_DATA_DIRS`.
-`files/umbriel/config.toml` starts it explicitly:
-
-```toml
-[general]
-autostart = [
-  "flatpak run --command=bazaar-daemon io.github.kolunmi.Bazaar --no-window",
-]
-```
+**A plugin that shells out to an external D-Bus service needs that service reachable** —
+enabling the plugin only makes the *launcher provider* available. `bazaarsearch` (#763)
+queries Bazaar's `org.gnome.Shell.SearchProvider2` via `busctl --user call
+io.github.kolunmi.Bazaar.SearchProvider …`. Upstream's plugin docs recommend starting
+`bazaar-daemon` at session start, and krytis did that from `files/umbriel/config.toml`
+`autostart` until #1909. It isn't needed: Flatpak exports
+`io.github.kolunmi.Bazaar.SearchProvider.service` to
+`/var/lib/flatpak/exports/share/dbus-1/services/`, and the session bus activates it on the
+plugin's first call. Verified on melog on 2026-12-05: after `flatpak kill
+io.github.kolunmi.Bazaar`, `busctl --user call io.github.kolunmi.Bazaar.SearchProvider
+/io/github/kolunmi/Bazaar/SearchProvider org.gnome.Shell.SearchProvider2
+GetInitialResultSet as 1 firefox` returned 17 ids, and the user journal logged `Activating
+service name='io.github.kolunmi.Bazaar.SearchProvider' requested by … busctl`. Check the same
+before adding an `autostart` for any other daemon-backed plugin.
 
 Bazaar itself is a `--system` flatpak (`files/flatpak-preinstall/flatpak-preinstall.sh`,
-#66), not a BST element — nothing to add to the dependency graph for this class of plugin,
-just the settings.toml enable + the compositor-side daemon autostart.
+#66), not a BST element — nothing to add to the dependency graph for this class of plugin.
+Flatpak updates don't depend on the daemon either: `starlit-update.timer` and
+`starlit-update-user.timer` run `flatpak update --system` and `--user` (#1909).
 
 ### Hardware-backed plugins: read what the plugin executes, not `dependencies`
 

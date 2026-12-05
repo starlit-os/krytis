@@ -1,5 +1,5 @@
 [Unit]
-Description=Update user-managed mise tools
+Description=Update user-managed mise tools and user Flatpak apps
 Documentation=https://github.com/starlit-os/krytis/issues/173
 ConditionACPower=yes
 Wants=network-online.target
@@ -9,5 +9,6 @@ After=network-online.target
 Type=oneshot
 ExecCondition=/usr/libexec/starlit-update/check-conditions.sh
 ExecStart=-/usr/bin/mise upgrade --yes
+ExecStart=-/usr/bin/flatpak update --user --noninteractive --assumeyes
 Nice=19
 IOSchedulingClass=idle
