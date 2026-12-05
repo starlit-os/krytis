@@ -61,7 +61,11 @@ so a build that fails or is killed never leaves it stuck. Killing the wrapper wi
 Ctrl-C (closing its Rex pane, for instance) sends TERM to the job's whole process tree,
 including QEMU or `bst` under `mise run`. The lock is released only once all of it has exited,
 and anything still running after 60 s gets KILL. The job never inherits the lock's descriptor,
-so a daemon it leaves behind can't hold the lock. `kill -9` on the wrapper can't be forwarded:
+so a daemon it leaves behind can't hold the lock. The stop re-checks the job's process tree
+every 0.2 s and waits for anything new in it too. A process that forks a child and exits
+between two checks orphans that child out of the tree, and the lock doesn't wait for it, the
+same as for a daemon. Tracking the job by cgroup instead would close that gap (#1929).
+`kill -9` on the wrapper can't be forwarded:
 the lock goes while the job keeps running. So stop a job by signalling the wrapper normally,
 or kill the job itself. The lock code is `scripts/heavy-lock-lib.sh`, and
 `mise run heavy-lock-test` (Static gates) covers it.
@@ -95,8 +99,8 @@ The lock only covers jobs started under it. Two gaps remain:
   ```shell
   mise run heavy-lock -- bash -c '. scripts/e2e-lib.sh
     sock=/tmp/krytis-qemu-live.sock
-    mise run iso-boot-live || exit
     trap "e2e_qemu_stop $sock \"live VM\"; exit 143" TERM INT HUP
+    mise run iso-boot-live || { e2e_qemu_stop "$sock" "live VM"; exit 1; }
     pid=$(cat "$sock.pid" 2>/dev/null) || true
     [ -n "$pid" ] || { echo "no QEMU pidfile at $sock.pid" >&2; exit 1; }
     while [ -d "/proc/$pid" ]; do sleep 5 & wait $!; done'
@@ -104,9 +108,11 @@ The lock only covers jobs started under it. Two gaps remain:
 
   Check `/proc/<pid>`, not `kill -0`. QEMU runs as root there, so `kill -0` from your user
   fails with EPERM, and the loop would end and release the lock straight away. A missing or
-empty pidfile ends the command instead of waiting on `/proc/` forever. The QEMU
-  process has daemonized out of the job's process tree, so the trap stops it: closing the
-  pane or stopping `heavy-lock` runs `e2e_qemu_stop`. That sends `quit` on the monitor and
+  empty pidfile ends the command instead of waiting on `/proc/` forever. The QEMU process
+  has daemonized out of the job's process tree, so the trap stops it. The trap is set before
+  `iso-boot-live` starts, and a failed start stops QEMU too, so a VM that daemonized before
+  the start failed or was interrupted doesn't outlive the lock. `e2e_qemu_stop` does nothing
+  when no VM is up. Closing the pane or stopping `heavy-lock` runs it. That sends `quit` on the monitor and
   waits for QEMU to exit, falling back to KILL. Only then is the lock released. Run the
   command in its own Rex pane, do your checks from your shell, and stop the VM the same way
   when you're done: `. scripts/e2e-lib.sh; e2e_qemu_stop /tmp/krytis-qemu-live.sock`. The loop

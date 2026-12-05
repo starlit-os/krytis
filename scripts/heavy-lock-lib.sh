@@ -42,7 +42,12 @@ HEAVY_JOB_PATTERN='[p]odman build --squash-all|[b]st .*build|[m]ise/tasks/(build
 heavy_lock_take() {
     [ -e "$HEAVY_LOCK" ] || [ -L "$HEAVY_LOCK" ] ||
         (umask 000; set -C; : >"$HEAVY_LOCK") 2>/dev/null || true
-    exec 9<"$HEAVY_LOCK" || { echo "$1: cannot open $HEAVY_LOCK" >&2; return 1; }
+    if ! exec 9<"$HEAVY_LOCK"; then
+        # Not opened, so not locked: stop rather than run the job unlocked.
+        echo "$1: cannot open $HEAVY_LOCK ($(stat -c '%U %A' "$HEAVY_LOCK" 2>/dev/null || echo missing))." >&2
+        echo "  Every user who runs heavy jobs needs read access. Its owner can fix it: chmod 666 $HEAVY_LOCK" >&2
+        return 1
+    fi
     if [ "$(stat -L -c %d:%i "/proc/$BASHPID/fd/9" 2>/dev/null)" != "$(stat -c %d:%i "$HEAVY_LOCK" 2>/dev/null)" ]; then
         exec 9<&-
         echo "$1: $HEAVY_LOCK is not a plain file (a symlink?); refusing it. Remove it and retry." >&2
@@ -70,7 +75,9 @@ _heavy_alive() {  # $1 still exists and isn't a zombie
 # (remote-build's rex block close, e2e_qemu_stop), and they get KILL only if
 # the grace period runs out. One
 # that forks and leaves the tree between two polls (a double-forking daemon)
-# is not tracked; nor is any daemon, as above.
+# is not tracked; nor is any daemon, as above. Tracking the job by cgroup (a
+# systemd-run --user --scope, waiting until it is empty) would close that gap:
+# #1929.
 _heavy_refresh() {
     local p q new=""
     for p in $_heavy_pids; do

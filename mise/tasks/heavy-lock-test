@@ -83,9 +83,11 @@ check "the grandchild finished its cleanup" '[ -e "$T/g.done" ]'
 check "the lock is free once the tree has exited" '! locked'
 
 # A child the job starts while it shuts down, which outlives the process that
-# started it, keeps the lock held too.
+# started it, keeps the lock held too. Its parent lives 1 s, five polls, so
+# the test doesn't depend on timing; a parent that exits within one poll
+# isn't covered yet (#1929).
 cat >"$T/late.sh" <<EOF
-trap '(sleep 2; touch $T/l.done) & sleep 0.3; exit 0' TERM
+trap '(sleep 3; touch $T/l.done) & sleep 1; exit 0' TERM
 touch $T/l.up
 while :; do sleep 0.1; done
 EOF
@@ -94,7 +96,7 @@ l=$!
 CLEAN+=("$l")
 wait_for "$T/l.up"
 kill -TERM "$l"
-sleep 1.2
+sleep 2
 check "a child started during shutdown keeps the lock" 'locked'
 wait_exit "$l"
 check "the lock is released only after that child finished" '[ -e "$T/l.done" ] && ! locked'
@@ -174,9 +176,10 @@ check "a failing step fails a set -e function job" '[ "$RC" = 1 ] && [ ! -e "$T/
 
 # A lock that can't be taken stops the job instead of running it unlocked.
 : >"$T/nolock"; chmod 000 "$T/nolock"
-KRYTIS_HEAVY_LOCK="$T/nolock" "$HL" -- touch "$T/u.ran" 2>/dev/null
+KRYTIS_HEAVY_LOCK="$T/nolock" "$HL" -- touch "$T/u.ran" 2>"$T/u.err"
 RC=$?
 check "a lock that can't be opened stops the job" '[ "$RC" != 0 ] && [ ! -e "$T/u.ran" ]'
+check "and says how to fix it" 'grep -q "chmod 666" "$T/u.err"'
 
 # The heavy-job pattern. Each fake process is a sleep renamed through exec -a,
 # and only its own PID is looked for, since this test is itself a *-test task.
