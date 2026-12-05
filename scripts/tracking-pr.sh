@@ -9,7 +9,9 @@
 # cooldown state is read from the trailers scripts/tracking-cooldown.sh
 # decided, on the branch head commit:
 #   Tracking-First-Seen: <UTC>  when this exact update was first seen
-#   Tracking-Ready-At:   <UTC>  First-Seen + 24h
+#   Tracking-Ready-At:   <UTC>  First-Seen + 12h
+#   Tracking-Merge-At:   <UTC>  First-Seen + 24h (First-Seen when exempt): from
+#                               then on scripts/tracking-merge.sh may merge it
 #   Tracking-Cooldown: exempt   source is first-party (kitten-lily/, starlit-os/)
 #   Tracking-Next-First-Seen / Tracking-Next-Ready-At: <UTC>
 #                               a newer update, held back until this one
@@ -19,7 +21,15 @@
 # it cannot be merged by accident. From Ready-At on, it is marked ready for
 # review. A head commit with no trailers fails closed and counts as cooling.
 # This is the BST-tracking counterpart of Renovate's minimumReleaseAge (see
-# docs/skills/bst.md § Tracking cooldown: 24h per update).
+# docs/skills/bst.md § Tracking cooldown: ready at 12h, auto-merge at 24h).
+#
+# This script never merges: tracking-cooldown.sh does, at the start of the
+# next run, before anything edits the PR. The note below therefore carries only
+# stable policy and dates. A transient state such as "CI pending" would change
+# the body, and every body edit re-runs checks.yml and ci-passed.yml.
+#
+# When tracking-cooldown.sh merged the PR in this run, there is nothing left to
+# do: the state file says TRACKING_MERGED=1 and this script exits.
 #
 # Requires: gh (authenticated, pull-requests:write), GITHUB_REPOSITORY.
 
@@ -35,27 +45,49 @@ TITLE="$2"
 BODY_FILE="$3"
 REPO="${GITHUB_REPOSITORY:?GITHUB_REPOSITORY not set}"
 
+STATE_FILE="${RUNNER_TEMP:-${TMPDIR:-/tmp}}/tracking-cooldown/${BRANCH//\//_}.env"
+TRACKING_MERGED=""
+# shellcheck source=/dev/null
+[ -f "$STATE_FILE" ] && source "$STATE_FILE"
+if [ "$TRACKING_MERGED" = 1 ]; then
+  echo "tracking-pr: $BRANCH was merged earlier in this run; nothing to update"
+  exit 0
+fi
+
 HEAD_SHA=$(gh api "repos/$REPO/git/ref/heads/$BRANCH" --jq '.object.sha')
 MESSAGE=$(gh api "repos/$REPO/git/commits/$HEAD_SHA" --jq '.message')
 trailer() { sed -n "s/^$1: //p" <<<"$MESSAGE" | tail -n 1; }
 
 FIRST_SEEN=$(trailer Tracking-First-Seen)
 READY_AT=$(trailer Tracking-Ready-At)
+MERGE_AT=$(trailer Tracking-Merge-At)
 EXEMPT=$(trailer Tracking-Cooldown)
 NEXT_SEEN=$(trailer Tracking-Next-First-Seen)
 NEXT_READY=$(trailer Tracking-Next-Ready-At)
 
+# One merge sentence, decided once, so an opted-out or pre-Merge-At head never
+# also claims that it merges itself.
+if [ "${TRACKING_AUTOMERGE:-true}" = false ]; then
+  MERGE_NOTE="**Not auto-merged:** this job needs a manual merge (\`TRACKING_AUTOMERGE: \"false\"\` in track-bst-sources.yml)."
+elif [ -z "$MERGE_AT" ]; then
+  MERGE_NOTE="**Not auto-merged:** the head commit predates the \`Tracking-Merge-At\` trailer. The next tracking run that recommits it adds one."
+elif [ -n "$EXEMPT" ]; then
+  MERGE_NOTE="Merges itself once CI passes."
+else
+  MERGE_NOTE="Merges itself from ${MERGE_AT} once CI passes."
+fi
+
 BODY=$(cat "$BODY_FILE")
 if [ -n "$EXEMPT" ]; then
   READY=1
-  NOTE="> First-party source: no cooldown (\`Tracking-Cooldown: ${EXEMPT}\`)."
+  NOTE="> First-party source: no cooldown (\`Tracking-Cooldown: ${EXEMPT}\`). ${MERGE_NOTE}"
 elif [ -n "$READY_AT" ] && [ "$(date -u +%s)" -ge "$(date -u -d "$READY_AT" +%s)" ]; then
   READY=1
-  NOTE="> Cooled: first seen ${FIRST_SEEN}, ready since ${READY_AT}."
+  NOTE="> Cooled: first seen ${FIRST_SEEN}, ready since ${READY_AT}. ${MERGE_NOTE}"
 elif [ -n "$READY_AT" ]; then
   READY=0
   NOTE="> [!IMPORTANT]
-> **Cooling until ${READY_AT}.** This update was first seen ${FIRST_SEEN}, and the PR stays a draft for 24h after that. A newer upstream release waits for this one instead of replacing it; closing the PR restarts the clock. See \`docs/skills/bst.md\` § Tracking cooldown: 24h per update."
+> **Cooling until ${READY_AT}.** This update was first seen ${FIRST_SEEN}. The PR stays a draft until then. ${MERGE_NOTE} A newer upstream release waits for this one instead of replacing it; closing the PR restarts the clock. See \`docs/skills/bst.md\` § Tracking cooldown: ready at 12h, auto-merge at 24h."
 else
   READY=0
   NOTE="> [!WARNING]

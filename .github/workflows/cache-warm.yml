@@ -5,10 +5,10 @@ on:
     # 01:41 UTC, not top-of-the-hour (see track-bst-sources.yml's cron
     # comment — same GitHub-scheduler-delay finding, both workflows were on
     # '0 6' and drifted in lockstep). ~90min after track-bst-sources.yml's
-    # 00:13: once tracking PRs auto-merge (not yet, see that file's comment),
-    # this gives same-day tracked updates a window to land in main before
-    # cache-warm builds and warms bow's cache — no point warming a cache for
-    # a tree that's about to change under it.
+    # 00:13. Tracking PRs merge themselves at any hourly pass once their
+    # Merge-At passes (scripts/tracking-merge.sh), so this builds whatever
+    # has landed by 01:41; the 00:13 pass's merges get a window to land
+    # first.
     #
     # Moved 5h earlier (was 06:41) with the rest of the chain in #824, which
     # added publish.yml's own schedule downstream of this one:

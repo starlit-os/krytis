@@ -1,0 +1,331 @@
+#!/usr/bin/env bash
+#MISE description="Test the tracking cooldown, auto-merge and PR scripts against local git repos and a stubbed gh"
+
+# Runs scripts/tracking-cooldown.sh, tracking-merge.sh, commit-tracking-update.sh
+# and tracking-pr.sh on the host. Each case gets a bare repo as origin, a work
+# clone, and a stub gh first on PATH. It checks the decisions only: the
+# trailers each run records, whether a merge happens (and against which head),
+# what the PR note says, and that nothing writes after a merge. That GitHub
+# accepts the merge is the live smoke's job: docs/skills/bst.md § Tracking
+# cooldown: ready at 12h, auto-merge at 24h.
+#
+# The stub gh answers from files in the case dir:
+#   prs.json     `pr list` (the jq filter is applied the way gh would)
+#   checks.json  `pr checks`; checks.fail makes the lookup fail
+#   merge.exit   `pr merge` exit status (default 0); calls go to merge.log
+#   headmsg      `api …/git/commits/<sha>` for tracking-pr.sh
+# Every call is logged to gh.log.
+
+# Conditions passed to check() are single-quoted on purpose: eval expands them.
+# shellcheck disable=SC2016,SC2034
+set -uo pipefail
+
+SRC=$(git rev-parse --show-toplevel)
+ROOT=$(mktemp -d)
+trap 'rm -rf "$ROOT"' EXIT
+PASS=0
+FAIL=0
+NOW=$(date -u +%s)
+
+mkdir -p "$ROOT/bin"
+cat >"$ROOT/bin/gh" <<'EOF'
+#!/usr/bin/env bash
+printf 'gh %s\n' "$*" >>"$H/gh.log"
+jqf=""
+args=("$@")
+for ((i = 0; i < ${#args[@]}; i++)); do [ "${args[i]}" = --jq ] && jqf="${args[i + 1]}"; done
+case "$1 $2" in
+  "pr list")
+    if [ -f "$H/headmsg" ]; then echo ""; else jq -c "${jqf:-.}" "$H/prs.json"; fi ;;
+  "pr checks")
+    [ -f "$H/checks.fail" ] && exit 1
+    cat "$H/checks.json" ;;
+  "pr merge")
+    echo "$*" >>"$H/merge.log"
+    exit "$(cat "$H/merge.exit" 2>/dev/null || echo 0)" ;;
+  "pr create")
+    prev=""
+    for a in "$@"; do [ "$prev" = --body-file ] && cp "$a" "$H/note"; prev="$a"; done
+    echo https://example.invalid/pr/1 ;;
+  "api repos/o/r/git/ref/heads/auto/track-x") echo deadbeef ;;
+  "api repos/o/r/git/commits/deadbeef") printf 'title\n\n'; cat "$H/headmsg" ;;
+  *) echo "stub gh: unhandled: $*" >&2; exit 99 ;;
+esac
+EOF
+chmod +x "$ROOT/bin/gh"
+
+ok() { echo "  ok    $*"; PASS=$((PASS + 1)); }
+bad() { echo "  FAIL  $*"; FAIL=$((FAIL + 1)); }
+check() {
+  local what="$1"
+  shift
+  if eval "$*"; then ok "$what"; else bad "$what"; fi
+}
+utc() { date -u -d "@$1" +%Y-%m-%dT%H:%M:%SZ; }
+ep() { date -u -d "$1" +%s; }
+
+THIRD_PARTY='kind: manual
+sources:
+- kind: git_repo
+  url: github:someone/thing.git
+  ref: v1'
+FIRST_PARTY='kind: manual
+sources:
+- kind: git_repo
+  url: github:kitten-lily/thing.git
+  ref: v1'
+
+# setup <case>: origin whose main has x.bst (third-party) and fp.bst
+# (first-party), cloned to $H/work, which becomes the cwd.
+setup() {
+  export H="$ROOT/cases/$1"
+  mkdir -p "$H/tmp"
+  git init -q --bare "$H/origin.git"
+  git clone -q "$H/origin.git" "$H/work" 2>/dev/null
+  cd "$H/work" || exit 1
+  git config user.email t@example.invalid
+  git config user.name test
+  git config commit.gpgsign false
+  mkdir -p scripts
+  cp "$SRC"/scripts/tracking-*.sh "$SRC"/scripts/commit-tracking-update.sh scripts/
+  printf '%s\n' "$THIRD_PARTY" >x.bst
+  printf '%s\n' "$FIRST_PARTY" >fp.bst
+  git add -A
+  git commit -qm main
+  git push -q origin HEAD:main 2>/dev/null
+  git fetch -q origin
+  echo '[]' >"$H/prs.json"
+  : >"$H/gh.log"
+  : >"$H/merge.log"
+  export PATH="$ROOT/bin:$PATH" GITHUB_REPOSITORY=o/r RUNNER_TEMP="$H/tmp"
+  unset TRACKING_AUTOMERGE TRACKING_COOLDOWN_SECONDS TRACKING_MERGE_AFTER_SECONDS
+}
+STATE() { echo "$H/tmp/tracking-cooldown/auto_track-x.env"; }
+# pr_head <file> <ref> <trailers>: a PR head commit on top of main; prints its sha.
+pr_head() {
+  local sha
+  git checkout -q -B pr origin/main
+  sed -i "s/ref: .*/ref: $2/" "$1"
+  git commit -qam "chore(deps): $2" -m "$3"
+  sha=$(git rev-parse HEAD)
+  git checkout -q --detach origin/main
+  git branch -qD pr
+  echo "$sha"
+}
+prs() { printf '[{"number":7,"state":"%s","headRefOid":"%s"}]\n' "$1" "$2" >"$H/prs.json"; }
+cand() { sed -i "s/ref: .*/ref: $2/" "$1"; }
+# fp_of <file> <ref>: the cooldown script's content fingerprint of that update.
+fp_of() {
+  local fp
+  cand "$1" "$2"
+  fp=$(printf '%s %s\n' "$(git hash-object "$1")" "$1" | sort -k2 | sha256sum | cut -c1-64)
+  git checkout -q -- "$1"
+  echo "$fp"
+}
+cool() { bash scripts/tracking-cooldown.sh auto/track-x "$@" >"$H/out.log" 2>&1; }
+trailer() (
+  # shellcheck source=/dev/null
+  source "$(STATE)"
+  sed -n "s/^$1: //p" <<<"$TRACKING_TRAILERS" | tail -n 1
+)
+green() { echo '[{"name":"CI passed","bucket":"pass"},{"name":"Static gates","bucket":"pass"},{"name":"Proof","bucket":"skipping"}]' >"$H/checks.json"; }
+merged() { [ -s "$H/merge.log" ]; }
+held() { # held <first-seen> [extra trailers]: trailers of a cooling update
+  printf 'Tracking-First-Seen: %s\nTracking-Ready-At: %s\nTracking-Merge-At: %s%s' \
+    "$(utc "$1")" "$(utc $(($1 + 43200)))" "$(utc $(($1 + 86400)))" "${2:+$'\n'$2}"
+}
+next() { # next <fingerprint> <first-seen>
+  printf 'Tracking-Next-Fingerprint: %s\nTracking-Next-First-Seen: %s\nTracking-Next-Ready-At: %s' \
+    "$1" "$(utc "$2")" "$(utc $(($2 + 43200)))"
+}
+# due <case> [extra trailers]: an open PR on v2 whose Merge-At passed 10 minutes ago.
+due() {
+  setup "$1"
+  H_SHA=$(pr_head x.bst v2 "$(held $((NOW - 86400 - 600)) "${2:-}")")
+  prs OPEN "$H_SHA"
+  cand x.bst v2
+}
+
+echo "== a new update: ready at 12h, merge at 24h"
+setup new
+cand x.bst v2
+cool x.bst
+fs=$(ep "$(trailer Tracking-First-Seen)")
+check "Ready-At = First-Seen + 43200" '[ $(( $(ep "$(trailer Tracking-Ready-At)") - fs )) -eq 43200 ]'
+check "Merge-At = First-Seen + 86400" '[ $(( $(ep "$(trailer Tracking-Merge-At)") - fs )) -eq 86400 ]'
+
+echo "== a newer candidate is held behind the open PR"
+setup held
+s=$((NOW - 3600))
+prs OPEN "$(pr_head x.bst v2 "$(held $s)")"
+cand x.bst v3
+cool x.bst
+check "the PR's First-Seen and Merge-At are kept" '[ "$(trailer Tracking-First-Seen)" = "$(utc $s)" ] && [ "$(trailer Tracking-Merge-At)" = "$(utc $((s + 86400)))" ]'
+check "Next-Ready-At = Next-First-Seen + 43200" '[ $(( $(ep "$(trailer Tracking-Next-Ready-At)") - $(ep "$(trailer Tracking-Next-First-Seen)") )) -eq 43200 ]'
+check "the working tree is put back to the PR's v2" 'grep -q "ref: v2" x.bst'
+check "nothing merges before Merge-At" '! merged'
+
+echo "== a Next that cooled 12h replaces a PR that isn't due"
+setup cooled
+n=$((NOW - 43200 - 60))
+prs OPEN "$(pr_head x.bst v2 "$(held $((NOW - 13 * 3600)) "$(next "$(fp_of x.bst v3)" $n)")")"
+cand x.bst v3
+cool x.bst
+check "First-Seen is Next's and Next-* is dropped" '[ "$(trailer Tracking-First-Seen)" = "$(utc $n)" ] && [ -z "$(trailer Tracking-Next-First-Seen)" ]'
+check "the working tree keeps v3" 'grep -q "ref: v3" x.bst'
+
+echo "== after a merge, the recorded Next keeps its first sighting"
+setup carry
+n=$((NOW - 7200))
+prs MERGED "$(pr_head x.bst v2 "$(held $((NOW - 90000)) "$(next "$(fp_of x.bst v3)" $n)")")"
+cand x.bst v3
+cool x.bst
+check "First-Seen = the merged head's Next-First-Seen" '[ "$(trailer Tracking-First-Seen)" = "$(utc $n)" ]'
+
+echo "== a closed PR, or a failed lookup, restarts the clock"
+setup closed
+prs CLOSED "$(pr_head x.bst v2 "$(held $((NOW - 90000)))")"
+cand x.bst v3
+cool x.bst
+check "closed: First-Seen is now" '[ $(( NOW - $(ep "$(trailer Tracking-First-Seen)") )) -lt 120 ]'
+setup lookup
+echo 'not json' >"$H/prs.json"
+cand x.bst v3
+cool x.bst
+check "failed lookup: First-Seen is now" '[ $(( NOW - $(ep "$(trailer Tracking-First-Seen)") )) -lt 120 ]'
+
+echo "== a main edit to the PR's own line releases the hold"
+setup conflict
+prs OPEN "$(pr_head x.bst v2 "$(held $((NOW - 3600)))")"
+sed -i "s/ref: .*/ref: v2-by-hand/" x.bst
+git commit -qam "bump by hand" && git push -q origin HEAD:main 2>/dev/null && git fetch -q origin
+cand x.bst v3
+cool x.bst
+check "the newest candidate is proposed, nothing held" 'grep -q "ref: v3" x.bst && [ -z "$(trailer Tracking-Next-First-Seen)" ]'
+
+echo "== a first-party update is exempt and may merge at once"
+setup first-party
+cand fp.bst v2
+bash scripts/tracking-cooldown.sh auto/track-x fp.bst >"$H/out.log" 2>&1
+check "exempt, with Merge-At = First-Seen" '[ -n "$(trailer Tracking-Cooldown)" ] && [ "$(trailer Tracking-Merge-At)" = "$(trailer Tracking-First-Seen)" ]'
+
+echo "== an unchanged rerun records the PR head's trailers exactly"
+setup rerun
+h=$(pr_head x.bst v2 "$(held $((NOW - 3600)))")
+prs OPEN "$h"
+cand x.bst v2
+cool x.bst
+check "trailers identical, so commit-tracking-update.sh skips the push" '[ "$(git log -1 --format=%b "$h" | sed "/^$/d")" = "$(source "$(STATE)"; echo "$TRACKING_TRAILERS")" ]'
+
+echo "== due and green: merges against the read head, then nothing writes"
+due merge
+green
+cool x.bst
+check "gh pr merge --merge --match-head-commit <PR head>" 'grep -q -- "--merge --match-head-commit $H_SHA" "$H/merge.log"'
+check "the state says TRACKING_MERGED=1" 'grep -q "^TRACKING_MERGED=1" "$(STATE)"'
+: >"$H/gh.log"
+echo msg >"$H/msg"
+echo body >"$H/body"
+check "commit-tracking-update.sh exits 0" 'bash scripts/commit-tracking-update.sh auto/track-x "$H/msg" x.bst >/dev/null 2>&1'
+check "tracking-pr.sh exits 0" 'bash scripts/tracking-pr.sh auto/track-x title "$H/body" >/dev/null 2>&1'
+check "neither calls gh" '[ ! -s "$H/gh.log" ]'
+
+echo "== the gate blocks anything short of a passing CI rollup"
+for c in \
+  'CI passed pending|[{"name":"CI passed","bucket":"pending"},{"name":"Static gates","bucket":"pass"}]|CI passed: pending' \
+  'CI passed skipped|[{"name":"CI passed","bucket":"skipping"},{"name":"Static gates","bucket":"pass"}]|CI passed: skipping (must pass)' \
+  'CI passed missing|[{"name":"Static gates","bucket":"pass"}]|CI passed: missing' \
+  'an external check failing|[{"name":"CI passed","bucket":"pass"},{"name":"CodeQL","bucket":"fail"}]|CodeQL: fail'; do
+  IFS='|' read -r what checks reason <<<"$c"
+  due "gate-${what// /-}"
+  echo "$checks" >"$H/checks.json"
+  cool x.bst
+  check "$what: no merge, the log says why" '! merged && grep -qF "$reason" "$H/out.log" && ! grep -q TRACKING_MERGED "$(STATE)"'
+done
+due gate-lookup
+touch "$H/checks.fail"
+cool x.bst
+check "a failed checks lookup: no merge" '! merged'
+
+echo "== no merge when opted out, not yet due, or the head has no Merge-At"
+due opt-out
+green
+TRACKING_AUTOMERGE=false cool x.bst
+check "TRACKING_AUTOMERGE=false" '! merged'
+setup not-due
+prs OPEN "$(pr_head x.bst v2 "$(held $((NOW - 3600)))")"
+green
+cand x.bst v2
+cool x.bst
+check "before Merge-At" '! merged'
+setup no-merge-at
+s=$((NOW - 200000))
+prs OPEN "$(pr_head x.bst v2 "Tracking-First-Seen: $(utc $s)
+Tracking-Ready-At: $(utc $((s + 86400)))")"
+green
+cand x.bst v2
+cool x.bst
+check "a head from before Tracking-Merge-At" '! merged'
+
+echo "== due on the same run a Next cooled: the held update merges first"
+n=$((NOW - 43200 - 60))
+setup race
+fp=$(fp_of x.bst v3)
+H_SHA=$(pr_head x.bst v2 "$(held $((NOW - 86400 - 600)) "$(next "$fp" $n)")")
+prs OPEN "$H_SHA"
+green
+cand x.bst v3
+cool x.bst
+check "merged, nothing committed this run" 'merged && grep -q "^TRACKING_MERGED=1" "$(STATE)"'
+git checkout -q -- x.bst
+git merge -q --no-edit "$H_SHA" && git push -q origin HEAD:main 2>/dev/null && git fetch -q origin
+prs MERGED "$H_SHA"
+cand x.bst v3
+cool x.bst
+check "the next run proposes v3 with its own first sighting" '[ "$(trailer Tracking-First-Seen)" = "$(utc $n)" ]'
+
+echo "== a refused merge warns, and a cooled Next still replaces"
+setup refused
+H_SHA=$(pr_head x.bst v2 "$(held $((NOW - 86400 - 600)) "$(next "$(fp_of x.bst v3)" $n)")")
+prs OPEN "$H_SHA"
+green
+echo 1 >"$H/merge.exit"
+cand x.bst v3
+cool x.bst
+check "::warning:: in the log, exit 0" 'grep -q "::warning::" "$H/out.log"'
+check "v3 replaces with Next's First-Seen" '[ "$(trailer Tracking-First-Seen)" = "$(utc $n)" ] && ! grep -q TRACKING_MERGED "$(STATE)"'
+
+echo "== a skipped Proof doesn't block, and an exempt update merges once green"
+due proof
+green
+cool x.bst
+check "merges" 'merged'
+setup exempt
+s=$((NOW - 60))
+prs OPEN "$(pr_head fp.bst v2 "Tracking-First-Seen: $(utc $s)
+Tracking-Cooldown: exempt (first-party source)
+Tracking-Merge-At: $(utc $s)")"
+green
+cand fp.bst v2
+bash scripts/tracking-cooldown.sh auto/track-x fp.bst >"$H/out.log" 2>&1
+check "merges" 'merged'
+
+echo "== the PR note never says an ineligible head merges itself"
+note() { # note <case> <head trailers> [TRACKING_AUTOMERGE]
+  setup "$1"
+  printf '%s\n' "$2" >"$H/headmsg"
+  echo body >"$H/body"
+  TRACKING_AUTOMERGE="${3:-true}" bash scripts/tracking-pr.sh auto/track-x title "$H/body" >/dev/null 2>&1
+  cat "$H/note"
+}
+cooled=$(held $((NOW - 50000)))
+cooling=$(held $((NOW - 60)))
+check "cooled, eligible: merges itself from Merge-At" 'note n1 "$cooled" | grep -q "Merges itself from $(utc $((NOW - 50000 + 86400)))"'
+check "cooled, opted out: manual merge only" 'n=$(note n2 "$cooled" false); grep -q "needs a manual merge" <<<"$n" && ! grep -qi "merges itself" <<<"$n"'
+check "cooling, opted out: manual merge only" 'n=$(note n3 "$cooling" false); grep -q "needs a manual merge" <<<"$n" && ! grep -qi "merges itself" <<<"$n"'
+check "no Merge-At: says it predates, no claim" 'n=$(note n4 "Tracking-First-Seen: $(utc $((NOW - 50000)))
+Tracking-Ready-At: $(utc $((NOW - 6800)))"); grep -q predates <<<"$n" && ! grep -qi "merges itself" <<<"$n"'
+
+echo
+echo "tracking-scripts-test: $PASS passed, $FAIL failed"
+[ "$FAIL" -eq 0 ]

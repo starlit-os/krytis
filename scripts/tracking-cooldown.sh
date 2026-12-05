@@ -10,7 +10,7 @@
 # scripts/commit-tracking-update.sh. The working tree holds the newest
 # candidate, the only one the tracking jobs can produce.
 #
-# Every update cools for 24h from the first run that saw that exact content,
+# Every update cools for 12h from the first run that saw that exact content,
 # like Renovate's minimumReleaseAge times each release from its own release.
 # While the branch's open PR is still cooling (or cooled but unmerged), a
 # newer candidate does not replace it. The PR's committed update is restored
@@ -21,12 +21,25 @@
 # replacing the pending update on every new release never left draft
 # (#1203, #1228), and carrying one clock across releases (#1270) let a release
 # published minutes before Ready-At merge without cooling (#1271). See
-# docs/skills/bst.md § Tracking cooldown: 24h per update.
+# docs/skills/bst.md § Tracking cooldown: ready at 12h, auto-merge at 24h.
+#
+# Each decision also records Tracking-Merge-At: First-Seen + 24h, or
+# First-Seen itself for an exempt first-party update. From then on the PR may
+# merge itself once CI passes.
+#
+# The merge itself happens here, first: when the open PR is past its
+# Merge-At, scripts/tracking-merge.sh tries it before anything else is
+# decided, so a due update merges before a cooled successor can replace it.
+# TRACKING_AUTOMERGE=false (a job-level env in track-bst-sources.yml) turns
+# that off for the job. After a merge the state file says TRACKING_MERGED=1,
+# commit-tracking-update.sh and tracking-pr.sh do nothing, and the next run
+# proposes the successor with the first sighting the merged head recorded.
 #
 # Writes the decision to $RUNNER_TEMP/tracking-cooldown/<branch>.env
 # (TMPDIR or /tmp outside Actions), which commit-tracking-update.sh reads.
 #
-# Requires: gh (authenticated, pull-requests:read), git, GITHUB_REPOSITORY.
+# Requires: gh (authenticated; pull-requests:write and contents:write to
+# merge), git, jq, GITHUB_REPOSITORY.
 
 set -euo pipefail
 
@@ -39,7 +52,8 @@ BRANCH="$1"
 shift
 PATHS=("$@")
 REPO="${GITHUB_REPOSITORY:?GITHUB_REPOSITORY not set}"
-COOLDOWN_SECONDS="${TRACKING_COOLDOWN_SECONDS:-86400}"
+COOLDOWN_SECONDS="${TRACKING_COOLDOWN_SECONDS:-43200}"
+MERGE_AFTER_SECONDS="${TRACKING_MERGE_AFTER_SECONDS:-86400}"
 NOW=$(date -u +%s)
 
 utc() { date -u -d "@$1" +%Y-%m-%dT%H:%M:%SZ; }
@@ -97,10 +111,12 @@ write_state() {
   trailers="Tracking-First-Seen: $(utc "$seen")"
   if first_party "${FINAL[@]}"; then
     trailers+=$'\n'"Tracking-Cooldown: exempt (first-party source)"
-    log "first-party source, no cooldown"
+    trailers+=$'\n'"Tracking-Merge-At: $(utc "$seen")"
+    log "first-party source, no cooldown: may merge once CI passes"
   else
     trailers+=$'\n'"Tracking-Ready-At: $(utc $((seen + COOLDOWN_SECONDS)))"
-    log "first seen $(utc "$seen"), ready at $(utc $((seen + COOLDOWN_SECONDS)))"
+    trailers+=$'\n'"Tracking-Merge-At: $(utc $((seen + MERGE_AFTER_SECONDS)))"
+    log "first seen $(utc "$seen"), ready at $(utc $((seen + COOLDOWN_SECONDS))), may merge from $(utc $((seen + MERGE_AFTER_SECONDS)))"
   fi
   if [ "$#" -eq 3 ]; then
     trailers+=$'\n'"Tracking-Next-Fingerprint: $2"
@@ -141,6 +157,20 @@ if [ -n "$HEAD_SHA" ]; then
   }
 fi
 trailer() { sed -n "s/^$1: //p" <<<"$MESSAGE" | tail -n 1; }
+
+# A due update merges before anything below can replace it.
+MERGE_AT=$(trailer Tracking-Merge-At)
+if [ "$PR_STATE" = OPEN ] && [ -n "$MERGE_AT" ] && [ "${TRACKING_AUTOMERGE:-true}" != false ] &&
+  [ "$(epoch "$MERGE_AT")" -le "$NOW" ]; then
+  if bash "$(dirname "$0")/tracking-merge.sh" "$PR_NUMBER" "$HEAD_SHA"; then
+    log "merged PR #$PR_NUMBER; the next run proposes whatever comes after it"
+    {
+      printf 'TRACKING_PATHS=%q\n' "${PATHS[*]}"
+      printf 'TRACKING_MERGED=1\n'
+    } >"$STATE_FILE"
+    exit 0
+  fi
+fi
 
 # When was this exact candidate first seen? A previous run may have recorded
 # it as the next update, on the open PR or on the PR that just merged.

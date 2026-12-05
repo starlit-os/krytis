@@ -52,7 +52,7 @@ fi
 # read the new version, and may have held the working tree back to the open
 # PR's update. Refuse to commit without that decision, or with one made for
 # other paths: the trailers would describe content this commit doesn't carry.
-# See docs/skills/bst.md § Tracking cooldown: 24h per update.
+# See docs/skills/bst.md § Tracking cooldown: ready at 12h, auto-merge at 24h.
 STATE_FILE="${RUNNER_TEMP:-${TMPDIR:-/tmp}}/tracking-cooldown/${BRANCH//\//_}.env"
 if [ ! -f "$STATE_FILE" ]; then
   echo "commit-tracking-update: no cooldown decision for $BRANCH; run scripts/tracking-cooldown.sh first" >&2
@@ -64,6 +64,11 @@ if [ "${TRACKING_PATHS:-}" != "$*" ]; then
   echo "commit-tracking-update: cooldown was decided for '${TRACKING_PATHS:-}', not '$*'" >&2
   exit 1
 fi
+# tracking-cooldown.sh merged the branch's PR in this run: nothing to commit.
+if [ "${TRACKING_MERGED:-}" = 1 ]; then
+  echo "commit-tracking-update: $BRANCH was merged earlier in this run; not committing"
+  exit 0
+fi
 BODY="$TRACKING_TRAILERS"
 
 # Skip the push when the published branch already carries this exact commit:
@@ -74,7 +79,7 @@ BODY="$TRACKING_TRAILERS"
 # run restores the PR's own content but may just have recorded a new
 # Tracking-Next-*, and dropping that push would lose its first sighting. The
 # cost is that an open PR is no longer re-tested against every newer main.
-# See docs/skills/bst.md § Tracking cooldown: 24h per update.
+# See docs/skills/bst.md § Tracking cooldown: ready at 12h, auto-merge at 24h.
 if git fetch -q --no-tags origin "+refs/heads/$BRANCH:refs/remotes/origin/$BRANCH" 2>/dev/null; then
   PUBLISHED=$(git rev-parse "refs/remotes/origin/$BRANCH")
   published_files=$(git diff --name-only "$PUBLISHED^" "$PUBLISHED" -- "$@" 2>/dev/null | sort)
