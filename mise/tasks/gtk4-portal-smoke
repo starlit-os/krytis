@@ -24,6 +24,8 @@
 #   inhibit-screensaver-lost       ScreenSaver drops mid-inhibit: backend survives
 #   inhibit-screensaver            Inhibit takes a cookie, Close releases it
 #   email-no-handler               no mailto handler: ComposeEmail answers 2 (other)
+#   access-parentless              AccessDialog with no parent opens a window and
+#                                  stays pending; Close answers 2 (other)
 #
 # Umbriel runs headless (same /dev/dri requirement as umbriel-portal-smoke),
 # because the backend is a GTK application and needs a display. The release
@@ -45,7 +47,7 @@ if [ ! -e /dev/dri ]; then
 fi
 
 read -r -d '' HELPER <<'PY'
-import json, sys, time
+import json, subprocess, sys, time
 import gi
 gi.require_version("Gio", "2.0")
 from gi.repository import Gio, GLib
@@ -307,6 +309,33 @@ def _():
     check(time.monotonic() - t < 5, "ComposeEmail took 5 s or more")
 
 
+def windows():
+    out = subprocess.run(["umbriel", "windows"], capture_output=True, text=True).stdout
+    return [l for l in out.splitlines() if l.strip()]
+
+
+@case("access-parentless")
+def _():
+    # xdp-gnome fails a parentless request without org.gnome.Shell (the reason
+    # Access is pinned away from gnome). gtk4 must open its own dialog and wait.
+    # Nobody can click Allow headless, so the answer is asserted through Close.
+    before = windows()
+    box = {}
+    bus.call(GTK4, DESK, IMPL + "Access", "AccessDialog",
+             GLib.Variant("(osssssa{sv})", (handle("h7").unpack(), APP, "", "Smoke access",
+                                             "Subtitle", "Body", {})),
+             GLib.VariantType("(ua{sv})"), Gio.DBusCallFlags.NONE, 30000, None,
+             lambda c, r: box.__setitem__("r", r))
+    check(wait(lambda: len(windows()) > len(before), 5), f"no dialog window; windows: {windows()}")
+    spin(1)
+    check("r" not in box, "AccessDialog answered without anyone choosing")
+    close("h7")
+    check(wait(lambda: "r" in box, 5), "no reply 5 s after Close")
+    resp = bus.call_finish(box["r"]).unpack()[0]
+    check(resp == 2, f"response {resp} after Close, want 2")
+    check(wait(lambda: len(windows()) == len(before), 5), f"dialog still open: {windows()}")
+
+
 print("@@DONE " + ("FAIL" if failed else "OK"), flush=True)
 PY
 
@@ -335,10 +364,10 @@ OUT=$(podman run --rm -i --device /dev/dri \
 
 grep -E '^(PASS|FAIL) ' <<<"$OUT"
 passes=$(grep -c '^PASS ' <<<"$OUT")
-if grep -q '^@@DONE OK' <<<"$OUT" && [ "$passes" -eq 7 ]; then
-    echo "==> gtk4-portal-smoke PASSED (7 cases)."
+if grep -q '^@@DONE OK' <<<"$OUT" && [ "$passes" -eq 8 ]; then
+    echo "==> gtk4-portal-smoke PASSED (8 cases)."
     exit 0
 fi
 [ -n "$OUT" ] || echo "    (no output: the container or dbus-run-session failed)" >&2
-echo "==> gtk4-portal-smoke FAILED ($passes of 7 cases passed)." >&2
+echo "==> gtk4-portal-smoke FAILED ($passes of 8 cases passed)." >&2
 exit 1

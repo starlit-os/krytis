@@ -2137,6 +2137,10 @@ unsupported. Supporting facts:
   `org.freedesktop.Application.ActivateAction` on the app with the prefix stripped and no
   signal. The backend's release profile is `panic = "abort"`, so the Inhibit cases also check
   that the gtk4 name keeps one owner when `org.freedesktop.ScreenSaver` is missing or drops.
+  A parentless `AccessDialog` (the case xdp-gnome fails without `org.gnome.Shell`) is
+  checked headlessly through `umbriel windows`: a new window must appear and the call stay
+  pending, and `Request.Close` must answer `2`. Nobody can click Allow in a headless run, so
+  the grant path stays a live check (#1928).
 
 **Resolving routing headlessly** — no session, GPU, seat or root needed:
 
