@@ -42,14 +42,17 @@ PR:
 mise run codacy-review <pr>
 ```
 
-- **`HIGH RISK`:** fix it, or reply with evidence that it's wrong, then request a pass. One
-  re-requested pass covers every HIGH fixed since the last one.
+- **`HIGH RISK`:** fix it, then request a pass. One re-requested pass covers every HIGH
+  fixed since the last one. A HIGH you disprove with evidence needs no pass: reply and
+  resolve it.
 - **`MEDIUM RISK` and below:** fix it or reply, then resolve the thread. That alone doesn't
   call for another pass.
 - **After two re-requested passes,** stop asking. Triage what's left: fix what is real and
   cheap, reply with evidence where the reviewer is wrong or the case is already guarded, and
   file a follow-up issue for anything structural. Link the issue in the reply. Then resolve
-  the threads and merge on the usual gates.
+  the threads and merge on the usual gates. A real bug that breaks something or loses data
+  still blocks the merge: fix it, or get the owner to accept it, whatever the pass count.
+  Only gaps that are guarded, narrow, or need a redesign go to follow-ups.
 - **Stop sooner** when a pass only finds narrower edge cases of a mechanism the earlier passes
   already covered. That pattern doesn't converge; a follow-up issue does.
 
