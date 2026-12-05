@@ -50,12 +50,18 @@ wait_exit() {  # $1: pid; sets RC; gives up after 30 s
     RC=timeout
 }
 
-# A second job waits for the first.
-"$HL" -- sh -c "echo start1 >>'$T/order'; touch '$T/q1'; sleep 1; echo end1 >>'$T/order'" &
+# A second job waits for the first: the first holds the lock until the test
+# has seen the second say it is waiting, so no timing is involved.
+"$HL" -- sh -c "echo start1 >>'$T/order'; touch '$T/q1'; while [ ! -e '$T/q1.go' ]; do sleep 0.1; done; echo end1 >>'$T/order'" &
 q1=$!
+CLEAN+=("$q1")
 wait_for "$T/q1"
-"$HL" -- sh -c "echo start2 >>'$T/order'" 2>"$T/q2.err"
+"$HL" -- sh -c "echo start2 >>'$T/order'" 2>"$T/q2.err" &
+q2=$!
+for _ in $(seq 1 100); do grep -q "another heavy job holds" "$T/q2.err" 2>/dev/null && break; sleep 0.1; done
+touch "$T/q1.go"
 wait "$q1"
+wait "$q2"
 check "second job queues behind the first" '[ "$(tr "\n" " " <"$T/order")" = "start1 end1 start2 " ]'
 check "the queued job says it is waiting" 'grep -q "another heavy job holds" "$T/q2.err"'
 
@@ -111,7 +117,7 @@ check "a dangling symlink lock path is refused" '[ "$RC" != 0 ] && [ ! -e "$T/s1
 ln -s "$T/target" "$T/link"
 KRYTIS_HEAVY_LOCK="$T/link" "$HL" -- touch "$T/s2.ran" 2>"$T/s2.err"
 RC=$?
-check "a symlink to a file is refused" '[ "$RC" != 0 ] && [ ! -e "$T/s2.ran" ] && grep -q "not a plain file" "$T/s2.err"'
+check "a symlink to a file is refused" '[ "$RC" != 0 ] && [ ! -e "$T/s2.ran" ] && grep -q "symlink" "$T/s2.err"'
 KRYTIS_HEAVY_LOCK="$T/fresh" "$HL" -- true
 check "a new lock file is created world-writable" '[ "$(stat -c %a "$T/fresh")" = 666 ]'
 
@@ -180,6 +186,12 @@ KRYTIS_HEAVY_LOCK="$T/nolock" "$HL" -- touch "$T/u.ran" 2>"$T/u.err"
 RC=$?
 check "a lock that can't be opened stops the job" '[ "$RC" != 0 ] && [ ! -e "$T/u.ran" ]'
 check "and says how to fix it" 'grep -q "chmod 666" "$T/u.err"'
+
+# remote-build refuses to build under heavy-lock, which can deadlock across
+# two machines. It stops before touching rex or the network.
+KRYTIS_HEAVY_LOCK_HELD=1 KRYTIS_REMOTE_HOST=elsewhere bash "$SRC/mise/tasks/remote-build" >/dev/null 2>"$T/rb.err"
+RC=$?
+check "remote-build refuses to build under heavy-lock" '[ "$RC" = 1 ] && grep -q "can deadlock" "$T/rb.err"'
 
 # The heavy-job pattern. Each fake process is a sleep renamed through exec -a,
 # and only its own PID is looked for, since this test is itself a *-test task.

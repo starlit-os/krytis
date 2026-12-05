@@ -42,6 +42,10 @@ HEAVY_JOB_PATTERN='[p]odman build --squash-all|[b]st .*build|[m]ise/tasks/(build
 heavy_lock_take() {
     [ -e "$HEAVY_LOCK" ] || [ -L "$HEAVY_LOCK" ] ||
         (umask 000; set -C; : >"$HEAVY_LOCK") 2>/dev/null || true
+    if [ -L "$HEAVY_LOCK" ]; then
+        echo "$1: $HEAVY_LOCK is a symlink; refusing it. Remove it and retry." >&2
+        return 1
+    fi
     if ! exec 9<"$HEAVY_LOCK"; then
         # Not opened, so not locked: stop rather than run the job unlocked.
         echo "$1: cannot open $HEAVY_LOCK ($(stat -c '%U %A' "$HEAVY_LOCK" 2>/dev/null || echo missing))." >&2

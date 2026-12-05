@@ -55,7 +55,8 @@ with `O_CREAT`. With `fs.protected_regular=1` (the systemd default), the kernel 
 open on a file another user owns in a sticky directory such as `/var/tmp`, even when the file
 already exists. The task creates the file world-writable when it's missing and opens it
 read-only. It is also safe to nest: the command runs with `KRYTIS_HEAVY_LOCK_HELD=1`, and a
-`heavy-lock` or `remote-build` inside it doesn't take the lock again. Taking it again from a
+`heavy-lock` inside it doesn't take the lock again (`remote-build` refuses to build there; see
+below). Taking it again from a
 child process would wait on the parent forever. The lock is released when the command exits,
 so a build that fails or is killed never leaves it stuck. Killing the wrapper with TERM, HUP or
 Ctrl-C (closing its Rex pane, for instance) sends TERM to the job's whole process tree,
@@ -125,18 +126,17 @@ On the machine you run it from, it holds the lock from its check for other jobs 
 sections stop like `heavy-lock`: closing the build's tab on the build host, or interrupting
 `remote-build` during the load, keeps that machine's lock until the build or the load has
 exited. Interrupting `remote-build` while the remote build runs doesn't stop that build: it
-runs on in its own tab there and keeps the build host's lock until it finishes. To tag
-the shipped image in the same scope, wrap the whole thing on the machine you run it from:
+runs on in its own tab there and keeps the build host's lock until it finishes. Tag the
+shipped image with `--tag`, which tags it by ID inside the locked load:
 
 ```shell
-mise run heavy-lock -- sh -c \
-  'mise run remote-build && podman tag localhost/krytis:latest localhost/krytis:gh<issue>'
+mise run remote-build --tag localhost/krytis:gh<issue>
 ```
 
-`remote-build` then sees the lock already held and doesn't take it again locally. The build
-host has its own lock, so that's safe. If the build host is the machine you're on, it refuses
-to start under `heavy-lock`: the remote side would wait on the lock the wrapper holds, which
-would deadlock. Build locally with the `mise run build` form above instead.
+Don't wrap `remote-build` in `heavy-lock`; it refuses to build under it. The wrapper would
+hold this machine's lock for the whole remote build. Two machines doing that to each other
+(or one doing it to itself) would each wait for the other's lock forever. Only
+`--ship-only`, which takes no lock on the build host, runs under `heavy-lock`.
 
 **You can't message another thread's agents.** `send` reaches only agents on your own
 thread. If another thread's job has to pause, or looks stuck, tell the owner. Give them the

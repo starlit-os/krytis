@@ -464,10 +464,13 @@ On the laptop (`adora`), build on the desktop (`melog`) instead:
 
 ```
 git push -u origin <branch>      # melog builds from origin, not from this checkout
-mise run remote-build            # build --pull + all gates on melog, then ship localhost/krytis:latest back
-mise run boot-test               # boot-test locally, with the laptop's FIDO2 key
+mise run remote-build --tag localhost/krytis:gh<issue>   # build + gates on melog, ship back, tag
+mise run boot-test --image localhost/krytis:gh<issue>    # boot-test locally, with the laptop's FIDO2 key
 ```
 
+`--tag` tags the loaded image by ID while the laptop's lock is still held, so another build
+can't replace `latest` first. Don't wrap `remote-build` in `heavy-lock`: it refuses to build
+under it, because two machines doing that to each other would deadlock (`AXEL.md`).
 `--build-only` leaves the image on melog. `--ship-only --image <tag>` copies an image that
 melog already has, for example to retry a failed transfer. `--push` builds with `--push`.
 `--ref <rev>` builds a commit other than `HEAD`.
@@ -517,8 +520,8 @@ Each design choice exists for a reason:
 - **One build at a time, on both ends.** melog serialises on `/var/tmp/krytis-heavy.lock`,
   the lock `mise run heavy-lock` takes for local builds and VM runs (`AXEL.md` § Builds and
   VM runs share the machine with other threads). The laptop holds its own copy of the lock
-  from the wait below through `podman load`, unless a `heavy-lock` around the task already
-  holds it. It also waits for jobs that
+  from the wait below through `podman load` and `--tag` (or, for `--ship-only`, a
+  `heavy-lock` around the task already holds it). It also waits for jobs that
   didn't take the lock: a `pgrep` for `podman build --squash-all` and the heavy tasks
   listed in `AXEL.md`. The laptop does the same `pgrep` wait before `podman load` retags
   `localhost/krytis:latest`. QEMU counts only with `krytis` on its command line. Every krytis
