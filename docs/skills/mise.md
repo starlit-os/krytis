@@ -2157,6 +2157,15 @@ rm -f output/krytis-live.iso       # clean-cache doesn't touch output/; build-is
 df -h /var                         # want well over 46.5G + ~40G free
 ```
 
+In `/var/tmp`, clean-cache counts every `krytis-*` directory, plus every `krytis-*` file
+ending in `.img`, `.raw`, `.qcow2`, `.fd` or `.ppm`, as test scratch. It used to match a
+list of names, which covered 3 of the ~20 work-dir prefixes tasks create. On 2026-12-05
+five `krytis-shim-boot.*` dirs from `shim-boot-test --keep` runs held ~35G of exclusive
+extents that no run reported. A new task's `mktemp -d /var/tmp/krytis-<name>.XXXXXX` work
+dir is now covered automatically. `krytis-heavy.lock` is a file without one of those
+extensions, so it's never matched. Cleaning up after your own runs stays your job,
+though: clean-cache's 24-hour age gate means it's a safety net, not a substitute.
+
 clean-cache also removes `.raw`/`.qcow2` files at the root of the main checkout and of
 every `git worktree`. `generate-disk` and `boot-vm` leave `bootable.raw` there, and older
 tasks left `bootable.qcow2`. They are gitignored, so `git status` never shows them. On

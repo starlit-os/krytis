@@ -115,9 +115,17 @@ fi
 # every clean-cache run on a dev box for two weeks — and were still invisible
 # on the run where an ISO build beside them pushed /var to 96% and this task
 # reported nothing left to reclaim (#944). `krytis-luks-boot.*`, luks-boot-test's
-# WORKDIR, was missing for the same reason. Add the pattern here when you add a
-# task that creates scratch; the Update-path gate for elements has no analogue
-# for this one.
+# WORKDIR, was missing for the same reason.
+#
+# A name list kept missing new tasks, so it's gone. On 2026-12-05 the list
+# covered 3 of the ~20 work-dir prefixes tasks create with mktemp/mkdtemp
+# (krytis-shim-boot.*, krytis-live-shim.*, krytis-selfenroll.*, krytis-tpm-boot.*
+# …), and five shim-boot-test dirs, ~35G of exclusive extents, sat through
+# every run. The comment here asked for each new task to be added; none of
+# those were. Now every `krytis-*` directory counts, plus `krytis-*` disk and
+# varstore files by extension. That still leaves out systemd-private-* and
+# anything not named krytis-*, and never matches krytis-heavy.lock (a live lock
+# file, not scratch). The age gate and the in-use guard below stay the safety.
 VM_SCRATCH=()
 VM_IN_USE=()
 # /proc cmdlines are world-readable, so this sees other users' VMs too.
@@ -142,6 +150,8 @@ in_use() {
     local p="$1" dir base pid args
     printf '%s\n' "${CMDLINES}" | grep -Fq -- "$p" && return 0
     printf '%s\n' "${OPEN_FILES}" | grep -Fxq -- "$p" && return 0
+    # A work dir is in use while any process holds a file inside it open.
+    [ -d "$p" ] && printf '%s\n' "${OPEN_FILES}" | grep -Fq -- "$p/" && return 0
     dir=$(dirname "$p"); base=$(basename "$p")
     for pid in $(pgrep -f "generate-disk|boot-vm|qemu-system|${base}" 2>/dev/null); do
         [ "$(readlink "/proc/${pid}/cwd" 2>/dev/null)" = "${dir}" ] || continue
@@ -158,11 +168,10 @@ while IFS= read -r -d '' p; do
     else
         VM_SCRATCH+=("$p")
     fi
-done < <(find /var/tmp -maxdepth 1 \
-    \( -name 'krytis-boot-test.*' -o -name 'krytis-enroll-test.*' \
-       -o -name 'krytis-luks-boot.*' \
-       -o -name 'krytis-*.img' -o -name 'krytis-*.raw' \
-       -o -name 'krytis-qemu-*-vars.fd' \) \
+done < <(find /var/tmp -mindepth 1 -maxdepth 1 \
+    \( \( -type d -name 'krytis-*' \) \
+       -o \( -type f \( -name 'krytis-*.img' -o -name 'krytis-*.raw' -o -name 'krytis-*.qcow2' \
+                     -o -name 'krytis-*.fd' -o -name 'krytis-*.ppm' \) \) \) \
     -mmin "+$((MIN_AGE_HOURS * 60))" -print0 2>/dev/null)
 
 if [ ${#VM_SCRATCH[@]} -gt 0 ]; then
@@ -300,7 +309,12 @@ fi
 
 if [ ${#VM_SCRATCH[@]} -gt 0 ]; then
     echo "==> Removing orphaned VM scratch..."
-    rm -rf "${VM_SCRATCH[@]}"
+    # Work dirs from tasks that ran parts as root can hold root-owned files.
+    # Report those and carry on to the other sections instead of aborting.
+    if ! rm -rf "${VM_SCRATCH[@]}" 2>/dev/null; then
+        echo "    WARNING: some VM scratch wasn't removed (root-owned files?):" >&2
+        for p in "${VM_SCRATCH[@]}"; do [ -e "$p" ] && echo "      $p" >&2; done
+    fi
 fi
 
 if [ ${#CHECKOUT_DISKS[@]} -gt 0 ]; then
