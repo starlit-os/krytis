@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
 #MISE description="Install Krytis from a live ISO in QEMU and assert the installed system boots (secure boot optional)"
 #USAGE flag "--iso <path>" help="ISO to install from. Default: output/krytis-live-sealed.iso under --secure, output/krytis-live.iso otherwise"
-#USAGE flag "--secure" help="Boot the INSTALLED disk with secure boot enforced (requires 'mise run generate-ovmf-vars'). The live ISO always boots unsigned — it is not signed by design (#371)"
+#USAGE flag "--secure" help="Boot the INSTALLED disk with secure boot enforced (requires 'mise run generate-ovmf-vars'). The live ISO boots with plain OVMF unless --live-secure-boot"
 #USAGE flag "--expect-fail" help="Invert the result: the installed system MUST be rejected by secure boot (negative test)"
 #USAGE flag "--payload-ref <ref>" help="Payload image ref for the fisherman recipe. Default: matches the ISO variant"
 #USAGE flag "--payload-image <ref>" help="Image the ISO is expected to embed. Default: localhost/krytis:sealed. Must match build-iso's --payload-image when the ISO was built around a published image"
 #USAGE flag "--keep-vars <path>" help="Copy the live VM's OVMF varstore here after the install: the NVRAM krytis-fisherman wrote (BootNext, MokNew) for the installed disk's first boot (#1822)"
+#USAGE flag "--live-secure-boot" help="Run the LIVE ISO with Secure Boot on (factory Microsoft keys + the Krytis MOK, as after 'Enroll key from disk'), then judge the installed disk on the live VM's varstore with shim-boot-test --leg installed-enrolled: it must boot through shim with no second MokManager prompt. Sealed ISO only (#1822 part 4)"
 #USAGE flag "--shim-boot" help="Judge the installed disk with shim-boot-test --leg installed-pending on the live VM's own varstore (needs --keep-vars), instead of boot-test: its first boot must reach MokManager (#1822)"
 
 set -euo pipefail
@@ -17,7 +18,9 @@ set -euo pipefail
 # actually changes.
 #
 # The two phases deliberately run under DIFFERENT firmware:
-#   phase 1  live ISO      → plain OVMF. The live ISO is unsigned by design
+#   phase 1  live ISO      → plain OVMF, unless --live-secure-boot (a sealed ISO
+#                            booting through shim with the MOK, #1822). Otherwise
+#                            no Secure Boot: the unsealed ISO isn't signed
 #                            (#371 Design Gate); enforcing here would be a
 #                            guaranteed false negative, not a test.
 #   phase 2  installed disk → enforcement + krytis's enrolled PK/KEK/db, under
@@ -34,16 +37,27 @@ REPO_ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 SECURE=$([[ "${usage_secure:-}" == "true" ]] && echo 1 || echo 0)
 KEEP_VARS="${usage_keep_vars:-}"
 SHIM_BOOT=$([[ "${usage_shim_boot:-}" == "true" ]] && echo 1 || echo 0)
+LIVE_SB=$([[ "${usage_live_secure_boot:-}" == "true" ]] && echo 1 || echo 0)
+if [[ "${LIVE_SB}" -eq 1 ]]; then
+    # The installed disk is judged on the live VM's NVRAM, MokList included.
+    SHIM_BOOT=1
+    KEEP_VARS="${KEEP_VARS:-/var/tmp/krytis-live-sb-kept-vars.fd}"
+fi
 if [[ "${SHIM_BOOT}" -eq 1 && -z "${KEEP_VARS}" ]]; then
     echo "ERROR: --shim-boot boots on the live VM's varstore: pass --keep-vars <path> too." >&2
     exit 1
 fi
 EXPECT_FAIL=$([[ "${usage_expect_fail:-}" == "true" ]] && echo 1 || echo 0)
+if [[ "${EXPECT_FAIL}" -eq 1 && "${SHIM_BOOT}" -eq 1 ]]; then
+    # --expect-fail wants the unsigned ISO; the shim legs judge an enrolled boot.
+    echo "ERROR: --expect-fail can't be combined with --shim-boot or --live-secure-boot." >&2
+    exit 1
+fi
 
 # Mode-dependent defaults are resolved here, not in the #USAGE annotations: a
 # `default=` there is indistinguishable from the user typing the same value, so
 # an explicit --iso could not override it. Same reasoning as boot-test's --image.
-if [[ "${SECURE}" -eq 1 && "${EXPECT_FAIL}" -eq 0 ]]; then
+if [[ ( "${SECURE}" -eq 1 && "${EXPECT_FAIL}" -eq 0 ) || "${LIVE_SB}" -eq 1 ]]; then
     DEFAULT_ISO="output/krytis-live-sealed.iso"
     DEFAULT_REF="ghcr.io/starlit-os/krytis:sealed"
 else
@@ -108,10 +122,25 @@ fi
 
 ISO_ABS="$(realpath "${ISO}")"
 
+if [[ "${LIVE_SB}" -eq 1 ]]; then
+    # Factory Microsoft keys with the Krytis certificate already in MokList: the
+    # state after the user enrolled it from the ISO (the manual-from-disk leg of
+    # live-shim-boot-test proves that step). iso-boot-live reads the template
+    # from the environment, so iso-e2e-test needs no flag for it.
+    # shellcheck source=scripts/ovmf-paths.sh
+    source "${REPO_ROOT}/scripts/ovmf-paths.sh"
+    LIVE_SB_VARS="/var/tmp/krytis-live-sb-vars.fd"
+    virt-fw-vars --input "$(ovmf_vars_pristine)" --output "${LIVE_SB_VARS}" --enroll-microsoft \
+        --microsoft-kek all --microsoft-db all --sb \
+        --add-mok 605dab50-e046-4300-abb6-3dd810dd8b23 "${REPO_ROOT}/files/secure-boot/krytis-db.cer" >/dev/null
+    export KRYTIS_LIVE_OVMF_VARS="${LIVE_SB_VARS}"
+fi
+
 echo "==> Installing Krytis from an ISO in QEMU"
 echo "    iso:         ${ISO_ABS}"
 echo "    payload:     ${PAYLOAD_REF}"
-echo "    secure:      ${SECURE} (installed disk; the live ISO always boots unsigned)"
+echo "    secure:      ${SECURE} (installed disk)"
+echo "    live SB:     ${LIVE_SB} (the live ISO through shim + MOK)"
 echo "    expect-fail: ${EXPECT_FAIL}"
 
 # Phase 1-2 only: boot the live ISO and run the installer. The verdict is NOT
@@ -155,9 +184,13 @@ if [[ -n "${KEEP_VARS}" ]]; then
 fi
 
 if [[ "${SHIM_BOOT}" -eq 1 ]]; then
-    echo "==> Verdict: the installed disk's first boot on the live VM's NVRAM (shim-boot-test --leg installed-pending)"
-    env -u usage_secure -u usage_expect_fail -u usage_keep_vars \
-        ./mise/tasks/shim-boot-test --disk "${INSTALL_DISK}" --leg installed-pending --vars "${KEEP_VARS}"
+    # A live session that ran with Secure Boot on already has the MOK enrolled, so
+    # the installer queues nothing and the installed disk boots straight through
+    # shim. From a Secure Boot-off session the first boot must open MokManager.
+    LEG=$([[ "${LIVE_SB}" -eq 1 ]] && echo installed-enrolled || echo installed-pending)
+    echo "==> Verdict: the installed disk's first boot on the live VM's NVRAM (shim-boot-test --leg ${LEG})"
+    env -u usage_secure -u usage_expect_fail -u usage_keep_vars -u usage_live_secure_boot \
+        ./mise/tasks/shim-boot-test --disk "${INSTALL_DISK}" --leg "${LEG}" --vars "${KEEP_VARS}"
     echo "==> PASS"
     exit 0
 fi

@@ -22,6 +22,11 @@
 #                       UKI) payload, whose frozen cmdline pins a composefs digest.
 #   ISO_TOOLS_IMAGE   — podman image carrying xorriso/implantisomd5 (set when
 #                       the host lacks those tools, e.g. an immutable Krytis host)
+#   LIVE_UKI          — sealed ISO (#1822): the signed live UKI. Set together with
+#   SHIM_DIR            the directory holding shimx64.efi, mmx64.efi, grubx64.efi
+#                       and krytis-db.cer; the ISO then boots through shim
+#                       (live/src/build-iso.sh --live-uki). mise/tasks/build-iso
+#                       fetches both and checks their signatures.
 #
 # All variables have defaults so the script can be run standalone for testing.
 # Usage: TARGET=krytis OUTPUT_DIR=output bash scripts/iso-sd-boot.sh
@@ -288,6 +293,21 @@ echo "=== Disk space after squashfs, before ISO assembly ==="
 df -h "${OUTPUT_DIR}"
 du -sh "${SQUASHFS}" "${BOOT_TAR}" 2>/dev/null || true
 
+# A sealed ISO boots through shim into the signed live UKI. build-iso.sh checks
+# the UKI against the config digest of the layout actually embedded.
+SECURE_BOOT_ARGS=()
+if [[ -n "${LIVE_UKI:-}" ]]; then
+    PAYLOAD_CONFIG=$(python3 - "${OCI_LAYOUT}" <<'PY'
+import json, sys
+layout = sys.argv[1]
+digest = json.load(open(f"{layout}/index.json"))["manifests"][0]["digest"]
+print(json.load(open(f"{layout}/blobs/{digest.replace(':', '/', 1)}"))["config"]["digest"])
+PY
+)
+    SECURE_BOOT_ARGS=(--live-uki "${LIVE_UKI}" --shim-dir "${SHIM_DIR:?SHIM_DIR must be set with LIVE_UKI}"
+                      --payload-config "${PAYLOAD_CONFIG}")
+fi
+
 LIVE_TITLE=$(cat "${TARGET}/live_title" 2>/dev/null || echo 'Krytis Live')
 LIVE_LABEL=$(cat "${TARGET}/live_label" 2>/dev/null | tr -d '[:space:]' || echo 'KRYTIS_LIVE')
 
@@ -310,6 +330,7 @@ PATH="/usr/sbin:/usr/bin:/home/linuxbrew/.linuxbrew/bin:${PATH}" \
         --title "${LIVE_TITLE}" \
         --label "${LIVE_LABEL}" \
         --oci-layout "${OCI_LAYOUT}" \
+        "${SECURE_BOOT_ARGS[@]}" \
         "${BOOT_TAR}" "${SQUASHFS}" "${OUTPUT_DIR}/${TARGET}-live.iso"
 
 echo "ISO ready: ${OUTPUT_DIR}/${TARGET}-live.iso"

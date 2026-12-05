@@ -1629,6 +1629,77 @@ the first `sbverify` passed, the second failed the build).
   older than 262.2. When the image's systemd-boot moves past it, pick a newer signed tag
   whose `#### LoaderInfo` is still older than the image's.
 
+## The sealed ISO's live UKI and what it must match (#1822)
+
+*Found implementing #1822 part 4, 2026-12-04.*
+
+- **The live UKI is signed at publish, not at ISO assembly.** `mise run seal-live-uki
+  --attach` (publish.yml, after cosign signs the sealed digest, before `:sealed` moves)
+  attaches `krytis-live.efi` as an OCI referrer of type
+  `application/vnd.starlit.krytis.live-uki.v1`, so `build-iso` never needs the db key.
+- **A PE section name is at most 8 bytes.** `.krytisid` (9) can't exist; the identity
+  section is `.krytis`. Check any new `ukify --section` name's length.
+- **Identify the payload by its config digest, not its manifest digest.** The image ID
+  (`podman image inspect --format '{{.Id}}'`, = the manifest's `config.digest`) survives
+  `push` and `build-iso`'s gzip re-layout; the manifest digest changes with compression.
+- **Leave `initramfs.img` out of the module-tree digest.** The live container overwrites
+  `/usr/lib/modules/<uname>/initramfs.img` with its Debian dracut one, so it never
+  matches the payload's. Everything else under the module tree hashes the same in
+  `:latest`, `:sealed` and the live container (checked 2026-12-04, 6610 files), which is
+  what lets an ISO whose live root comes from unsigned `:latest` boot a UKI built from
+  `:sealed`. `scripts/live-uki-id.py` computes and checks it.
+- **`ukify --sign-kernel` embeds a signed copy of the kernel,** so `.linux` never equals
+  the squashfs's `vmlinuz`; the section records the unsigned original's SHA-256.
+- **The live cmdline lives in `live/src/live-cmdline.sh`** and is shared by the unsealed
+  BLS entry, Ventoy's `loopback.cfg` and the signed UKI's frozen `.cmdline`. Change it
+  there, and a sealed ISO only picks it up from the next publish.
+- **The ISO's `grubx64.efi` must come from the payload, not the live root.** The live
+  container's `systemd-bootx64.efi` is Debian's, unsigned; only the sealed image's copy
+  is Krytis-signed (`sbverify` on `:latest`, `:sealed` and `krytis-installer`,
+  2026-12-04). `scripts/iso-secure-boot-files.sh` takes shim, mm, the certificate and
+  systemd-boot from the payload image and checks them there, before the ~20-minute
+  squashfs step.
+- **`build-iso --sealed` finds the live UKI through the payload's `RepoDigests`.** A
+  pulled image records the manifest digest it was pushed as, and that's where publish
+  hung the referrer (`oras discover --artifact-type
+  application/vnd.starlit.krytis.live-uki.v1`, filtered by the
+  `dev.starlit.krytis.live-uki.payload-config` annotation). A local `seal-uki` image
+  has no `RepoDigests`, so it needs `--seal-live-uki`. A `:sealed` published before
+  this shipped has no referrer either: `build-iso.yml`'s sealed run fails until the
+  next publish attaches one.
+- **The host needs no `objcopy` to read a UKI.** `scripts/live-uki-id.py section <uki>
+  <name>` reads a PE section directly; `verify-iso-payload` reads both EFI locations
+  without root through `scripts/iso-efi-layout.py` (Joliet reader + mtools), and runs
+  `sbverify` inside the payload image against the payload's own certificate.
+
+### Booting the sealed ISO with Secure Boot on (`mise run live-shim-boot-test`)
+
+*Found 2026-12-05, shim 16.1-7, edk2 `OVMF_CODE_4M.secboot.fd`, factory Microsoft keys.*
+
+- **Shim's refusal waits for a key.** With no MOK, shim draws an `ERROR` box
+  ("Verification failed: (0x1A) Security Violation") with an OK button and stops there.
+  Only after ENTER does it print "Failed to load image: Security Policy Violation" and
+  start MokManager. A test that waits for MokManager without pressing OK times out.
+- **With nothing queued, MokManager opens on a 10 s countdown,** and the countdown
+  ("Booting in N seconds") is the only text of it that reaches the serial log. If it runs
+  out, MokManager continues the boot and shim refuses again, so a user who ignores it
+  just gets the same screens on every boot, and nothing is enrolled.
+- **"Enroll key from disk" lists one volume, `ESP`:** the El Torito image
+  (`EFI/efi.img`, `mkfs.fat -n ESP` in `live/src/build-iso.sh`). Firmware can't read
+  ISO9660, so the certificate on the ISO root is only for tools that copy the files to
+  FAT. Enrolling it needs no password (unlike a queued `mokutil --import`).
+- **MokManager's first keypress still resets an automated guest,** here SPACE in the
+  countdown (part 2's quirk, § The shim chain on a real install). The enrollment is
+  proven by `--leg manual-from-disk` (a person through noVNC; PASS 2026-12-05), and the
+  automated legs stop at the countdown.
+- **The live session's serial marker is `login:`.** systemd prints unit names on the
+  serial console, so "Reached target Graphical Interface" never appears, and the live
+  image has no `KRYTIS_LIVE_READY` (that marker is Dakota's; `iso-boot-live` still greps
+  for it). The kernel's "Secure boot enabled" line says what it booted under.
+- **The ISO-root copy is tested as a FAT disk** holding those files, given
+  `bootindex=0` ahead of the CD; OVMF's `BdsDxe: starting …` line on serial shows
+  which device booted.
+
 ## A sealed UKI's frozen cmdline breaks every installer that expects to inject kargs
 
 A UKI measures and signs its kernel cmdline *inside* the image. Nothing at install time

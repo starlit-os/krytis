@@ -1,0 +1,364 @@
+#!/usr/bin/env python3
+#MISE description="Boot the sealed live ISO through shim against factory Microsoft keys: Secure Boot off, MOK trusted (El Torito and the ISO-root copy), no MOK, MokManager cancelled, an unsigned live UKI, and enrolling the certificate from the ISO (#1822)"
+#USAGE flag "--iso <path>" default="output/krytis-live-sealed.iso" help="Sealed live ISO: mise run build-iso --sealed [--seal-live-uki]"
+#USAGE flag "--leg <name>" default="all" help="off|mok|iso-root|no-mok|cancel|unsigned-uki|all; manual-from-disk (MokManager in a browser tab via noVNC, for a person) and from-disk (the same, automated: fails at the first keypress, see the docstring) are never part of all"
+#USAGE flag "--keep" help="Keep the workdir (varstores, ISO copies, serial logs)"
+"""Boot the sealed live ISO through shim + MokManager (#1822 part 4, Task 3).
+
+Firmware is Secure Boot OVMF. "Factory keys" is the state an ordinary PC ships
+in: Microsoft's KEK and db (virt-fw-vars --enroll-microsoft), Secure Boot on.
+Shim is Microsoft-signed, so the firmware runs it; the Krytis-signed
+systemd-boot (grubx64.efi) and live UKI then need the Krytis certificate in
+shim's MokList.
+
+How it sees the machine: OVMF puts its serial terminal in ConOut, so firmware,
+shim, MokManager and systemd-boot text arrive on the serial chardev
+(scripts/mokmanager.py reads it), and the live UKI's frozen cmdline has
+console=ttyS0, so the kernel and systemd follow. The live session counts as up
+at serial-getty@ttyS0's "login:" prompt (one of iso-verify-boot's markers; systemd prints
+unit names there, so "Graphical Interface" never appears).
+The kernel's own "Secure boot enabled/disabled" line says what it booted under.
+A negative verdict needs the rejection on the console ("Verification failed",
+"Security Violation", "Access Denied"), not just a missing boot (docs/skills/
+secure-boot.md § A negative test must assert the *rejection*).
+
+Legs (each on a fresh varstore):
+  off           Secure Boot off (setup-mode varstore): shim chains to systemd-boot
+                and the UKI without MokManager; the session comes up.
+  mok           factory keys, the Krytis certificate seeded into MokList: the
+                session comes up with Secure Boot enabled, no MokManager.
+  iso-root      as mok, but booted from the ISO9660 root's EFI copy (the
+                fallback Proxmox/Ventoy-style tools use): those files on a FAT
+                disk that boots first, the ISO attached for the live root.
+  no-mok        factory keys: shim refuses grubx64.efi on the console, in a box
+                that waits on OK; after ENTER, MokManager offers "Enroll key
+                from disk".
+  cancel        no-mok, then MokManager's countdown runs out untouched: the boot
+                continues and shim refuses again, and the next power-on on the
+                same varstore is refused and opens MokManager again; MokList
+                stays empty. (Choosing "Continue boot" isn't driven: any key
+                resets the guest, see from-disk.)
+  unsigned-uki  mok, but the live UKI's signature stripped in a reflink copy of
+                the ISO's EFI/efi.img: systemd-boot refuses it.
+  from-disk     no-mok, then MokManager is driven through "Enroll key from disk"
+                -> the ISO's ESP -> "Enroll Krytis Secure Boot key.cer" -> Yes ->
+                Reboot; the next boot comes up with Secure Boot enabled.
+                Answering MokManager in a VM resets the guest (part 2,
+                docs/skills/secure-boot.md § MokManager in a VM), so this leg is
+                fails at the first keypress (SPACE in MokManager's countdown;
+                2026-12-05) and isn't part of all; it records where it stops.
+                manual-from-disk is the leg that proves the flow.
+  manual-from-disk
+                no-mok, shown through noVNC: a person picks Enroll key from disk,
+                the volume, the certificate, Continue, Yes, Reboot. The next
+                (headless) boot must come up with Secure Boot enabled.
+"""
+
+import importlib.util
+import os
+import pathlib
+import shutil
+import subprocess
+import sys
+import tempfile
+
+ROOT = pathlib.Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "scripts"))
+import mokmanager  # noqa: E402  (scripts/mokmanager.py)
+
+REJECTED = ("Verification failed", "Security Violation", "Access Denied")
+# Shim's refusal is a box ("ERROR", "Verification failed: (0x1A) Security
+# Violation", an OK button) that waits for a key; MokManager starts after it.
+ACK_REFUSAL = (" OK ", ["ENTER"])
+# Then shim prints "Failed to load image: Security Policy Violation" and starts
+# MokManager. With no request queued it opens on "Press any key to perform MOK
+# management" and a 10 s countdown; only the countdown ("Booting in N seconds")
+# comes through on the serial terminal, so that's MokManager's evidence. When it
+# runs out, MokManager continues the boot and shim refuses again.
+MOKMANAGER = "Booting in"
+UP = " login:"  # serial-getty@ttyS0's prompt: the live session is up
+FAILED = ("Kernel panic", "emergency mode", "Emergency mode")
+CERT = ROOT / "files/secure-boot/krytis-db.cer"
+MOK_OWNER = "605dab50-e046-4300-abb6-3dd810dd8b23"
+# Same image and URL as shim-boot-test's manual-mok leg; see the notes there.
+QEMU_IMAGE = "ghcr.io/qemus/qemu:7.50@sha256:e7f6fda52503a546fd649670ba46e4bc23dc6dcef275bc3fac48877fbbc430df"
+NOVNC_URL = "http://127.0.0.1:6080/vnc.html?host=127.0.0.1&port=5700&path=&autoconnect=true&resize=scale"
+
+
+def usage(name, default=None):
+    value = os.environ.get(f"usage_{name}")
+    return value if value not in (None, "") else default
+
+
+ARGS = {"iso": usage("iso", "output/krytis-live-sealed.iso"), "leg": usage("leg", "all"), "keep": usage("keep")}
+argv = sys.argv[1:]
+while argv:
+    flag = argv.pop(0)
+    if flag == "--keep":
+        ARGS["keep"] = "true"
+    elif flag in ("--iso", "--leg") and argv:
+        ARGS[flag[2:]] = argv.pop(0)
+    else:
+        sys.exit(f"ERROR: unknown argument {flag}")
+
+
+def ovmf(fn):
+    out = subprocess.run(["bash", "-c", f". scripts/ovmf-paths.sh && {fn}"], cwd=ROOT,
+                         capture_output=True, text=True)
+    if out.returncode != 0:
+        sys.exit(out.stderr.strip())
+    return out.stdout.strip()
+
+
+OVMF_CODE = ovmf("ovmf_code_secboot")
+OVMF_PRISTINE = ovmf("ovmf_vars_pristine")
+WORK = pathlib.Path(tempfile.mkdtemp(prefix="krytis-live-shim.", dir="/var/tmp"))
+RESULTS = []
+
+
+def varstore(label, keys):
+    """keys: "off" (setup mode, Secure Boot off), "ms" (factory Microsoft keys, on),
+    "mok" (ms + the Krytis certificate in MokList)."""
+    pristine = WORK / f"{label}.pristine.fd"
+    shutil.copyfile(OVMF_PRISTINE, pristine)
+    if keys == "off":
+        return pristine
+    out = WORK / f"{label}.{keys}.fd"
+    argv = ["virt-fw-vars", "--input", str(pristine), "--output", str(out), "--enroll-microsoft",
+            "--microsoft-kek", "all", "--microsoft-db", "all", "--sb"]
+    if keys == "mok":
+        argv += ["--add-mok", MOK_OWNER, str(CERT)]
+    subprocess.run(argv, check=True, capture_output=True)
+    return out
+
+
+def novnc(argv):
+    qemu = " ".join(f"'{a}'" for a in argv + ["-display", "none", "-vnc", "0.0.0.0:0,websocket=5700"])
+    return ["podman", "run", "--rm", "--device", "/dev/kvm", "--security-opt", "label=disable",
+            "-v", f"{WORK}:{WORK}", "-v", f"{pathlib.Path(OVMF_CODE).parent}:{pathlib.Path(OVMF_CODE).parent}:ro",
+            "-v", f"{ISO.parent}:{ISO.parent}:ro",
+            "-p", "127.0.0.1:6080:6080", "-p", "127.0.0.1:5700:5700", "--entrypoint", "sh", QEMU_IMAGE, "-c",
+            f"python3 -m http.server 6080 -d /usr/share/novnc >/dev/null 2>&1 & exec {qemu}"]
+
+
+def boot(label, vars_fd, iso=None, steps=None, stop=(), deadline=420, esp_disk=None, display="none",
+         stop_on_rejection=True):
+    """Boot the ISO once; returns the cleaned serial text. Ends at the live session
+    coming up, a rejection (unless stop_on_rejection is False: shim's refusal is
+    printed before MokManager opens), a stop pattern, the guest stopping, or the
+    deadline."""
+    log, sock = WORK / f"{label}.log", WORK / f"{label}.sock"
+    argv = [
+        "qemu-system-x86_64", "-enable-kvm", "-m", os.environ.get("VM_RAM", "6144"), "-cpu", "host",
+        "-smp", os.environ.get("VM_CPUS", "4"), "-machine", "q35,smm=on",
+        "-global", "driver=cfi.pflash01,property=secure,value=on",
+        "-drive", f"if=pflash,format=raw,readonly=on,file={OVMF_CODE}",
+        "-drive", f"if=pflash,format=raw,file={vars_fd}",
+        "-drive", f"if=none,id=iso,file={iso or ISO},media=cdrom,readonly=on,format=raw",
+        "-device", "virtio-scsi-pci,id=scsi",
+        "-device", "scsi-cd,drive=iso" + (",bootindex=1" if esp_disk else ""),
+        "-nic", "none",
+        "-chardev", f"socket,id=ser,path={sock},server=on,wait=on",
+        "-serial", "chardev:ser", "-no-reboot",
+    ]
+    if esp_disk:
+        argv += ["-drive", f"if=none,id=esp,file={esp_disk},format=raw",
+                 "-device", "virtio-blk-pci,drive=esp,bootindex=0"]
+    argv = novnc(argv) if display == "novnc" else argv + ["-display", "none"]
+    qemu = subprocess.Popen(argv)
+    text = ""
+    try:
+        stops = (" login:", *FAILED, *stop)
+        if stop_on_rejection:
+            stops += REJECTED
+        text = mokmanager.drive(sock, log, steps, stop=stops,
+                                deadline=deadline, password="")
+    finally:
+        qemu.terminate()
+        try:
+            qemu.wait(timeout=20)
+        except subprocess.TimeoutExpired:
+            qemu.kill()
+            qemu.wait()
+    return text
+
+
+def up(text):
+    return " login:" in text
+
+
+def sb_line(text):
+    for line in text.splitlines():
+        if "Secure boot enabled" in line or "Secure boot disabled" in line:
+            return "enabled" if "enabled" in line else "disabled"
+    return None
+
+
+def rejected(text):
+    return next((r for r in REJECTED if r in text), None)
+
+
+def verdict(leg, ok, detail):
+    RESULTS.append((leg, ok))
+    print(f"==> {leg}: {'PASS' if ok else 'FAIL'}" + ("" if ok else f" — {detail}"))
+    sys.stdout.flush()
+
+
+def tail(text, n=6):
+    return " | ".join(line.strip() for line in text.strip().splitlines()[-n:])
+
+
+def mok_list(vars_fd):
+    out = subprocess.run(["virt-fw-vars", "--input", str(vars_fd), "--print"], capture_output=True, text=True)
+    return "MokList" in out.stdout
+
+
+def leg_off():
+    text = boot("off", varstore("off", "off"))
+    verdict("off", up(text) and sb_line(text) == "disabled" and mokmanager.PROMPT not in text,
+            f"up={up(text)} sb={sb_line(text)} rejected={rejected(text)}: {tail(text)}")
+
+
+def leg_mok():
+    text = boot("mok", varstore("mok", "mok"))
+    verdict("mok", up(text) and sb_line(text) == "enabled" and mokmanager.PROMPT not in text,
+            f"up={up(text)} sb={sb_line(text)} rejected={rejected(text)}: {tail(text)}")
+
+
+def iso_root_disk():
+    """A FAT disk holding the ISO9660 root's EFI files, as build-iso.sh wrote them there."""
+    files = WORK / "iso-root-files"
+    subprocess.run([sys.executable, str(ROOT / "scripts/iso-efi-layout.py"), str(ISO), str(files)],
+                   check=True, capture_output=True)
+    disk = WORK / "iso-root-esp.img"
+    subprocess.run(["truncate", "-s", "200M", str(disk)], check=True)
+    subprocess.run(["mkfs.fat", "-F", "32", "-n", "ISOROOT", str(disk)], check=True, capture_output=True)
+    env = dict(os.environ, MTOOLS_SKIP_CHECK="1")
+    subprocess.run(["mmd", "-i", str(disk), "::/EFI", "::/EFI/BOOT", "::/EFI/Linux"], check=True, env=env)
+    root = files / "iso"
+    for path in sorted(p for p in root.rglob("*") if p.is_file()):
+        subprocess.run(["mcopy", "-i", str(disk), str(path), f"::/{path.relative_to(root)}"], check=True, env=env)
+    return disk
+
+
+def leg_iso_root():
+    text = boot("iso-root", varstore("iso-root", "mok"), esp_disk=iso_root_disk())
+    # OVMF names what it boots: the virtio disk, not the CD's El Torito image.
+    from_disk = any("BdsDxe" in line and "starting" in line and "CD-ROM" not in line
+                    for line in text.splitlines())
+    verdict("iso-root", up(text) and sb_line(text) == "enabled" and from_disk,
+            f"up={up(text)} sb={sb_line(text)} booted-from-disk={from_disk} rejected={rejected(text)}: {tail(text)}")
+
+
+def leg_no_mok():
+    # Stop on MokManager's countdown, not on the refusal: the refusal comes first.
+    text = boot("no-mok", varstore("no-mok", "ms"), steps=[ACK_REFUSAL], deadline=240,
+                stop=(MOKMANAGER,), stop_on_rejection=False)
+    ok = rejected(text) is not None and MOKMANAGER in text and not up(text)
+    verdict("no-mok", ok, f"rejected={rejected(text)} mokmanager={MOKMANAGER in text}: {tail(text)}")
+
+
+def leg_cancel():
+    """The user walks away from MokManager (or leaves it without enrolling): its
+    countdown runs out, the boot continues, and shim refuses again. Nothing is
+    enrolled, so a second power-on is refused the same way. MokManager's menu is
+    not driven: a keypress resets the guest (see from-disk)."""
+    vars_fd = varstore("cancel", "ms")
+    first = boot("cancel-1", vars_fd, steps=[ACK_REFUSAL], deadline=240, stop_on_rejection=False,
+                 stop=("Booting in 1 second",))
+    second = boot("cancel-2", vars_fd, steps=[ACK_REFUSAL], deadline=240, stop=(MOKMANAGER,),
+                  stop_on_rejection=False)
+    again = first.split("Booting in 1 second", 1)[-1]
+    ok = (MOKMANAGER in first and not up(first) and rejected(second) is not None and MOKMANAGER in second
+          and not up(second) and not mok_list(vars_fd))
+    verdict("cancel", ok, f"first: mokmanager={MOKMANAGER in first} up={up(first)}; second: "
+            f"rejected={rejected(second)} mokmanager={MOKMANAGER in second}; MokList={mok_list(vars_fd)}; "
+            f"after the countdown: {tail(again, 2)}")
+
+
+def unsigned_iso():
+    """A reflink copy of the ISO whose EFI/efi.img carries the live UKI unsigned."""
+    copy = WORK / "unsigned.iso"
+    subprocess.run(["cp", "--reflink=auto", str(ISO), str(copy)], check=True)
+    spec = importlib.util.spec_from_file_location("iso_oci_layout", ROOT / "scripts/iso-oci-layout.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    (lba, _size), = module.Iso(str(copy)).extents("EFI/efi.img")
+    image = f"{copy}@@{lba * 2048}"
+    env = dict(os.environ, MTOOLS_SKIP_CHECK="1")
+    uki = WORK / "krytis-live.efi"
+    subprocess.run(["mcopy", "-n", "-o", "-i", image, "::/EFI/Linux/krytis-live.efi", str(uki)], check=True, env=env)
+    subprocess.run(["sbattach", "--remove", str(uki)], check=True, capture_output=True)
+    subprocess.run(["mcopy", "-o", "-i", image, str(uki), "::/EFI/Linux/krytis-live.efi"], check=True, env=env)
+    return copy
+
+
+def leg_unsigned_uki():
+    text = boot("unsigned-uki", varstore("unsigned", "mok"), iso=unsigned_iso(), deadline=240)
+    verdict("unsigned-uki", rejected(text) is not None and not up(text),
+            f"up={up(text)} rejected={rejected(text)}: {tail(text)}")
+
+
+def leg_from_disk():
+    vars_fd = varstore("from-disk", "ms")
+    # MokManager only reads keys once its countdown runs: SPACE on the first whole
+    # "seconds" line (mokmanager.py's note on ENROLL_MOK), then the menu, whose
+    # second entry is "Enroll key from disk" when no request is queued.
+    steps = [ACK_REFUSAL, ("seconds", ["SPACE"], "now"), ("Enroll key from disk", ["DOWN", "ENTER"])] + \
+        [s for s in mokmanager.ENROLL_FROM_DISK if s[0] not in ("Press any key", "Enroll key from disk")]
+    first = boot("from-disk-1", vars_fd, steps=steps, deadline=300, stop_on_rejection=False)
+    after = boot("from-disk-2", vars_fd)
+    ok = mok_list(vars_fd) and up(after) and sb_line(after) == "enabled"
+    verdict("from-disk", ok, f"MokList={mok_list(vars_fd)} after: up={up(after)} sb={sb_line(after)}; "
+            f"first boot ended: {tail(first, 4)}")
+
+
+def leg_manual_from_disk():
+    vars_fd = varstore("manual", "ms")
+    print(f"==> Open {NOVNC_URL}")
+    print("    Shim refuses systemd-boot: press Enter on its OK box, and MokManager opens. Choose")
+    print("    Enroll key from disk, the volume")
+    print("    the ISO boots from, then 'Enroll Krytis Secure Boot key.cer', Continue, Yes, then Reboot.")
+    print("    The VM stops on the reboot.")
+    sys.stdout.flush()
+    boot("manual", vars_fd, deadline=1800, display=os.environ.get("SHIM_TEST_DISPLAY", "novnc"),
+         stop_on_rejection=False)
+    after = boot("manual-after", vars_fd)
+    verdict("manual-from-disk", mok_list(vars_fd) and up(after) and sb_line(after) == "enabled",
+            f"MokList={mok_list(vars_fd)} after: up={up(after)} sb={sb_line(after)}: {tail(after)}")
+
+
+LEGS = {"off": leg_off, "mok": leg_mok, "iso-root": leg_iso_root, "no-mok": leg_no_mok, "cancel": leg_cancel,
+        "unsigned-uki": leg_unsigned_uki}
+# Not in all: it fails at MokManager's first keypress until the VM reset is solved.
+EXTRA = {"from-disk": leg_from_disk}
+
+
+def main():
+    global ISO
+    ISO = pathlib.Path(ARGS["iso"]).resolve()
+    if not ISO.is_file():
+        sys.exit(f"ERROR: no ISO at {ISO}. Make one: mise run build-iso --sealed --seal-live-uki")
+    leg = ARGS["leg"]
+    try:
+        if leg == "manual-from-disk":
+            leg_manual_from_disk()
+        elif leg == "all":
+            for fn in LEGS.values():
+                fn()
+        elif leg in LEGS or leg in EXTRA:
+            {**LEGS, **EXTRA}[leg]()
+        else:
+            sys.exit(f"ERROR: unknown leg {leg}")
+    finally:
+        if ARGS["keep"]:
+            print(f"==> Kept {WORK}")
+        else:
+            shutil.rmtree(WORK, ignore_errors=True)
+    failed = [name for name, ok in RESULTS if not ok]
+    print(f"==> live-shim-boot-test {'FAILED: ' + ', '.join(failed) if failed else 'PASSED'}")
+    return 1 if failed or not RESULTS else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

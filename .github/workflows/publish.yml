@@ -498,6 +498,17 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: mise run sign --only image --digest-file krytis-sealed-digests.env
 
+      - name: Sign the live UKI and attach it to the sealed digest
+        # A sealed ISO boots shim → systemd-boot → this signed live UKI (#1822,
+        # decision D1 in docs/design/secure-boot-uki.md). Signed here, with the
+        # db key pulled above, so build-iso never needs a key: it finds the UKI
+        # as an OCI referrer of the payload's digest. Blocking and before the
+        # promote, so no :sealed ever exists without its live UKI.
+        if: env.PUBLISH_SEALED == 'true'
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: mise run seal-live-uki --attach --digest-file krytis-sealed-digests.env
+
       - name: Promote :sealed to the verified image
         if: env.PUBLISH_SEALED == 'true'
         env:

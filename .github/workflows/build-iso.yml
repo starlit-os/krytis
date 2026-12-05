@@ -104,7 +104,9 @@ jobs:
           # fail it; task.run_auto_install is off (env above) so `mise run`
           # doesn't install the rest. docs/skills/ci-runner.md § CI installs only
           # the mise tools a job runs.
-          install_args: python uv
+          # oras: a sealed build pulls its signed live UKI, the OCI referrer
+          # publish.yml attached to the payload's digest (#1822).
+          install_args: python uv oras
           # krytis-vps only, so the tools are already in /root/.local/share/mise.
           # The actions/cache round trip installed nothing and cost 48-50s per
           # run (#1127). See cache-warm.yml's step of this name.

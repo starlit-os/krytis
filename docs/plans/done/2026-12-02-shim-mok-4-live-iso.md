@@ -2,7 +2,8 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Issue:** #1822 (parent #1364) · **Status (2026-12-02):** not started. Needs part 1
+**Issue:** #1822 (parent #1364) · **Status (2026-12-05):** Tasks 1–4 done on melog; left: a
+`publish.yml` run that attaches the live UKI, then `--payload-image` on it. Was (2026-12-02): not started. Needs part 1
 (shim, `mmx64.efi`, the certificate). Its full test needs part 3. Design and Security
 Gates: decision D1 below changes where a signing key is used (approved 2026-12-02). Revised after entrapta's
 review of `5136120` (PR #1847).
@@ -83,12 +84,16 @@ boot on a sealed ISO.
   - `seal-live-uki` computes, from the unsigned inputs, the original `vmlinuz` SHA-256
     and a **module-tree digest**: the SHA-256 over the sorted
     `sha256sum` lines of every file under `/usr/lib/modules/<uname>/`, with paths
-    relative to that directory.
-  - It embeds both, with the payload digest, as a custom UKI section
-    (`ukify --section .krytisid:@file`, a small key=value text). That section is inside
+    relative to that directory, **except the top-level `initramfs.img`**: the live
+    container replaces it with its own Debian-built initramfs, so it never matches the
+    payload's (`scripts/live-uki-id.py`).
+  - It embeds both, with the payload's **config digest** (its image ID, which survives
+    push and `build-iso`'s gzip re-layout, unlike the manifest digest), as a custom UKI
+    section (`ukify --section .krytis:@file`, a small key=value text; PE section names
+    are limited to 8 bytes, so the `.krytisid` first written here can't exist). That section is inside
     the signed image, so it's authenticated by the UKI signature, unlike the OCI
     annotations, which are only for diagnostics.
-  - `build-iso` verifies the UKI signature first, then reads `.krytisid`, recomputes both
+  - `build-iso` verifies the UKI signature first, then reads `.krytis`, recomputes both
     hashes from the squashfs it just built, compares them along with `.uname`, and refuses
     on any mismatch, naming the differing value.
 - The live command line moves into the UKI unchanged: today's `options` line from
@@ -108,7 +113,7 @@ boot on a sealed ISO.
 
 - **A live UKI from a different build than the payload,** or a live container rebuild
   whose module tree differs. Expect `build-iso --sealed` to refuse. Task 2 checks the
-  signed `.krytisid` section (payload digest, `vmlinuz` hash, module-tree digest)
+  signed `.krytis` section (payload config digest, `vmlinuz` hash, module-tree digest)
   against the squashfs.
 - **A machine without Microsoft's third-party CA** (Secured-core). Expect the ISO not to
   boot with Secure Boot on (shim isn't trusted), and the docs to say to enable "Allow
@@ -135,30 +140,30 @@ boot on a sealed ISO.
 **Interfaces:**
 - Consumes: a sealed image given as `--image <ref>` (`localhost/krytis:sealed` by
   default), and the db key from `files/boot-keys/` (`mise run pull-keys`).
-- Produces: `output/krytis-live.efi`, carrying a signed `.krytisid` section
-  (`payload_digest`, `uname`, `vmlinuz_sha256`, `modules_sha256`), and
+- Produces: `output/krytis-live.efi`, carrying a signed `.krytis` section
+  (`payload_config`, `uname`, `vmlinuz_sha256`, `modules_sha256`), and
   `output/krytis-live.json` with the same values plus the image version, for annotations
   and logs. With `--attach`, it adds an OCI referrer
   on `<ref>@<digest>` with artifact type `application/vnd.starlit.krytis.live-uki.v1`
   carrying those annotations.
 - `#USAGE flag "--image <ref>" default="localhost/krytis:sealed"`, `#USAGE flag "--attach"`.
 
-- [ ] **Step 1: Write the checks first,** inside the task. After signing, check:
+- [x] **Step 1: Write the checks first,** inside the task. After signing, check:
   - `sbverify --cert files/boot-keys/db.crt output/krytis-live.efi` passes.
   - `.sbat` exists with the `systemd-stub` record (part 1's check).
   - `.cmdline` contains `root=live:LABEL=KRYTIS_LIVE`.
-  - `.krytisid` exists, and its `vmlinuz_sha256` and `modules_sha256` equal values
+  - `.krytis` exists, and its `vmlinuz_sha256` and `modules_sha256` equal values
     recomputed from the live container's unsigned kernel and module tree.
-- [ ] **Step 2:** Implement it.
+- [x] **Step 2:** Implement it.
   1. Resolve `--image` to a digest once.
   2. Build the live container from `<ref>@<digest>` (the same build
      `iso-container-build` does), and take its kernel and `initramfs.img` as
      `iso-sd-boot.sh` extracts them.
-  3. Compute the `.krytisid` values from the unsigned inputs, then run
-     `ukify build --linux … --initrd … --cmdline @file --os-release @<root>/usr/lib/os-release --section .krytisid:@krytisid.txt --secureboot-private-key … --secureboot-certificate … --signtool systemd-sbsign --sign-kernel`,
+  3. Compute the `.krytis` values from the unsigned inputs, then run
+     `ukify build --linux … --initrd … --cmdline @file --os-release @<root>/usr/lib/os-release --section .krytis:@krytis.txt --secureboot-private-key … --secureboot-certificate … --signtool systemd-sbsign --sign-kernel`,
      with `SOURCE_DATE_EPOCH` pinned as `Containerfile.seal-uki` does.
-- [ ] **Step 3:** Run `mise run seal-live-uki` on melog. The Step 1 checks pass.
-- [ ] **Step 4:** Add the publish step. Confirm the order in the workflow: push the
+- [x] **Step 3:** Run `mise run seal-live-uki` on melog. The Step 1 checks pass.
+- [x] **Step 4:** Add the publish step. Confirm the order in the workflow: push the
   sealed manifest by digest, attach the UKI, then promote `:sealed`. If the workflow tags
   as it pushes today, split those operations in this task.
 - [ ] **Step 5: Commit** `feat(secure-boot): sign a live UKI at publish and attach it to the sealed digest (#1822)`.
@@ -167,7 +172,7 @@ boot on a sealed ISO.
 
 **Files:**
 - Modify: `live/src/build-iso.sh` (new `--live-uki <file>` and `--shim-dir <dir>`
-  options; the identity comes from the UKI's signed `.krytisid`, not from a side file. Switch both EFI locations to the Global Constraints layout
+  options; the identity comes from the UKI's signed `.krytis`, not from a side file. Switch both EFI locations to the Global Constraints layout
   when they're given, and refuse on any mismatch)
 - Modify: `scripts/iso-sd-boot.sh` and `mise/tasks/build-iso`:
   - With `--sealed`, resolve the payload to a digest and `oras discover` its live-UKI
@@ -180,7 +185,7 @@ boot on a sealed ISO.
 - Consumes: Task 1's artifact and its JSON. Shim, mm and the certificate come from
   part 1's paths in the payload image.
 
-- [ ] **Step 1: Write the ISO assertions first.** For both `EFI/efi.img` (`mdir`) and
+- [x] **Step 1: Write the ISO assertions first.** For both `EFI/efi.img` (`mdir`) and
   the ISO9660 root (`xorriso -osirrox`):
   - The five Global Constraints files are present.
   - `BOOTX64.EFI` is byte-identical to shim.
@@ -188,18 +193,36 @@ boot on a sealed ISO.
 
   On the unsealed ISO: `BOOTX64.EFI` is systemd-boot and there's no `EFI/Linux`, in both
   locations.
-- [ ] **Step 2:** Run them against today's sealed ISO. They fail.
-- [ ] **Step 3:** Implement the layout, the digest lookup and the `.krytisid` check.
-- [ ] **Step 4: Mismatch tests.** Hand `build-iso.sh` a UKI built from a live container
+- [ ] **Step 2:** Run them against today's sealed ISO. They fail. *(No sealed ISO was on
+  melog on 2026-12-04; the assertions were run against `build-iso.sh` output instead:
+  the sealed test ISO passed and the unsealed one matched origin/main's byte for byte
+  in loader config, entry, `BOOTX64.EFI` and `loopback.cfg`.)*
+- [x] **Step 3:** Implement the layout, the digest lookup and the `.krytis` check.
+- [x] **Step 4: Mismatch tests.** Hand `build-iso.sh` a UKI built from a live container
   with one module file changed. It refuses, naming both module-tree digests. Hand it a UKI
-  whose `.krytisid` was edited after signing. It refuses on the signature, before reading
+  whose `.krytis` was edited after signing. It refuses on the signature, before reading
   the section.
-- [ ] **Step 5:** Run `mise run build-iso --sealed --payload-image <published digest>`,
+- [ ] **Step 5:** *(Partly, 2026-12-05: `--sealed --seal-live-uki` built and verified twice,
+  with and without `--debug`; a full unsealed `mise run build-iso` wasn't rerun, its
+  `build-iso.sh` output matched origin/main's instead; `--payload-image` waits for the
+  first publish that attaches a live UKI.)* Run `mise run build-iso --sealed --payload-image <published digest>`,
   `mise run build-iso --sealed --seal-live-uki` (local image) and `mise run build-iso`,
   then the assertions. All pass.
 - [ ] **Step 6: Commit** `feat(live): shim + signed live UKI on the sealed ISO (#1822)`.
 
 ### Task 3: Boot the ISO with Secure Boot on
+
+> **As run (2026-12-05).** The legs live in a new `mise run live-shim-boot-test`
+> (unprivileged; modelled on part 2's `shim-boot-test`) instead of flags on
+> `iso-boot-live`, because MokManager can't be driven automatically: its first keypress
+> resets the guest (part 2's quirk). `iso-boot-live` got `--ovmf-vars-template` and
+> `iso-install-test` `--live-secure-boot` for Step 6. Results on
+> `krytis-live-sealed.iso` (payload `87f3e98d…`): `off`, `mok`, `iso-root`, `no-mok`,
+> `cancel`, `unsigned-uki` PASS; `manual-from-disk` (a person through noVNC) PASS, twice.
+> Step 6: `mise run build-iso --sealed --seal-live-uki --debug`, then
+> `mise run iso-install-test --live-secure-boot` (payload `08a3141f…`): the installer
+> reported "trusted already (trust=mok): nothing queued", and the installed disk booted on
+> the live VM's varstore through shim with no MokManager (`installed-enrolled: PASS`).
 
 **Files:**
 - Modify: `mise/tasks/iso-boot-live`:
@@ -210,27 +233,27 @@ boot on a sealed ISO.
     ISO9660 root copy
 - Modify: `docs/skills/secure-boot.md` (the keystroke sequence and what each leg proves)
 
-- [ ] **Step 1: Write the `--enroll-from-disk` flow.**
+- [x] **Step 1: Write the `--enroll-from-disk` flow.**
   1. Boot with `--secure-boot microsoft`. Shim refuses `grubx64.efi` and opens
      MokManager.
   2. Drive MokManager with part 2's helper in `scripts/e2e-lib.sh`: "Enroll key from
      disk" → the ESP volume → `Enroll Krytis Secure Boot key.cer` → Continue → Yes →
      Reboot.
-- [ ] **Step 2:** Run it. SSH into the live VM comes up, and `mokutil --sb-state` reports
+- [x] **Step 2:** Run it. SSH into the live VM comes up, and `mokutil --sb-state` reports
   `SecureBoot enabled`. Repeat with `--fallback iso-root`.
-- [ ] **Step 3: Cancel.** Run `--secure-boot microsoft`, cancel at MokManager's first
+- [x] **Step 3: Cancel.** Run `--secure-boot microsoft`, cancel at MokManager's first
   screen, and reboot. Assert nothing is enrolled, and that MokManager opens again
   (shim's rejection is on the console, and there's no SSH within 180 s). Record what each
   screen showed in `docs/secure-boot-enrollment.md` (Task 4).
-- [ ] **Step 4: `unsigned-uki` control.** Strip the live UKI's signature in a copy of the
+- [x] **Step 4: `unsigned-uki` control.** Strip the live UKI's signature in a copy of the
   ISO's ESP image (`sbattach --remove`), with the MOK enrolled. Assert systemd-boot's
   rejection on the console and no SSH within 180 s.
-- [ ] **Step 5:** Run `--secure-boot off`. The live session comes up as it does today.
-- [ ] **Step 6: Install from the Secure Boot-on live session** with part 3's wrapper.
+- [x] **Step 5:** Run `--secure-boot off`. The live session comes up as it does today.
+- [x] **Step 6: Install from the Secure Boot-on live session** with part 3's wrapper.
   Boot the installed disk on that same varstore (part 3's `iso-install-test --keep-vars …
   --shim-boot`). It reaches SSH with `mode=mok` and no second MokManager prompt. This is
   the end-to-end target #1822 describes.
-- [ ] **Step 7: Commit** `test(live): boot the sealed ISO with Secure Boot on (#1822)`.
+- [x] **Step 7: Commit** `test(live): boot the sealed ISO with Secure Boot on (#1822)`.
 
 ### Task 4: User docs
 
@@ -246,9 +269,12 @@ boot on a sealed ISO.
   - D1 and the local `--seal-live-uki` path
   - Ventoy has no Secure Boot
 
-- [ ] **Step 1:** Write both, quoting the screen titles exactly as Task 3's `screendump`s
-  show them.
-- [ ] **Step 2:** Run `mise run docs-links`. Passes.
+- [x] **Step 1:** Write both, quoting the screen titles exactly as Task 3's `screendump`s
+  show them. *(No `screendump`s: MokManager's text mostly doesn't reach the serial log.
+  The owner checked every title on screenshots of a second `manual-from-disk` run,
+  2026-12-05; that found screen 2's title (`Shim UEFI key management`), the SHA-1
+  fingerprint, and an empty `images/` on the sealed ESP, all fixed.)*
+- [x] **Step 2:** Run `mise run docs-links`. Passes.
 - [ ] **Step 3: Commit** `docs(live): booting the ISO with Secure Boot on (#1822)`.
 
 ## Verification for the PR

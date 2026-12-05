@@ -6,12 +6,19 @@
 #USAGE flag "--debug" help="Enable SSH in the live environment (not for production)"
 #USAGE flag "--sealed" help="Embed the signed UKI image (localhost/krytis:sealed) as the offline install payload instead of the unsigned one"
 #USAGE flag "--payload-image <ref>" help="With --sealed, embed this already-built image instead of localhost/krytis:sealed. Use the published ref for release validation; it is taken as-is, never re-sealed"
+#USAGE flag "--seal-live-uki" help="With --sealed, sign the live UKI here (mise run seal-live-uki, keys from pull-keys) instead of pulling the one publish.yml attached to the payload's registry digest. For a local, unpublished sealed image"
 
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 
 SEALED=$([[ "${usage_sealed:-}" == "true" ]] && echo 1 || echo 0)
+
+SEAL_LIVE_UKI=$([[ "${usage_seal_live_uki:-}" == "true" ]] && echo 1 || echo 0)
+if [[ "${SEAL_LIVE_UKI}" -eq 1 && "${SEALED}" -eq 0 ]]; then
+    echo "ERROR: --seal-live-uki only applies with --sealed." >&2
+    exit 1
+fi
 
 if [[ -n "${usage_payload_image:-}" && "${SEALED}" -eq 0 ]]; then
     echo "ERROR: --payload-image only applies with --sealed." >&2
@@ -68,6 +75,22 @@ if ! podman image exists "${LOCAL_IMAGE}"; then
     exit 1
 fi
 
+OUTPUT_DIR="${usage_output_dir:-output}"
+mkdir -p "${OUTPUT_DIR}"
+OUTPUT_DIR="$(realpath "${OUTPUT_DIR}")"
+
+# A sealed ISO boots with Secure Boot on: shim → the payload's Krytis-signed
+# systemd-boot → a live UKI signed for this exact payload (#1822). Gather and
+# verify those first, before ~20 minutes of squashfs work, so a missing live
+# UKI fails fast. The unsealed ISO keeps its plain systemd-boot layout.
+SECURE_BOOT_DIR=""
+if [[ "${SEALED}" -eq 1 ]]; then
+    SECURE_BOOT_DIR="${OUTPUT_DIR}/krytis-secure-boot"
+    SEAL_ARG=()
+    [[ "${SEAL_LIVE_UKI}" -eq 1 ]] && SEAL_ARG=(--seal-live-uki)
+    ./scripts/iso-secure-boot-files.sh "${LOCAL_IMAGE}" "${SECURE_BOOT_DIR}" "${SEAL_ARG[@]}"
+fi
+
 # The tag is what iso-sd-boot.sh hands to `podman save` when it exports the
 # offline payload; the container build itself is pointed at a local image via
 # SOURCE_IMAGE, so a multistage podman pull can never overwrite it. See
@@ -76,7 +99,8 @@ echo "==> Tagging ${LOCAL_IMAGE} → ${PAYLOAD_REF} for offline embed..."
 podman tag "${LOCAL_IMAGE}" "${PAYLOAD_REF}"
 
 # The live ENVIRONMENT is always the unsigned image, even for a sealed ISO: the
-# live ISO is unsigned by design (#371), and a sealed rootfs is the wrong thing
+# live squashfs isn't sealed (#371; a sealed ISO's signed live UKI boots it, and
+# checks it was built for this kernel and module tree), and a sealed rootfs is the wrong thing
 # to boot from a CD — it carries a UKI and a frozen cmdline that describe an
 # installed system. Sealing concerns the PAYLOAD only. (Before SOURCE_IMAGE
 # existed this happened by accident, because the Containerfile's hardcoded
@@ -88,7 +112,6 @@ if ! podman image exists "${LIVE_SOURCE_IMAGE}"; then
     LIVE_SOURCE_IMAGE="${LOCAL_IMAGE}"
 fi
 
-OUTPUT_DIR="${usage_output_dir:-output}"
 WORKDIR="${usage_workdir:-${OUTPUT_DIR}}"
 DEBUG=$([[ "${usage_debug:-}" == "true" ]] && echo 1 || echo 0)
 COMPRESSION="${usage_compression:-fast}"
@@ -96,8 +119,7 @@ INSTALLER_CHANNEL="stable"
 
 # Absolute from here on: these are handed to iso-sd-boot.sh via env, so a
 # relative path would resolve against the script's CWD rather than ours.
-mkdir -p "${OUTPUT_DIR}" "${WORKDIR}"
-OUTPUT_DIR="$(realpath "${OUTPUT_DIR}")"
+mkdir -p "${WORKDIR}"
 WORKDIR="$(realpath "${WORKDIR}")"
 
 # buildah + xorriso have no freedesktop-sdk component, so they are not in the
@@ -146,6 +168,8 @@ COMPRESSION="${COMPRESSION}" \
 PAYLOAD_SEALED="${SEALED}" \
 PAYLOAD_REF="${PAYLOAD_REF}" \
 ISO_TOOLS_IMAGE="${ISO_TOOLS_IMAGE}" \
+LIVE_UKI="${SECURE_BOOT_DIR:+${SECURE_BOOT_DIR}/krytis-live.efi}" \
+SHIM_DIR="${SECURE_BOOT_DIR}" \
     bash "${REPO_ROOT}/scripts/iso-sd-boot.sh"
 
 # iso-sd-boot.sh always writes ${TARGET}-live.iso; rename for sealed builds.
