@@ -6,6 +6,63 @@ repo already has its own `CLAUDE.md` and `AGENTS.md`, Axel doesn't link this fil
 place. It appends this file to the agent's system prompt instead. This file holds only what
 differs when an agent runs inside an Axel thread.
 
+## Builds and VM runs share the machine with other threads
+
+Other threads may be using the same machine to build krytis or to run VMs. Run only one
+heavy job per machine at a time. Coordinate before you start one, both so the jobs don't
+interfere with each other and so the machine's resources go to one job at a time.
+
+**Heavy jobs** are `mise run build`, `load-image`, `remote-build` (it occupies melog),
+`build-iso`, `chunkify`, `generate-disk`, and anything that boots a VM. That includes
+`boot-test`, `boot-vm`, `iso-boot-live`, `iso-e2e-test`, `oomd-test`, `upgrade-test`, and the
+`tpm-*`, `luks-*`, `shim-*` and other `*-test` tasks that start QEMU. Static checks
+(`docs-links`, `update-path-check`, `tracking-scripts-test`) and short `compositor-smoke`
+runs are light and can overlap.
+
+**Why they collide:**
+
+- **One image tag.** Every build loads into `localhost/krytis:latest`, and the gates,
+  `load-image-root`, `generate-disk` and `boot-test` read it by default. Two builds overwrite
+  each other's image without any warning (`docs/skills/mise.md` § Parallel builds on one
+  machine share `localhost/krytis:latest`). `load-image-root` likewise shares the root podman
+  store.
+- **Fixed ports.** VM tasks forward SSH to fixed host ports: `iso-boot-live` uses 2224
+  (`--ssh-port`), `tpm-install-test` 2250, the filesystem-reformat test 2260 and `boot-vm` 8006.
+  A second VM on the same port fails to start. Worse, an SSH probe can reach the *other*
+  thread's guest and pass or fail on it.
+- **CPU and memory.** A BuildStream build uses every core. Each VM takes 2 to 4 vCPUs and
+  2 to 4 GB of RAM, and `/var/tmp` holds a 24 GB sparse disk per run. A VM next to a build
+  boots slowly enough to hit the SSH and boot-probe timeouts, which then look like image
+  failures (compare #764, where a busy guest starved `boot-test`'s probe into a timeout). Two
+  builds side by side are both slower than the same two run one after the other.
+
+**Before a heavy job:**
+
+1. **Look for other work.** `axel thread ls` lists the threads, and a `working` thread on the
+   krytis project may be about to start one. Check for a heavy job already running:
+
+   ```shell
+   pgrep -af 'qemu-system|bst .*build|mise/tasks/(build|load-image|remote-build|build-iso|chunkify|generate-disk|boot-test|boot-vm|iso-|[a-z0-9-]+-test)'
+   ```
+
+   `pgrep` sees every user's processes, so root jobs running in other Rex panes show up too.
+2. **If something is running, wait for it.** Don't start a second heavy job alongside it. Wait
+   in the background until it exits (a `run_in_background` Bash command looping on that
+   `pgrep` with a sleep), then start yours. Prefer light work while you wait.
+3. **You can't message another thread's agents.** `send` reaches only agents on your own
+   thread. If the other thread has to pause, or its job looks stuck, tell the owner. Give them
+   the thread ID from `axel thread ls` and the PID that `pgrep` printed, and let them decide.
+   Don't kill another thread's processes or VMs.
+4. **Tag your image right after `build` finishes** (`localhost/krytis:gh<issue>`). Check its
+   `IMAGE_VERSION` against your build log, then use `--image <that tag>` for `boot-test` and
+   `load-image-root`. A tag of your own protects the image even if coordination fails.
+5. **Clean up after a VM run.** Stop VMs you started (`iso-boot-live` leaves QEMU running) and
+   keep `--debug-keep` work dirs only while you need them, so the next thread finds the ports
+   free and the disk space back.
+6. **When a heavy job overlapped yours anyway,** say so in the PR. Re-run the gates if the other
+   build's `Successfully tagged localhost/krytis:latest` came during yours. Re-run a VM test
+   that timed out while the other job was running before treating the timeout as a failure.
+
 ## Root steps run in a Rex pane, not in the agent's shell
 
 AGENTS.md § Mandatory Gates says sudo is not a blocker: run `boot-test`, `generate-disk` and

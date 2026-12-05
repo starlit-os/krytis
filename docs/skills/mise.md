@@ -404,6 +404,49 @@ helper configured earlier in the chain — so keep both lines per host, in that 
 This isn't a krytis-specific bug, but the project's `mise`-managed `gh` makes it
 something any contributor pushing from this repo can hit after their next `mise` upgrade.
 
+## Parallel builds on one machine share `localhost/krytis:latest`
+
+Every build on a machine writes the same tag. `load-image` loads into
+`localhost/krytis:latest`, and the gates that `mise run build` runs afterwards read that
+tag, as do `load-image-root`, `generate-disk` and `boot-test` by default. Two worktrees
+building at once on the same machine (two agent threads on melog, or an agent and the
+human) therefore overwrite each other's image without any warning. The other image is left
+untagged (`<none>`). Nothing fails, so a later `boot-test` or `switch-local` can quietly
+test or deploy the other branch.
+
+Seen on melog on 2026-12-05: #1910's `mise run build` passed every gate. Then a #1865 build
+in another thread finished and re-tagged `latest`, and `latest` no longer had #1910's
+`starlit-update` change. `.load-image-state` doesn't protect against this. Its image-ID
+check only stops a *skipped* load from trusting a replaced image, and it can't stop a
+replacement that happens after your load.
+
+To keep your own image:
+
+1. **Tag it as soon as `build` finishes,** with a tag of its own such as
+   `podman tag localhost/krytis:latest localhost/krytis:gh<issue>`.
+2. **Check that the tag points at your build.** The build log's first line is
+   `==> Updated include/image-version.yml: <version> @ <sha>`. Compare that version with
+   the image's own:
+   `podman run --rm --entrypoint sh localhost/krytis:gh<issue> -c 'grep IMAGE_VERSION /usr/lib/os-release'`.
+   Also grep the image for one line your change adds.
+3. **Use the tag for every later step:** `mise run boot-test --image localhost/krytis:gh<issue>`,
+   and `load-image-root --image localhost/krytis:gh<issue>`.
+4. **If `latest` was already replaced,** find your image among the untagged ones by version
+   and tag it:
+
+   ```shell
+   for id in $(podman images --filter dangling=true --format '{{.ID}}'); do
+     echo "$id $(podman run --rm --entrypoint sh "$id" -c 'grep IMAGE_VERSION /usr/lib/os-release')"
+   done
+   ```
+
+The gates still run against `latest`. A build that finishes during your gates can make
+them check the other image, so you can't be sure your own image passed. Under Axel, check
+before starting a build that no other heavy job is running (`AXEL.md` § Builds and VM runs
+share the machine with other threads). Otherwise, compare the time of the other build's
+`Successfully tagged localhost/krytis:latest` line with your gates, and re-run your gates
+if the two overlapped.
+
 ## Building on melog: `mise run remote-build`
 
 On the laptop (`adora`), build on the desktop (`melog`) instead:
