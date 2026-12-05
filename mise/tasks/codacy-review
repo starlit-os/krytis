@@ -1,0 +1,67 @@
+#!/usr/bin/env bash
+#MISE description="Ask Codacy's AI Reviewer to review a PR again (it only reviews a PR on its own once, when the PR opens)"
+#USAGE arg "<pr>" help="Pull request number in starlit-os/krytis"
+
+# Codacy's AI Reviewer runs automatically only for a PR's first review. Every
+# later pass has to be requested: the "Run reviewer" link in its summary
+# comment (a browser login), or POST .../pull-requests/<n>/ai-reviewer/trigger
+# (operationId triggerPullRequestAiReview, api.codacy.com/api/v3). The
+# codacy CLI has no command for it, but its bundled API client has the method,
+# so this calls that client with the CLI's own auth: CODACY_API_TOKEN if set,
+# otherwise the token `codacy login` stored. When to ask for a re-review is in
+# docs/skills/codacy.md § Re-requesting the AI Reviewer.
+
+set -euo pipefail
+
+PR="${usage_pr:-${1:-}}"
+[[ "$PR" =~ ^[0-9]+$ ]] || { echo "usage: mise run codacy-review <pr-number>" >&2; exit 2; }
+
+if ! command -v codacy >/dev/null 2>&1 || ! command -v node >/dev/null 2>&1; then
+    echo "ERROR: needs the codacy CLI and node. Install with:" >&2
+    echo "  mise use -g npm:@codacy/codacy-cloud-cli && codacy login" >&2
+    exit 1
+fi
+# Find the installed package's dist/ directory, whatever installed the CLI:
+# a mise shim (resolved through `mise which`), mise's npm backend
+# (<node_modules>/.bin/codacy, an aube shim script naming its target), or a
+# global `npm install -g` (bin/codacy symlinked to dist/index.js).
+BIN=$(command -v codacy)
+if command -v mise >/dev/null 2>&1 && real_bin=$(mise which codacy 2>/dev/null); then BIN=$real_bin; fi
+BIN_DIR=$(dirname "$BIN")
+candidates=()
+real=$(readlink -f "$BIN")
+case "$real" in */dist/index.js) candidates+=("$(dirname "$real")") ;; esac
+target=$(sed -n 's/^# aube-bin-shim v[0-9]* target=//p' "$BIN" 2>/dev/null | head -n1 || true)
+[ -z "$target" ] || candidates+=("$BIN_DIR/$(dirname "$target")")
+candidates+=("$BIN_DIR/../@codacy/codacy-cloud-cli/dist"
+             "$BIN_DIR/../lib/node_modules/@codacy/codacy-cloud-cli/dist")
+if command -v npm >/dev/null 2>&1 && npm_root=$(npm root -g 2>/dev/null); then
+    candidates+=("$npm_root/@codacy/codacy-cloud-cli/dist")
+fi
+DIST=""
+for c in "${candidates[@]}"; do
+    if [ -f "$c/utils/auth.js" ] && [ -f "$c/api/client/services/AnalysisService.js" ]; then DIST=$c; break; fi
+done
+if [ -z "$DIST" ]; then
+    echo "ERROR: can't find the codacy CLI package (tried: ${candidates[*]})." >&2
+    echo "Request the review with the \"Run reviewer\" link in the bot's summary comment instead." >&2
+    exit 1
+fi
+
+node - "$DIST" "$PR" <<'EOF'
+const [dist, pr] = process.argv.slice(2);
+const auth = require(`${dist}/utils/auth.js`);
+const { AnalysisService } = require(`${dist}/api/client/services/AnalysisService.js`);
+(async () => {
+  try {
+    auth.requireAccountToken(auth.resolveAuthFromToken(undefined),
+      "codacy-review", "the AI Reviewer trigger takes an account token");
+    await AnalysisService.triggerPullRequestAiReview("gh", "starlit-os", "krytis", pr);
+    console.log(`==> Requested a Codacy AI review of starlit-os/krytis#${pr}.`);
+  } catch (e) {
+    const body = e.body ? ` ${JSON.stringify(e.body)}` : "";
+    console.error(`ERROR: trigger failed: ${e.status || ""} ${e.message}${body}`);
+    process.exit(1);
+  }
+})();
+EOF

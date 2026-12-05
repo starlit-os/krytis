@@ -6,6 +6,85 @@ repo already has its own `CLAUDE.md` and `AGENTS.md`, Axel doesn't link this fil
 place. It appends this file to the agent's system prompt instead. This file holds only what
 differs when an agent runs inside an Axel thread.
 
+## Builds and VM runs share the machine with other threads
+
+Other threads may be using the same machine to build krytis or to run VMs. Run only one
+heavy job per machine at a time. Coordinate before you start one, both so the jobs don't
+interfere with each other and so the machine's resources go to one job at a time.
+
+**Heavy jobs** are `mise run build`, `load-image`, `remote-build` (it occupies melog),
+`build-iso`, `chunkify`, `generate-disk`, and anything that boots a VM. That includes
+`boot-test`, `boot-vm`, `iso-boot-live`, `iso-e2e-test`, `oomd-test`, `upgrade-test`, and the
+`tpm-*`, `luks-*`, `shim-*` and other `*-test` tasks that start QEMU. Static checks
+(`docs-links`, `update-path-check`, `tracking-scripts-test`) and short `compositor-smoke`
+runs are light and can overlap.
+
+**Why they collide:**
+
+- **One image tag.** Every build loads into `localhost/krytis:latest`, and the gates,
+  `load-image-root`, `generate-disk` and `boot-test` read it by default. Two builds overwrite
+  each other's image without any warning (`docs/skills/mise.md` § Parallel builds on one
+  machine share `localhost/krytis:latest`). `load-image-root` likewise shares the root podman
+  store.
+- **Fixed ports.** VM tasks forward SSH to fixed host ports: `iso-boot-live` uses 2224
+  (`--ssh-port`), `tpm-install-test` 2250, the filesystem-reformat test 2260 and `boot-vm` 8006.
+  A second VM on the same port fails to start. Worse, an SSH probe can reach the *other*
+  thread's guest and pass or fail on it.
+- **CPU and memory.** A BuildStream build uses every core. Each VM takes 2 to 4 vCPUs and
+  2 to 4 GB of RAM, and `/var/tmp` holds a 24 GB sparse disk per run. A VM next to a build
+  boots slowly enough to hit the SSH and boot-probe timeouts, which then look like image
+  failures (compare #764, where a busy guest starved `boot-test`'s probe into a timeout). Two
+  builds side by side are both slower than the same two run one after the other.
+
+**Before a heavy job, check for one already running:**
+
+```shell
+pgrep -af '[p]odman build --squash-all|[b]st .*build|[m]ise/tasks/(build|load-image|remote-build|build-iso|chunkify|generate-disk|boot-test|boot-vm|iso-|[a-z0-9-]+-test)|[q]emu-system.*krytis'
+```
+
+The brackets stop the pattern from matching itself. Without them, the command line of the
+shell running `pgrep` matches too, along with any other thread's loop that waits on the same
+pattern. `pgrep` sees every user's processes, so root jobs in other Rex panes show up. QEMU
+counts only with `krytis` on its command line. Every krytis VM task names a krytis disk,
+socket or work dir, so long-lived VMs that aren't krytis jobs, such as materia's
+`bluefin-pilot-*` guests on melog, don't match. Also look at `axel thread ls`: a `working`
+thread on the krytis project may be about to start one.
+
+**If something is running, wait for it.** Don't start a second heavy job alongside it. Wait in
+the background until it exits (a `run_in_background` Bash command looping on that `pgrep` with
+a sleep), then start yours. Prefer light work while you wait. A check followed by a start can
+still race when two threads find the machine idle at the same moment. A machine-wide lock that
+closes that gap is #1923. Until it lands, a tag of your own (below) is what protects your image.
+
+**Stop the VMs you start.** `iso-boot-live` starts QEMU with `-daemonize` and returns, so its
+VM keeps running, and keeps its port and memory, after the task exits. When your checks are done,
+stop it with `. scripts/e2e-lib.sh; e2e_qemu_stop /tmp/krytis-qemu-live.sock`. That sends
+`quit` on the monitor and waits for QEMU to exit, falling back to KILL. Use the matching path
+if you passed `--monitor`.
+
+**You can't message another thread's agents.** `send` reaches only agents on your own
+thread. If another thread's job has to pause, or looks stuck, tell the owner. Give them the
+thread ID from `axel thread ls` and the PID `pgrep` printed, and let them decide. Don't kill
+another thread's processes or VMs.
+
+**Tag your image in the same command as the build:**
+
+```shell
+mise run build --pull && podman tag localhost/krytis:latest localhost/krytis:gh<issue>
+```
+
+Then check its `IMAGE_VERSION` against your build log, and use that tag for every later step:
+`--image` for `boot-test` and `load-image-root`, and for the gates (`docs/skills/mise.md`
+§ Parallel builds on one machine share `localhost/krytis:latest`). Nothing else writes your
+tag, so it can't change under you.
+
+**Clean up after a VM run.** Keep `--debug-keep` work dirs only while you need them, so the
+next job gets the disk space back.
+
+**When another heavy job overlapped yours anyway,** say so in the PR. Re-run the gates against
+your tag. Re-run a VM test that timed out during the overlap before treating the timeout as
+a failure.
+
 ## Root steps run in a Rex pane, not in the agent's shell
 
 AGENTS.md § Mandatory Gates says sudo is not a blocker: run `boot-test`, `generate-disk` and

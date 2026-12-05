@@ -404,6 +404,56 @@ helper configured earlier in the chain — so keep both lines per host, in that 
 This isn't a krytis-specific bug, but the project's `mise`-managed `gh` makes it
 something any contributor pushing from this repo can hit after their next `mise` upgrade.
 
+## Parallel builds on one machine share `localhost/krytis:latest`
+
+Every build on a machine writes the same tag. `load-image` loads into
+`localhost/krytis:latest`, and the gates that `mise run build` runs afterwards read that
+tag, as do `load-image-root`, `generate-disk` and `boot-test` by default. Two worktrees
+building at once on the same machine (two agent threads on melog, or an agent and the
+human) therefore overwrite each other's image without any warning. The other image is left
+untagged (`<none>`). Nothing fails, so a later `boot-test` or `switch-local` can quietly
+test or deploy the other branch.
+
+Seen on melog on 2026-12-05: #1910's `mise run build` passed every gate. Then a #1865 build
+in another thread finished and re-tagged `latest`, and `latest` no longer had #1910's
+`starlit-update` change. `.load-image-state` doesn't protect against this. Its image-ID
+check only stops a *skipped* load from trusting a replaced image, and it can't stop a
+replacement that happens after your load.
+
+To keep your own image:
+
+1. **Tag it as soon as `build` finishes,** with a tag of its own such as
+   `podman tag localhost/krytis:latest localhost/krytis:gh<issue>`.
+2. **Check that the tag points at your build.** The build log's first line is
+   `==> Updated include/image-version.yml: <version> @ <sha>`. Compare that version with
+   the image's own:
+   `podman run --rm --entrypoint sh localhost/krytis:gh<issue> -c 'grep IMAGE_VERSION /usr/lib/os-release'`.
+   Also grep the image for one line your change adds.
+3. **Use the tag for every later step:** `mise run boot-test --image localhost/krytis:gh<issue>`,
+   and `load-image-root --image localhost/krytis:gh<issue>`.
+4. **If `latest` was already replaced,** find your image among the untagged ones by version
+   and tag it:
+
+   ```shell
+   for id in $(podman images --filter dangling=true --format '{{.ID}}'); do
+     echo "$id $(podman run --rm --entrypoint sh "$id" -c 'grep IMAGE_VERSION /usr/lib/os-release')"
+   done
+   ```
+
+The gates inside `mise run build` read `latest` again for each gate. A replacement at any
+point from your `podman load` to your last gate can make one or more of them check the
+other image, and nothing in the log shows it. Two ways to rule that out:
+
+- **Serialise heavy jobs** so that no other build loads while yours runs. Under Axel, check
+  for one before you start and wait for it (`AXEL.md` § Builds and VM runs share the machine
+  with other threads). A machine-wide lock that makes this atomic is #1923.
+- **Re-run the gates against your own tag** whenever another build's `Successfully tagged
+  localhost/krytis:latest` came anywhere between your load and your last gate. Nothing else writes your tag, so it can't change under you. The gates take
+  it directly: `lint --tag` and `portal-routing-check --tag`, and `--image` on
+  `umbriel-config-validate`, `cracklib-dict-check`, `sigpolicy-check` and `swap-audit`.
+  #1910's gates overlapped a #1865 build by about two minutes, and all six passed when
+  re-run against `localhost/krytis:gh1910`.
+
 ## Building on melog: `mise run remote-build`
 
 On the laptop (`adora`), build on the desktop (`melog`) instead:
@@ -463,7 +513,9 @@ Each design choice exists for a reason:
 - **One build at a time, on both ends.** melog serialises on `flock
   ~/.cache/krytis-remote-build/lock` and also waits for builds that didn't take the lock
   (`pgrep` for `podman build --squash-all`, `boot-test` or `qemu-system`). The laptop does
-  the same `pgrep` wait before `podman load` retags `localhost/krytis:latest`.
+  the same `pgrep` wait before `podman load` retags `localhost/krytis:latest`. The
+  `qemu-system` match also catches long-lived VMs that aren't krytis jobs, such as materia's
+  `bluefin-pilot-*` guests on melog, and then waits forever (#1920).
 - **Disk preflights fail before the build, not after it.** melog needs 25 GB free under
   `$HOME`, and the laptop's rootless podman store needs `KRYTIS_REMOTE_LOCAL_FREE_GB`
   (default 12). The laptop check runs first, so a 20-minute remote build never ends in

@@ -25,6 +25,34 @@ triage (2026-12-01), 13 of the 14 Critical issues were scanner pattern matches. 
 real ones were a High and a Medium alongside the one real Critical, all three Trivy
 results on `uv.lock`.
 
+## Re-requesting the AI Reviewer
+
+Besides the static analysis, Codacy's AI Reviewer (`codacy-production[bot]`) posts a PR
+review: a summary plus inline comments labelled `HIGH RISK`, `MEDIUM RISK` or lower. It
+reviews a PR **on its own only once**, when the PR opens. Pushing fixes doesn't trigger
+another pass, and neither does `codacy pr --reanalyze`, which re-runs only the static
+analysis. On #1916 (2026-12-05), its second pass found three more HIGH and MEDIUM gaps in
+the fixes for its first pass. A fix pushed without a re-review is only checked by the
+person who wrote it.
+
+**Rule:** after pushing fixes for a pass that raised anything above minor (any `HIGH RISK`
+or `MEDIUM RISK` comment), request another pass:
+
+```bash
+mise run codacy-review <pr>
+```
+
+Repeat until a pass raises nothing above minor. Then resolve the threads you fixed. A pass
+that raised only minor points doesn't need a re-review.
+
+The task calls `triggerPullRequestAiReview` (`POST /api/v3/analysis/organizations/gh/starlit-os/repositories/krytis/pull-requests/<n>/ai-reviewer/trigger`)
+through the CLI's own bundled API client and auth: `CODACY_API_TOKEN`, or the token from
+`codacy login`. The CLI has no command for it. The only other way to request a pass is the
+"Run reviewer" link in the bot's summary comment, which needs a browser login. The new
+pass reads its earlier comments, so it doesn't repeat points on code that hasn't changed.
+It shows up as a new review on the PR, against the head commit
+(`gh api repos/starlit-os/krytis/pulls/<n>/reviews`).
+
 ## Ignoring an issue
 
 ```bash
