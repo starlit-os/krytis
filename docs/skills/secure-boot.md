@@ -1672,6 +1672,34 @@ the first `sbverify` passed, the second failed the build).
   without root through `scripts/iso-efi-layout.py` (Joliet reader + mtools), and runs
   `sbverify` inside the payload image against the payload's own certificate.
 
+### Booting the sealed ISO with Secure Boot on (`mise run live-shim-boot-test`)
+
+*Found 2026-12-05, shim 16.1-7, edk2 `OVMF_CODE_4M.secboot.fd`, factory Microsoft keys.*
+
+- **Shim's refusal waits for a key.** With no MOK, shim draws an `ERROR` box
+  ("Verification failed: (0x1A) Security Violation") with an OK button and stops there.
+  Only after ENTER does it print "Failed to load image: Security Policy Violation" and
+  start MokManager. A test that waits for MokManager without pressing OK times out.
+- **With nothing queued, MokManager opens on a 10 s countdown,** and the countdown
+  ("Booting in N seconds") is the only text of it that reaches the serial log. If it runs
+  out, MokManager continues the boot and shim refuses again, so a user who ignores it
+  just gets the same screens on every boot, and nothing is enrolled.
+- **"Enroll key from disk" lists one volume, `ESP`:** the El Torito image
+  (`EFI/efi.img`, `mkfs.fat -n ESP` in `live/src/build-iso.sh`). Firmware can't read
+  ISO9660, so the certificate on the ISO root is only for tools that copy the files to
+  FAT. Enrolling it needs no password (unlike a queued `mokutil --import`).
+- **MokManager's first keypress still resets an automated guest,** here SPACE in the
+  countdown (part 2's quirk, § The shim chain on a real install). The enrollment is
+  proven by `--leg manual-from-disk` (a person through noVNC; PASS 2026-12-05), and the
+  automated legs stop at the countdown.
+- **The live session's serial marker is `login:`.** systemd prints unit names on the
+  serial console, so "Reached target Graphical Interface" never appears, and the live
+  image has no `KRYTIS_LIVE_READY` (that marker is Dakota's; `iso-boot-live` still greps
+  for it). The kernel's "Secure boot enabled" line says what it booted under.
+- **The ISO-root copy is tested as a FAT disk** holding those files, given
+  `bootindex=0` ahead of the CD; OVMF's `BdsDxe: starting …` line on serial shows
+  which device booted.
+
 ## A sealed UKI's frozen cmdline breaks every installer that expects to inject kargs
 
 A UKI measures and signs its kernel cmdline *inside* the image. Nothing at install time

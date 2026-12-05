@@ -208,6 +208,14 @@ boot on a sealed ISO.
 
 ### Task 3: Boot the ISO with Secure Boot on
 
+> **As run (2026-12-05).** The legs live in a new `mise run live-shim-boot-test`
+> (unprivileged; modelled on part 2's `shim-boot-test`) instead of flags on
+> `iso-boot-live`, because MokManager can't be driven automatically: its first keypress
+> resets the guest (part 2's quirk). `iso-boot-live` got `--ovmf-vars-template` and
+> `iso-install-test` `--live-secure-boot` for Step 6. Results on
+> `krytis-live-sealed.iso` (payload `87f3e98d…`): `off`, `mok`, `iso-root`, `no-mok`,
+> `cancel`, `unsigned-uki` PASS; `manual-from-disk` (a person through noVNC) PASS.
+
 **Files:**
 - Modify: `mise/tasks/iso-boot-live`:
   - `#USAGE flag "--secure-boot <mode>"`: `off` (default, today's behaviour) or
@@ -217,22 +225,22 @@ boot on a sealed ISO.
     ISO9660 root copy
 - Modify: `docs/skills/secure-boot.md` (the keystroke sequence and what each leg proves)
 
-- [ ] **Step 1: Write the `--enroll-from-disk` flow.**
+- [x] **Step 1: Write the `--enroll-from-disk` flow.**
   1. Boot with `--secure-boot microsoft`. Shim refuses `grubx64.efi` and opens
      MokManager.
   2. Drive MokManager with part 2's helper in `scripts/e2e-lib.sh`: "Enroll key from
      disk" → the ESP volume → `Enroll Krytis Secure Boot key.cer` → Continue → Yes →
      Reboot.
-- [ ] **Step 2:** Run it. SSH into the live VM comes up, and `mokutil --sb-state` reports
+- [x] **Step 2:** Run it. SSH into the live VM comes up, and `mokutil --sb-state` reports
   `SecureBoot enabled`. Repeat with `--fallback iso-root`.
-- [ ] **Step 3: Cancel.** Run `--secure-boot microsoft`, cancel at MokManager's first
+- [x] **Step 3: Cancel.** Run `--secure-boot microsoft`, cancel at MokManager's first
   screen, and reboot. Assert nothing is enrolled, and that MokManager opens again
   (shim's rejection is on the console, and there's no SSH within 180 s). Record what each
   screen showed in `docs/secure-boot-enrollment.md` (Task 4).
-- [ ] **Step 4: `unsigned-uki` control.** Strip the live UKI's signature in a copy of the
+- [x] **Step 4: `unsigned-uki` control.** Strip the live UKI's signature in a copy of the
   ISO's ESP image (`sbattach --remove`), with the MOK enrolled. Assert systemd-boot's
   rejection on the console and no SSH within 180 s.
-- [ ] **Step 5:** Run `--secure-boot off`. The live session comes up as it does today.
+- [x] **Step 5:** Run `--secure-boot off`. The live session comes up as it does today.
 - [ ] **Step 6: Install from the Secure Boot-on live session** with part 3's wrapper.
   Boot the installed disk on that same varstore (part 3's `iso-install-test --keep-vars …
   --shim-boot`). It reaches SSH with `mode=mok` and no second MokManager prompt. This is

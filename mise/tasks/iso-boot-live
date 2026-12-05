@@ -10,6 +10,7 @@
 #USAGE flag "--smp <n>" default="8" help="QEMU vCPU count"
 #USAGE flag "--ovmf-vars-scratch <path>" default="/var/tmp/krytis-qemu-live-vars.fd" help="Writable copy of the OVMF variable store"
 #USAGE flag "--tpm-socket <path>" help="Attach an emulated TPM 2.0: the control socket of a running swtpm (tpm-install-test starts one)"
+#USAGE flag "--ovmf-vars-template <path>" help="Boot with Secure Boot enforced, from a copy of this varstore (e.g. factory Microsoft keys + the Krytis MOK; iso-install-test --live-secure-boot). Env fallback: KRYTIS_LIVE_OVMF_VARS, so callers that run this through iso-e2e-test can set it (#1822)"
 
 set -euo pipefail
 
@@ -19,7 +20,7 @@ source "${REPO_ROOT}/scripts/e2e-lib.sh"
 
 # argc-fallback: parse flags when invoked directly (not via mise run).
 CLI_ISO="" CLI_DISK="" CLI_SCRATCH="" CLI_MONITOR="" CLI_SERIAL=""
-CLI_SSH_PORT="" CLI_MEM="" CLI_SMP="" CLI_OVMF_VARS_SCRATCH="" CLI_TPM_SOCKET=""
+CLI_SSH_PORT="" CLI_MEM="" CLI_SMP="" CLI_OVMF_VARS_SCRATCH="" CLI_TPM_SOCKET="" CLI_OVMF_VARS_TEMPLATE=""
 while [ $# -gt 0 ]; do
     case "$1" in
         --iso)               CLI_ISO="$2";              shift 2 ;;
@@ -32,6 +33,7 @@ while [ $# -gt 0 ]; do
         --smp)               CLI_SMP="$2";              shift 2 ;;
         --ovmf-vars-scratch) CLI_OVMF_VARS_SCRATCH="$2"; shift 2 ;;
         --tpm-socket)        CLI_TPM_SOCKET="$2";       shift 2 ;;
+        --ovmf-vars-template) CLI_OVMF_VARS_TEMPLATE="$2"; shift 2 ;;
         *) break ;;
     esac
 done
@@ -46,6 +48,7 @@ QEMU_MEM="${CLI_MEM:-${usage_mem:-8192}}"
 QEMU_SMP="${CLI_SMP:-${usage_smp:-8}}"
 OVMF_VARS_SCRATCH="${CLI_OVMF_VARS_SCRATCH:-${usage_ovmf_vars_scratch:-/var/tmp/krytis-qemu-live-vars.fd}}"
 TPM_SOCKET="${CLI_TPM_SOCKET:-${usage_tpm_socket:-}}"
+OVMF_VARS_TEMPLATE="${CLI_OVMF_VARS_TEMPLATE:-${usage_ovmf_vars_template:-${KRYTIS_LIVE_OVMF_VARS:-}}}"
 TPM_ARGS=()
 if [[ -n "${TPM_SOCKET}" ]]; then
     [[ -S "${TPM_SOCKET}" ]] || { echo "ERROR: --tpm-socket ${TPM_SOCKET} is not a socket" >&2; exit 1; }
@@ -68,8 +71,23 @@ fi
 [[ -z "$ISO" ]] && { echo "ERROR: No ISO found — run: mise run build-iso --debug" >&2; exit 1; }
 [[ -f "$ISO" ]] || { echo "ERROR: ISO not found: $ISO" >&2; exit 1; }
 
+# Secure Boot (#1822): a sealed ISO boots through shim, so the live VM can run
+# with enforcement on. That needs the Secure Boot firmware build, SMM and a
+# secure pflash, and a varstore the caller prepared (keys, MokList).
+MACHINE="q35"
+SECURE_ARGS=()
 OVMF_CODE=""
-for f in /usr/share/OVMF/OVMF_CODE_4M.fd /usr/share/OVMF/OVMF_CODE.fd \
+if [[ -n "${OVMF_VARS_TEMPLATE}" ]]; then
+    [[ -f "${OVMF_VARS_TEMPLATE}" ]] || { echo "ERROR: --ovmf-vars-template ${OVMF_VARS_TEMPLATE} not found" >&2; exit 1; }
+    # shellcheck source=scripts/ovmf-paths.sh
+    source "${REPO_ROOT}/scripts/ovmf-paths.sh"
+    OVMF_CODE=$(ovmf_code_secboot) || exit 1
+    MACHINE="q35,smm=on"
+    # Commas are QEMU option syntax, not array separators.
+    # shellcheck disable=SC2054
+    SECURE_ARGS=(-global driver=cfi.pflash01,property=secure,value=on)
+fi
+[[ -n "${OVMF_CODE}" ]] || for f in /usr/share/OVMF/OVMF_CODE_4M.fd /usr/share/OVMF/OVMF_CODE.fd \
           /usr/share/edk2/ovmf/OVMF_CODE.fd /usr/share/ovmf/OVMF.fd \
           /home/linuxbrew/.linuxbrew/share/qemu/edk2-x86_64-code.fd; do
     [[ -f "$f" ]] && { OVMF_CODE="$f"; break; }
@@ -77,7 +95,10 @@ done
 [[ -z "$OVMF_CODE" ]] && { echo "ERROR: OVMF firmware code image not found" >&2; exit 1; }
 
 OVMF_VARS=""
-for f in /usr/share/OVMF/OVMF_VARS_4M.fd /usr/share/OVMF/OVMF_VARS.fd \
+if [[ -n "${OVMF_VARS_TEMPLATE}" ]]; then
+    cp "${OVMF_VARS_TEMPLATE}" "${OVMF_VARS_SCRATCH}"; OVMF_VARS="${OVMF_VARS_SCRATCH}"
+fi
+[[ -n "${OVMF_VARS}" ]] || for f in /usr/share/OVMF/OVMF_VARS_4M.fd /usr/share/OVMF/OVMF_VARS.fd \
           /usr/share/edk2/ovmf/OVMF_VARS.fd \
           /home/linuxbrew/.linuxbrew/share/qemu/edk2-i386-vars.fd; do
     if [[ -f "$f" ]]; then cp "$f" "${OVMF_VARS_SCRATCH}"; OVMF_VARS="${OVMF_VARS_SCRATCH}"; break; fi
@@ -102,10 +123,11 @@ CPU_FLAG="-cpu host"
 QEMU_PFLASH=(-drive "if=pflash,format=raw,readonly=on,file=${OVMF_CODE}")
 [[ -n "$OVMF_VARS" ]] && QEMU_PFLASH+=(-drive "if=pflash,format=raw,file=${OVMF_VARS}")
 
-echo "Booting live ISO: $ISO (mem=${QEMU_MEM} MiB, smp=${QEMU_SMP})"
+echo "Booting live ISO: $ISO (mem=${QEMU_MEM} MiB, smp=${QEMU_SMP}$([[ -n "${OVMF_VARS_TEMPLATE}" ]] && echo ", Secure Boot on: ${OVMF_VARS_TEMPLATE}"))"
 # shellcheck disable=SC2086
 $QEMU_PREFIX "$QEMU" \
-    -machine q35 $CPU_FLAG -m "${QEMU_MEM}" -smp "${QEMU_SMP}" $QEMU_ACCEL \
+    -machine "${MACHINE}" $CPU_FLAG -m "${QEMU_MEM}" -smp "${QEMU_SMP}" $QEMU_ACCEL \
+    "${SECURE_ARGS[@]}" \
     "${QEMU_PFLASH[@]}" \
     "${TPM_ARGS[@]}" \
     -drive "if=none,id=iso,file=${ISO},media=cdrom,readonly=on,format=raw" \
