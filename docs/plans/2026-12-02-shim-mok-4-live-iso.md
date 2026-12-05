@@ -261,9 +261,12 @@ boot on a sealed ISO.
   - D1 and the local `--seal-live-uki` path
   - Ventoy has no Secure Boot
 
-- [ ] **Step 1:** Write both, quoting the screen titles exactly as Task 3's `screendump`s
-  show them.
-- [ ] **Step 2:** Run `mise run docs-links`. Passes.
+- [x] **Step 1:** Write both, quoting the screen titles exactly as Task 3's `screendump`s
+  show them. *(No `screendump`s: MokManager's text mostly doesn't reach the serial log.
+  The owner checked every title on screenshots of a second `manual-from-disk` run,
+  2026-12-05; that found screen 2's title (`Shim UEFI key management`), the SHA-1
+  fingerprint, and an empty `images/` on the sealed ESP, all fixed.)*
+- [x] **Step 2:** Run `mise run docs-links`. Passes.
 - [ ] **Step 3: Commit** `docs(live): booting the ISO with Secure Boot on (#1822)`.
 
 ## Verification for the PR

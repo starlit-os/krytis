@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 #MISE description="Install Krytis from a live ISO in QEMU and assert the installed system boots (secure boot optional)"
 #USAGE flag "--iso <path>" help="ISO to install from. Default: output/krytis-live-sealed.iso under --secure, output/krytis-live.iso otherwise"
-#USAGE flag "--secure" help="Boot the INSTALLED disk with secure boot enforced (requires 'mise run generate-ovmf-vars'). The live ISO always boots unsigned — it is not signed by design (#371)"
+#USAGE flag "--secure" help="Boot the INSTALLED disk with secure boot enforced (requires 'mise run generate-ovmf-vars'). The live ISO boots with plain OVMF unless --live-secure-boot"
 #USAGE flag "--expect-fail" help="Invert the result: the installed system MUST be rejected by secure boot (negative test)"
 #USAGE flag "--payload-ref <ref>" help="Payload image ref for the fisherman recipe. Default: matches the ISO variant"
 #USAGE flag "--payload-image <ref>" help="Image the ISO is expected to embed. Default: localhost/krytis:sealed. Must match build-iso's --payload-image when the ISO was built around a published image"
@@ -18,7 +18,9 @@ set -euo pipefail
 # actually changes.
 #
 # The two phases deliberately run under DIFFERENT firmware:
-#   phase 1  live ISO      → plain OVMF. The live ISO is unsigned by design
+#   phase 1  live ISO      → plain OVMF, unless --live-secure-boot (a sealed ISO
+#                            booting through shim with the MOK, #1822). Otherwise
+#                            no Secure Boot: the unsealed ISO isn't signed
 #                            (#371 Design Gate); enforcing here would be a
 #                            guaranteed false negative, not a test.
 #   phase 2  installed disk → enforcement + krytis's enrolled PK/KEK/db, under
@@ -132,7 +134,8 @@ fi
 echo "==> Installing Krytis from an ISO in QEMU"
 echo "    iso:         ${ISO_ABS}"
 echo "    payload:     ${PAYLOAD_REF}"
-echo "    secure:      ${SECURE} (installed disk; the live ISO always boots unsigned)"
+echo "    secure:      ${SECURE} (installed disk)"
+echo "    live SB:     ${LIVE_SB} (the live ISO through shim + MOK)"
 echo "    expect-fail: ${EXPECT_FAIL}"
 
 # Phase 1-2 only: boot the live ISO and run the installer. The verdict is NOT

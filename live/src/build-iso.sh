@@ -408,7 +408,14 @@ export MTOOLS_SKIP_CHECK=1
 # Create directory structure in the FAT image.
 # mmd fails silently if a directory already exists, so create the deepest
 # paths first and let parent creation be implicit where mtools supports it.
-mmd -i "${ESP_IMG}" ::/EFI ::/EFI/BOOT ::/loader ::/loader/entries ::/images ::/images/pxeboot
+# The sealed ESP has no BLS entry and no loose kernel: leave those directories
+# out, so MokManager's "Enroll key from disk" file list is EFI/, loader/ and the
+# certificate.
+if [[ -n "${LIVE_UKI}" ]]; then
+    mmd -i "${ESP_IMG}" ::/EFI ::/EFI/BOOT ::/loader
+else
+    mmd -i "${ESP_IMG}" ::/EFI ::/EFI/BOOT ::/loader ::/loader/entries ::/images ::/images/pxeboot
+fi
 
 if [[ "${MULTI_ARCH}" == "true" ]]; then
     for spec in "${ARCH_SPECS[@]}"; do

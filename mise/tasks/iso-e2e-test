@@ -108,7 +108,7 @@ fi
 e2e_on_exit "e2e_qemu_stop '${MONITOR_LIVE}' 'live VM'"
 e2e_on_exit "e2e_qemu_stop '${MONITOR_INSTALLED}' 'installed VM'"
 
-echo "=== [1/4] Booting live ISO with PLAIN OVMF (the live ISO is unsigned by design) ==="
+echo "=== [1/4] Booting live ISO ($([[ -n "${KRYTIS_LIVE_OVMF_VARS:-}" ]] && echo "Secure Boot on: ${KRYTIS_LIVE_OVMF_VARS}" || echo 'plain OVMF')) ==="
 "${REPO_ROOT}/mise/tasks/iso-boot-live" \
     --iso "${ISO}" \
     --disk "${QEMU_DISK}" \

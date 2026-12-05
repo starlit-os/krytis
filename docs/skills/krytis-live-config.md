@@ -142,6 +142,55 @@ probably not intended; not changed during the port, which deliberately left unse
 behaviour byte-identical. It outlived its reason in #1479: the live session no longer
 reads a vfs store at all, so the injection now only affects the installed system.
 
+### The sealed ISO boots through shim (#1822, 2026-12-05)
+
+A sealed ISO boots with Secure Boot on and factory keys: shim → Krytis-signed
+systemd-boot → a signed live UKI. The unsealed ISO keeps its plain systemd-boot
+layout byte for byte. The user-facing steps are in
+`docs/secure-boot-enrollment.md` § Booting the live ISO with Secure Boot on.
+
+**The layout,** identical in `EFI/efi.img` (El Torito) and on the ISO9660 root
+(`live/src/build-iso.sh --live-uki/--shim-dir/--payload-config`):
+
+| Path | What |
+|---|---|
+| `EFI/BOOT/BOOTX64.EFI` | Fedora's shim, `/usr/lib/krytis/secure-boot/shimx64.efi` from the payload |
+| `EFI/BOOT/mmx64.efi` | MokManager, from the payload |
+| `EFI/BOOT/grubx64.efi` | the payload's Krytis-signed `systemd-bootx64.efi` (the live root's copy is Debian's, unsigned) |
+| `EFI/Linux/krytis-live.efi` | the signed live UKI: kernel, live initramfs, the frozen live cmdline (`live/src/live-cmdline.sh`), and a signed `.krytis` identity section |
+| `Enroll Krytis Secure Boot key.cer` | `krytis-db.cer`, what MokManager's "Enroll key from disk" picks |
+
+`loader/loader.conf` says `default krytis-live.efi`; there's no BLS entry and no
+loose kernel on the ESP. Firmware reads only the FAT image, so "Enroll key from
+disk" lists one volume, `ESP`; the ISO-root copy serves tools that copy files to
+FAT.
+
+**Where the UKI comes from (decision D1).** It is signed once, at publish:
+`publish.yml` runs `mise run seal-live-uki --attach` after cosign signs the
+sealed digest and before `:sealed` moves, and attaches the UKI as an OCI referrer
+(`application/vnd.starlit.krytis.live-uki.v1`). `build-iso --sealed` finds it
+through the payload's `RepoDigests` (`scripts/iso-secure-boot-files.sh`), so ISO
+assembly needs no key. A local `seal-uki` image has no referrer: use
+`mise run build-iso --sealed --seal-live-uki` (signs one here, keys from
+`pull-keys`), or `--payload-image` with a published digest. There's no fallback to
+an unsigned live boot.
+
+**What's checked.** `iso-secure-boot-files.sh` sbverifies `grubx64.efi` and the
+UKI inside the payload image before the squashfs step. `build-iso.sh` refuses a
+UKI whose `.krytis` section doesn't name the embedded payload's config digest and
+the live root's kernel and module tree (`scripts/live-uki-id.py`; the live root
+is built from unsigned `:latest`, whose module tree matches `:sealed`'s apart from
+`initramfs.img`). `verify-iso-payload` checks both EFI locations on the finished
+ISO. The boot legs are `mise run live-shim-boot-test`
+(`docs/skills/secure-boot.md` § Booting the sealed ISO with Secure Boot on).
+
+**Ventoy has no Secure Boot path.** It boots `boot/grub/loopback.cfg`, which loads
+`images/pxeboot/vmlinuz` and `initrd.img` directly; those stay on the ISO root
+for it, unsigned, and are only usable with Secure Boot off.
+
+**x86_64 only.** The multi-arch mode refuses `--live-uki`; aarch64 keeps plain
+systemd-boot with Secure Boot off.
+
 ### DEBUG ISOs need an sshd drop-in — krytis is pubkey-only (2026-08-01)
 
 **What:** `mise run build-iso --debug` produced an ISO whose live session
@@ -365,8 +414,10 @@ image always takes stage 2b now.
 
 **Related:** `build-iso --sealed` must build the live ENVIRONMENT from the
 unsigned `localhost/krytis:latest`, not from `localhost/krytis:sealed`. Sealing
-concerns the payload; the live ISO is unsigned by design (#371) and a sealed
-rootfs carries a UKI plus a frozen cmdline describing an *installed* system.
+concerns the payload: the live squashfs itself isn't sealed (#371), and a sealed
+rootfs carries a UKI plus a frozen cmdline describing an *installed* system. A
+sealed ISO's Secure Boot path is the signed live UKI that boots that squashfs
+(§ The sealed ISO boots through shim).
 Before `SOURCE_IMAGE` existed this held by accident: the Containerfile's
 `TAG=latest` ref made podman pull the published `:latest` for the live stages
 while the payload came from the local `:sealed`. `build-iso` now sets

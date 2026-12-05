@@ -99,7 +99,8 @@ echo "==> Tagging ${LOCAL_IMAGE} → ${PAYLOAD_REF} for offline embed..."
 podman tag "${LOCAL_IMAGE}" "${PAYLOAD_REF}"
 
 # The live ENVIRONMENT is always the unsigned image, even for a sealed ISO: the
-# live ISO is unsigned by design (#371), and a sealed rootfs is the wrong thing
+# live squashfs isn't sealed (#371; a sealed ISO's signed live UKI boots it, and
+# checks it was built for this kernel and module tree), and a sealed rootfs is the wrong thing
 # to boot from a CD — it carries a UKI and a frozen cmdline that describe an
 # installed system. Sealing concerns the PAYLOAD only. (Before SOURCE_IMAGE
 # existed this happened by accident, because the Containerfile's hardcoded

@@ -37,6 +37,54 @@ request from NVRAM as soon as it starts, so run `sudo krytis-secure-boot enroll`
 reboot. With Secure Boot on and no key enrolled, shim refuses to start krytis
 (`Verification failed: (0x1A) Security Violation`): turn Secure Boot off, boot, and enroll.
 
+## Booting the live ISO with Secure Boot on
+
+The **sealed** ISO (`krytis-live-sealed.iso`, the one https://iso.ririi.dev serves) boots
+with Secure Boot on and the factory keys, through the same chain as an install: shim →
+Krytis-signed systemd-boot → a signed live image (#1822). The unsealed ISO
+(`krytis-live.iso`) isn't signed and needs Secure Boot off.
+
+The first time, the PC doesn't know the Krytis key yet, so you enroll it from the ISO.
+The screens, by their titles as shim 16.1 draws them (checked in a VM, 2026-12-05):
+
+1. **`ERROR` — `Verification failed: (0x1A) Security Violation`**, with an **OK**
+   button. That's shim refusing the Krytis-signed boot loader. Press **Enter**.
+2. **`Shim UEFI key management`**: `Press any key to perform MOK management`, with a
+   10-second countdown at the bottom (`Booting in 10 seconds`). Press a key before it
+   runs out. If you miss it, the PC tries to boot, shim refuses again, and you're back
+   at step 1.
+3. **`Perform MOK management`**: choose **Enroll key from disk**.
+4. **`Select Key`**, with a warning to make sure the key is genuine (step 5 shows how):
+   the list has one volume, **`ESP`** (the ISO's boot image). Open it and choose
+   **`Enroll Krytis Secure Boot key.cer`**.
+5. **`[Enroll MOK]`**: choose **Continue**. **View key 0** shows the certificate first,
+   if you want to check it: subject and issuer `CN=Database Key`, and a SHA-1
+   `[Fingerprint]` that must equal the one `openssl x509 -inform DER -in "Enroll Krytis
+   Secure Boot key.cer" -noout -fingerprint -sha1` prints for the file from the ISO.
+   For the key in use since 2025-11-08 that is
+   `88:3B:E3:7B:02:B4:84:9A:53:6A:39:EB:71:E2:FC:2A:B4:E1:77:B1`.
+6. **`Enroll the key(s)?`**: choose **Yes**. No password: that's only for a request
+   queued with `mokutil --import`.
+7. **`Perform MOK management`** again, with **Reboot** now in place of Continue boot:
+   choose it.
+
+The PC now boots the live session with Secure Boot on, with no more MokManager screens.
+Installing from it doesn't queue the key again: `krytis-secure-boot enroll --if-needed`
+answers `trusted`, and the installed system boots through shim straight away.
+
+**If you leave MokManager without enrolling,** or let the countdown run out, nothing is
+enrolled, and every boot shows the same screens. Enroll the key, or turn Secure Boot off.
+
+**If no shim screen appears at all** and the firmware itself refuses the USB stick, the
+firmware doesn't trust Microsoft's third-party UEFI CA, which signed shim. Some
+Secured-core PCs ship that way. Turn on the firmware option that allows it (often
+"Allow Microsoft 3rd Party UEFI CA"), or turn Secure Boot off.
+
+**Ventoy can't boot the ISO with Secure Boot on.** Ventoy starts the ISO's
+`boot/grub/loopback.cfg`, which loads the kernel directly, not through shim. Write the
+ISO to the stick as an image (`dd`, Fedora Media Writer, balenaEtcher), or turn Secure
+Boot off for Ventoy.
+
 # Enrolling krytis's own keys (advanced)
 
 krytis ships its own PK/KEK/db keys (see `docs/design/secure-boot-uki.md`) and signs
@@ -389,8 +437,10 @@ Scripts on the USB: it is FAT by firmware requirement, so `./script.sh` will not
 
 Order matters, and it is easy to get backwards:
 
-1. **Disable Secure Boot** in firmware — the live ISO is unsigned by design (#371), so
-   a factory-enforcing machine refuses it. Do **not** clear the keys yet.
+1. **Disable Secure Boot** in firmware. A factory-enforcing machine refuses the unsealed
+   ISO, and boots the sealed one only through shim with the Krytis key enrolled as a MOK
+   (§ Booting the live ISO with Secure Boot on), which this path doesn't use. Do **not**
+   clear the keys yet.
 2. Boot the live ISO and run the above. efivars are readable with Secure Boot merely
    disabled; the OEM's values are still intact.
 3. Save it off the machine — photograph the screen or write to the second USB. You are
@@ -411,8 +461,9 @@ Two states seen in practice that the obvious expectation does not cover:
 
 ## 2. Install from the ISO
 
-Secure Boot **off** or in Setup Mode — the live ISO is unsigned by design (#371), so an
-enforcing firmware will refuse to boot the installer itself.
+Secure Boot **off** or in Setup Mode. An enforcing firmware refuses the unsealed ISO, and
+boots the sealed one only through shim with the Krytis key enrolled as a MOK, which this
+path doesn't use.
 
 Choose LUKS here if step 7 is in scope. Expected: the installer completes and the
 system is installed from the offline payload with no network.
