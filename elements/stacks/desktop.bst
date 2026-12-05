@@ -65,8 +65,13 @@ depends:
   # (#1890) rather than left to xdp-gnome/xdp-gtk's runtime deps, so removing
   # a backend (#1889 drops xdp-gtk) can't take it out.
   - freedesktop-sdk.bst:components/xdg-desktop-portal.bst
+  # xdp-gtk (GTK3) stays installed, unrouted, until PR 2 of #1889 removes it,
+  # so rolling back the gtk4 routing is a config revert.
   - gnome-build-meta.bst:core-deps/xdg-desktop-portal-gtk.bst
   - gnome-build-meta.bst:core-deps/xdg-desktop-portal-gnome.bst
+  # Access/Notification/Inhibit/Email backend, a four-interface GTK4 build
+  # (#1889, #181).
+  - desktop/xdg-desktop-portal-gtk4.bst
   # Umbriel's own Screencast/Screenshot portal backend -- upstream ships its
   # own umbriel-portals.conf routing (default=umbriel;gtk), which krytis's
   # /etc/xdg file below shadows (#1029).

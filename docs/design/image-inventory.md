@@ -118,6 +118,7 @@ element does, its row's text is a review question.
 | `config/idle-suspend-on-battery.bst` | Helper for the skel's 15-minute idle rule. Suspends only on battery (#1774). |
 | `desktop/ghostty.bst` | Ghostty terminal. |
 | `config/kmscon.bst` | Enables kmscon on VT2-4. |
+| `desktop/xdg-desktop-portal-gtk4.bst` | GTK4 portal backend for Access, Notification, Inhibit and Email, built with only those four features (#1889). |
 | `desktop/xdg-desktop-portal-umbriel.bst` | Umbriel's Screencast/Screenshot portal backend. |
 | `config/xdg-desktop-portal-routing.bst` | krytis's portal routing for Umbriel (#1028, #1029). |
 | `desktop/oo7.bst` | oo7 Secret Service daemon, `pam_oo7.so` and Secret portal backend. Replaces gnome-keyring. |

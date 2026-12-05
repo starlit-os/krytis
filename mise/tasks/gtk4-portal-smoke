@@ -1,0 +1,373 @@
+#!/usr/bin/env bash
+#MISE description="Drive xdg-desktop-portal-gtk4 headlessly against fake notification, ScreenSaver and app services (#1889)"
+#USAGE flag "--image <tag>" default="localhost/krytis:latest" help="Image to run out of (must already be built/loaded)"
+
+# portal-routing-check proves Access/Notification/Inhibit/Email *route* to
+# gtk4; this proves the backend behaves on the wire. Run it on every
+# desktop/xdg-desktop-portal-gtk4.bst bump (manual-merge in
+# track-bst-sources.yml). Plan: docs/plans/2026-11-10-xdg-desktop-portal-gtk4.md
+# § Task 3.
+#
+# The impl interfaces are called on org.freedesktop.impl.portal.desktop.gtk4
+# directly, so no frontend or host-app identity is involved. One Python/Gio
+# helper owns fakes for org.freedesktop.Notifications, org.freedesktop.ScreenSaver
+# (claimed and dropped on demand) and an org.freedesktop.Application at
+# org.example.Smoke, records every call, and makes all impl calls over ONE
+# connection that stays open: Inhibit cancels a request when its caller
+# disconnects, so gdbus one-shots would cancel their own requests.
+#
+# Cases (each prints PASS <case> or FAIL <case>: <reason>):
+#   exports                        the backend exports exactly the four interfaces
+#   notification-signal            a plain button invoked -> portal ActionInvoked
+#   notification-app-action        an app.-prefixed button -> ActivateAction, no signal
+#   inhibit-no-screensaver-at-start  ScreenSaver unowned at activation: backend survives
+#   inhibit-screensaver-lost       ScreenSaver drops mid-inhibit: backend survives
+#   inhibit-screensaver            Inhibit takes a cookie, Close releases it
+#   email-no-handler               no mailto handler: ComposeEmail answers 2 (other)
+#   access-parentless              AccessDialog with no parent opens a window and
+#                                  stays pending; Close answers 2 (other)
+#
+# Umbriel runs headless (same /dev/dri requirement as umbriel-portal-smoke),
+# because the backend is a GTK application and needs a display. The release
+# profile is panic = "abort", so a new owner for the gtk4 name in an inhibit
+# case means the backend aborted: an upstream bug to report, not to work
+# around.
+
+set -uo pipefail
+
+IMAGE="${usage_image:-localhost/krytis:latest}"
+
+if ! podman image exists "$IMAGE"; then
+    echo "==> FAILED: no such image '$IMAGE' — run 'mise run build' first." >&2
+    exit 1
+fi
+if [ ! -e /dev/dri ]; then
+    echo "==> SKIPPED: no /dev/dri on this host — the headless backend still needs a render node."
+    exit 0
+fi
+
+read -r -d '' HELPER <<'PY'
+import json, subprocess, sys, time
+import gi
+gi.require_version("Gio", "2.0")
+from gi.repository import Gio, GLib
+
+GTK4 = "org.freedesktop.impl.portal.desktop.gtk4"
+DESK = "/org/freedesktop/portal/desktop"
+IMPL = "org.freedesktop.impl.portal."
+APP = "org.example.Smoke"
+WANT = {IMPL + i for i in ("Access", "Notification", "Inhibit", "Email")}
+
+ctx = GLib.MainContext.default()
+bus = Gio.bus_get_sync(Gio.BusType.SESSION)
+log = {"Notify": [], "ScreenSaver.Inhibit": [], "UnInhibit": [], "ActivateAction": [],
+       "Activate": [], "PortalActionInvoked": []}
+failed = []
+
+
+def spin(seconds):
+    end = time.monotonic() + seconds
+    while time.monotonic() < end:
+        ctx.iteration(False) or time.sleep(0.01)
+
+
+def wait(pred, seconds=5.0):
+    end = time.monotonic() + seconds
+    while time.monotonic() < end:
+        if pred():
+            return True
+        ctx.iteration(False) or time.sleep(0.01)
+    return pred()
+
+
+def call(dest, path, iface, method, params=None, reply=None, timeout=10000):
+    """Async call, spinning the main loop so the fakes can answer re-entrant calls."""
+    box = {}
+    bus.call(dest, path, iface, method, params,
+             GLib.VariantType(reply) if reply else None,
+             Gio.DBusCallFlags.NONE, timeout, None,
+             lambda c, r: box.__setitem__("r", r))
+    wait(lambda: "r" in box, timeout / 1000 + 1)
+    if "r" not in box:
+        raise TimeoutError(f"{method} got no reply")
+    return bus.call_finish(box["r"]).unpack()
+
+
+def dbus(method, *args, sig=None):
+    return call("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus",
+                method, GLib.Variant(sig, args) if sig else None)
+
+
+def owner(name):
+    try:
+        return dbus("GetNameOwner", name, sig="(s)")[0]
+    except GLib.Error:
+        return None
+
+
+def claim(name):
+    assert dbus("RequestName", name, 4, sig="(su)")[0] == 1, f"could not own {name}"
+
+
+def release(name):
+    dbus("ReleaseName", name, sig="(s)")
+
+
+XML = """<node>
+<interface name="org.freedesktop.Notifications">
+  <method name="Notify"><arg type="s"/><arg type="u"/><arg type="s"/><arg type="s"/>
+    <arg type="s"/><arg type="as"/><arg type="a{sv}"/><arg type="i"/><arg type="u" direction="out"/></method>
+  <method name="CloseNotification"><arg type="u"/></method>
+  <method name="GetCapabilities"><arg type="as" direction="out"/></method>
+  <method name="GetServerInformation"><arg type="s" direction="out"/><arg type="s" direction="out"/>
+    <arg type="s" direction="out"/><arg type="s" direction="out"/></method>
+  <signal name="ActionInvoked"><arg type="u"/><arg type="s"/></signal>
+  <signal name="NotificationClosed"><arg type="u"/><arg type="u"/></signal>
+</interface>
+<interface name="org.freedesktop.ScreenSaver">
+  <method name="Inhibit"><arg type="s"/><arg type="s"/><arg type="u" direction="out"/></method>
+  <method name="UnInhibit"><arg type="u"/></method>
+</interface>
+<interface name="org.freedesktop.Application">
+  <method name="Activate"><arg type="a{sv}"/></method>
+  <method name="ActivateAction"><arg type="s"/><arg type="av"/><arg type="a{sv}"/></method>
+  <method name="Open"><arg type="as"/><arg type="a{sv}"/></method>
+</interface>
+</node>"""
+NODE = Gio.DBusNodeInfo.new_for_xml(XML)
+counter = {"n": 0, "cookie": 100}
+
+
+def on_call(conn, sender, path, iface, method, params, inv):
+    args = params.unpack()
+    if method == "Notify":
+        counter["n"] += 1
+        log["Notify"].append({"id": counter["n"], "actions": list(args[5])})
+        inv.return_value(GLib.Variant("(u)", (counter["n"],)))
+    elif method == "GetCapabilities":
+        inv.return_value(GLib.Variant("(as)", (["actions", "body"],)))
+    elif method == "GetServerInformation":
+        inv.return_value(GLib.Variant("(ssss)", ("smoke", "krytis", "1", "1.2")))
+    elif iface == "org.freedesktop.ScreenSaver" and method == "Inhibit":
+        counter["cookie"] += 1
+        log["ScreenSaver.Inhibit"].append({"app": args[0], "cookie": counter["cookie"]})
+        inv.return_value(GLib.Variant("(u)", (counter["cookie"],)))
+    elif method == "UnInhibit":
+        log["UnInhibit"].append(args[0])
+        inv.return_value(None)
+    elif method in ("ActivateAction", "Activate"):
+        log[method].append(json.loads(json.dumps(args, default=str)))
+        inv.return_value(None)
+    else:
+        inv.return_value(None)
+
+
+for path, i in (("/org/freedesktop/Notifications", 0), ("/org/freedesktop/ScreenSaver", 1),
+                ("/org/example/Smoke", 2)):
+    bus.register_object(path, NODE.interfaces[i], on_call, None, None)
+
+bus.signal_subscribe(None, IMPL + "Notification", "ActionInvoked", DESK, None,
+                     Gio.DBusSignalFlags.NONE,
+                     lambda c, s, p, i, m, params: log["PortalActionInvoked"].append(
+                         json.loads(json.dumps(params.unpack(), default=str))))
+
+claim("org.freedesktop.Notifications")
+claim(APP)
+# ScreenSaver stays unowned until inhibit-no-screensaver-at-start claims it.
+
+
+def case(name):
+    def deco(fn):
+        try:
+            fn()
+            print(f"PASS {name}", flush=True)
+        except Exception as e:
+            print(f"FAIL {name}: {e}", flush=True)
+            failed.append(name)
+        return fn
+    return deco
+
+
+def check(cond, msg):
+    if not cond:
+        raise AssertionError(msg)
+
+
+def handle(tag):
+    return GLib.Variant("o", f"/org/freedesktop/portal/desktop/request/smoke/{tag}")
+
+
+def inhibit(tag):
+    call(GTK4, DESK, IMPL + "Inhibit", "Inhibit",
+         GLib.Variant("(ossua{sv})", (handle(tag).unpack(), APP, "", 8, {})))
+
+
+def close(tag):
+    call(GTK4, handle(tag).unpack(), IMPL + "Request", "Close")
+
+
+first_owner = {}
+
+
+@case("exports")
+def _():
+    xml = call(GTK4, DESK, "org.freedesktop.DBus.Introspectable", "Introspect")[0]
+    got = {i.name for i in Gio.DBusNodeInfo.new_for_xml(xml).interfaces if i.name.startswith(IMPL)}
+    check(got == WANT, f"exports {sorted(got)}, want {sorted(WANT)}")
+    first_owner["o"] = owner(GTK4)
+
+
+@case("inhibit-no-screensaver-at-start")
+def _():
+    check(owner("org.freedesktop.ScreenSaver") is None, "premise: ScreenSaver already owned")
+    inhibit("h1")
+    spin(2)
+    claim("org.freedesktop.ScreenSaver")
+    inhibit("h2")
+    check(wait(lambda: len(log["ScreenSaver.Inhibit"]) == 1), "Inhibit h2 never reached ScreenSaver")
+    check(owner(GTK4) == first_owner["o"], f"gtk4 owner changed {first_owner['o']} -> {owner(GTK4)}")
+    close("h1"), close("h2")
+    check(wait(lambda: len(log["UnInhibit"]) == 1), "Close h2 never released its cookie")
+
+
+@case("notification-signal")
+def _():
+    n = {"title": GLib.Variant("s", "T"), "body": GLib.Variant("s", "B"),
+         "buttons": GLib.Variant("aa{sv}", [{"label": GLib.Variant("s", "Reply"),
+                                             "action": GLib.Variant("s", "reply"),
+                                             "target": GLib.Variant("s", "thread-7")}])}
+    call(GTK4, DESK, IMPL + "Notification", "AddNotification",
+         GLib.Variant("(ssa{sv})", (APP, "n1", n)))
+    check(wait(lambda: len(log["Notify"]) == 1), "no Notify reached the server")
+    note = log["Notify"][-1]
+    check("Reply" in note["actions"], f"actions {note['actions']} lack the Reply label")
+    key = note["actions"][note["actions"].index("Reply") - 1]
+    bus.emit_signal(None, "/org/freedesktop/Notifications", "org.freedesktop.Notifications",
+                    "ActionInvoked", GLib.Variant("(us)", (note["id"], key)))
+    check(wait(lambda: log["PortalActionInvoked"]), "no portal ActionInvoked")
+    app, nid, action, param = log["PortalActionInvoked"][-1]
+    check((app, nid, action) == (APP, "n1", "reply"), f"ActionInvoked {(app, nid, action)}")
+    check(param and param[0] == "thread-7", f"ActionInvoked parameter {param}")
+
+
+@case("notification-app-action")
+def _():
+    before = len(log["PortalActionInvoked"])
+    n = {"title": GLib.Variant("s", "T"), "default-action": GLib.Variant("s", "app.open"),
+         "buttons": GLib.Variant("aa{sv}", [{"label": GLib.Variant("s", "Reply"),
+                                             "action": GLib.Variant("s", "app.reply"),
+                                             "target": GLib.Variant("s", "thread-7")}])}
+    call(GTK4, DESK, IMPL + "Notification", "AddNotification",
+         GLib.Variant("(ssa{sv})", (APP, "n2", n)))
+    check(wait(lambda: len(log["Notify"]) == 2), "no Notify reached the server")
+    note = log["Notify"][-1]
+    check("default" in note["actions"][::2], f"actions {note['actions']} lack a default key")
+    key = note["actions"][note["actions"].index("Reply") - 1]
+    bus.emit_signal(None, "/org/freedesktop/Notifications", "org.freedesktop.Notifications",
+                    "ActionInvoked", GLib.Variant("(us)", (note["id"], key)))
+    check(wait(lambda: log["ActivateAction"]), "no ActivateAction on the app")
+    name, param, _pd = log["ActivateAction"][-1]
+    check(name == "reply" and param == ["thread-7"], f"ActivateAction {name} {param}")
+    spin(1)
+    check(len(log["PortalActionInvoked"]) == before, "portal ActionInvoked emitted for app. action")
+
+
+@case("inhibit-screensaver-lost")
+def _():
+    n = len(log["ScreenSaver.Inhibit"])
+    inhibit("h3")
+    check(wait(lambda: len(log["ScreenSaver.Inhibit"]) == n + 1), "Inhibit h3 never recorded")
+    release("org.freedesktop.ScreenSaver")
+    close("h3")
+    spin(1)
+    check(owner(GTK4) == first_owner["o"], f"gtk4 owner changed {first_owner['o']} -> {owner(GTK4)}")
+    claim("org.freedesktop.ScreenSaver")
+    inhibit("h4")
+    check(wait(lambda: len(log["ScreenSaver.Inhibit"]) == n + 2), "Inhibit h4 never recorded")
+    close("h4")
+
+
+@case("inhibit-screensaver")
+def _():
+    spin(0.5)  # let h4's UnInhibit land before counting
+    n, u = len(log["ScreenSaver.Inhibit"]), len(log["UnInhibit"])
+    inhibit("h5")
+    check(wait(lambda: len(log["ScreenSaver.Inhibit"]) == n + 1), "Inhibit h5 never recorded")
+    cookie = log["ScreenSaver.Inhibit"][-1]["cookie"]
+    close("h5")
+    check(wait(lambda: cookie in log["UnInhibit"][u:]), f"UnInhibit({cookie}) never came")
+
+
+@case("email-no-handler")
+def _():
+    t = time.monotonic()
+    resp = call(GTK4, DESK, IMPL + "Email", "ComposeEmail",
+                GLib.Variant("(ossa{sv})", (handle("h6").unpack(), APP, "",
+                                            {"addresses": GLib.Variant("as", ["a@example.org"])})),
+                timeout=5000)
+    check(resp[0] == 2, f"response {resp[0]}, want 2")
+    check(time.monotonic() - t < 5, "ComposeEmail took 5 s or more")
+
+
+def windows():
+    out = subprocess.run(["umbriel", "windows"], capture_output=True, text=True).stdout
+    return [l for l in out.splitlines() if l.strip()]
+
+
+@case("access-parentless")
+def _():
+    # xdp-gnome fails a parentless request without org.gnome.Shell (the reason
+    # Access is pinned away from gnome). gtk4 must open its own dialog and wait.
+    # Nobody can click Allow headless, so the answer is asserted through Close.
+    before = windows()
+    box = {}
+    bus.call(GTK4, DESK, IMPL + "Access", "AccessDialog",
+             GLib.Variant("(osssssa{sv})", (handle("h7").unpack(), APP, "", "Smoke access",
+                                             "Subtitle", "Body", {})),
+             GLib.VariantType("(ua{sv})"), Gio.DBusCallFlags.NONE, 30000, None,
+             lambda c, r: box.__setitem__("r", r))
+    check(wait(lambda: len(windows()) > len(before), 5), f"no dialog window; windows: {windows()}")
+    spin(1)
+    check("r" not in box, "AccessDialog answered without anyone choosing")
+    close("h7")
+    check(wait(lambda: "r" in box, 5), "no reply 5 s after Close")
+    resp = bus.call_finish(box["r"]).unpack()[0]
+    check(resp == 2, f"response {resp} after Close, want 2")
+    check(wait(lambda: len(windows()) == len(before), 5), f"dialog still open: {windows()}")
+
+
+print("@@DONE " + ("FAIL" if failed else "OK"), flush=True)
+PY
+
+# shellcheck disable=SC2016  # expanded inside the container
+SCRIPT='
+: >/tmp/umbriel-defaults.toml
+/usr/bin/umbriel -c /tmp/umbriel-defaults.toml >/tmp/umbriel.log 2>&1 &
+for _ in $(seq 50); do
+    s=$(ls "$XDG_RUNTIME_DIR" | grep -m1 "^wayland-[0-9]*$") && break
+    sleep 0.2
+done
+[ -n "$s" ] || { echo "FAIL setup: umbriel never created a wayland socket"; tail -5 /tmp/umbriel.log; exit 1; }
+export WAYLAND_DISPLAY=$s
+dbus-update-activation-environment WAYLAND_DISPLAY
+m=$(gio mime x-scheme-handler/mailto 2>&1)
+case "$m" in "No default applications"*) ;; *) echo "FAIL email-no-handler: premise: $m"; exit 1 ;; esac
+python3 -I /tmp/helper.py
+'
+
+echo "==> Running xdg-desktop-portal-gtk4 against fakes out of $IMAGE..."
+OUT=$(podman run --rm -i --device /dev/dri \
+    -e XDG_RUNTIME_DIR=/tmp/xdg -e HOME=/tmp/home \
+    -e WLR_BACKENDS=headless -e XDG_CURRENT_DESKTOP=Umbriel \
+    --entrypoint sh "$IMAGE" -c "cat >/tmp/helper.py; mkdir -p -m700 /tmp/xdg /tmp/home; timeout 90 dbus-run-session -- sh -c '$SCRIPT' 2>/dev/null" \
+    <<<"$HELPER")
+
+grep -E '^(PASS|FAIL) ' <<<"$OUT"
+passes=$(grep -c '^PASS ' <<<"$OUT")
+if grep -q '^@@DONE OK' <<<"$OUT" && [ "$passes" -eq 8 ]; then
+    echo "==> gtk4-portal-smoke PASSED (8 cases)."
+    exit 0
+fi
+[ -n "$OUT" ] || echo "    (no output: the container or dbus-run-session failed)" >&2
+echo "==> gtk4-portal-smoke FAILED ($passes of 8 cases passed)." >&2
+exit 1

@@ -339,7 +339,7 @@ podman run --rm -v "$PWD/files/umbriel:/etc/xdg/umbriel:ro,Z" \
   `src/server/server.cpp`; `DesktopNames=Umbriel` in `umbriel.desktop` is not
   what reaches the session), which is what selects `umbriel-portals.conf`
   (xdg-desktop-portal lower-cases desktop names before the lookup, so the
-  `Umbriel` used in `umbriel-portal-smoke` selects the same file): krytis's `/etc/xdg` copy (`default=umbriel;gnome;gtk;`, #1029)
+  `Umbriel` used in `umbriel-portal-smoke` selects the same file): krytis's `/etc/xdg` copy (`default=umbriel;gnome;gtk4;`, #1029, #1889)
   ahead of `xdg-desktop-portal-umbriel`'s own (`default=umbriel;gtk`). The other ten
   variables port unchanged.
 - **`general.autostart` entries are command *lines*, not argv.** Verified in a
@@ -2041,7 +2041,8 @@ coming from the lower file. Two traps:
 |---|---|
 | `/usr/share/…/umbriel-portals.conf` | `desktop/xdg-desktop-portal-umbriel.bst` (umbriel upstream) |
 | `/etc/xdg/xdg-desktop-portal/umbriel-portals.conf` | `config/xdg-desktop-portal-routing.bst` (krytis, from `files/xdg-desktop-portal/`) |
-| `portals/gnome.portal`, `portals/gtk.portal` | gnome-build-meta core-deps (xdg-desktop-portal-gnome / -gtk) |
+| `portals/gnome.portal`, `portals/gtk.portal` | gnome-build-meta core-deps (xdg-desktop-portal-gnome / -gtk); nothing routes to `gtk` since #1889 |
+| `portals/gtk4.portal` | `desktop/xdg-desktop-portal-gtk4.bst`, krytis-written: four interfaces, not upstream's file (§ A feature-limited backend needs its own `.portal`) |
 | `portals/umbriel.portal` | `desktop/xdg-desktop-portal-umbriel.bst` |
 | `portals/oo7-portal.portal` | `desktop/oo7.bst` (oo7's `portal/` sub-project) |
 
@@ -2049,9 +2050,10 @@ coming from the lower file. Two traps:
 `niri-portals.conf`, went with niri in #1567.) The routing value is the `.portal` file's
 basename (`oo7-portal`), not its `DBusName`.
 
-- **`umbriel-portals.conf` is a full routing file**: `default=umbriel;gnome;gtk;` (#1029)
-  shadows upstream's `default=umbriel;gtk` for everything umbriel, gnome or gtk implements.
-  Pins: `Access=gtk` and `Notification=gtk`, `none` for Background,
+- **`umbriel-portals.conf` is a full routing file**: `default=umbriel;gnome;gtk4;` (#1029, #1889)
+  shadows upstream's `default=umbriel;gtk` for everything umbriel, gnome or gtk4 implements.
+  Inhibit and Email reach gtk4 through `default=`.
+  Pins: `Access=gtk4` and `Notification=gtk4`, `none` for Background,
   RemoteDesktop, Clipboard and Wallpaper, and `Secret=oo7-portal` (#1028). InputCapture and
   GlobalShortcuts fall through `default=` to Umbriel's own backend. Why each pin:
   *xdp-gnome outside GNOME* below.
@@ -2069,8 +2071,8 @@ can serve it without gnome-shell. Read from xdp-gnome `a4f6ed6` (2026-09-19) wit
 | Settings, Lockdown | gsettings only | works; noctalia writes `org.gnome.desktop.interface color-scheme` itself (`src/app/application_services.cpp:134` at the `91c8c02` pin) |
 | AppChooser, Usb, FileChooser, Print, Account, DynamicLauncher | no shell calls; FileChooser forwards to `org.gnome.Nautilus` (`src/filechooser.c`) | works; FileChooser is routed to Luciole first during the #1845 trial, with xdp-gnome as its fallback |
 | Wallpaper | writes `org.gnome.desktop.background` | silent no-op: noctalia never reads that key (no `org.gnome.desktop.background`/`picture-uri` in the `kitten-lily/noctalia` pin `91c8c02`, checked 2026-10-12) → `none` |
-| Access | own GTK4 dialog only with a resolvable parent, else `AccessDialog` on `org.gnome.Shell` (`src/access.c`) | pinned to gtk |
-| Notification | `org.gtk.Notifications` (`src/notification.c:158`), gnome-shell only | pinned to gtk; xdp-gtk uses `org.freedesktop.Notifications`, which noctalia owns |
+| Access | own GTK4 dialog only with a resolvable parent, else `AccessDialog` on `org.gnome.Shell` (`src/access.c`) | pinned to gtk4 (xdp-gtk until #1889) |
+| Notification | `org.gtk.Notifications` (`src/notification.c:158`), gnome-shell only | pinned to gtk4 (xdp-gtk until #1889); both use `org.freedesktop.Notifications`, which noctalia owns |
 | Background | `org.gnome.Shell.Introspect` (`src/background.c:372`) | `none` (niri served it; lost with niri, #1567) |
 | GlobalShortcuts | `org.gnome.Shell` shortcuts provider (`src/globalshortcuts.c:1201`) | works through Umbriel's own portal backend and the private `umbriel-global-shortcuts-v1` protocol (#1055); no `org.gnome.Shell` involved |
 | RemoteDesktop, Clipboard | `org.gnome.Mutter.RemoteDesktop`; Clipboard rides RemoteDesktop sessions | `none` |
@@ -2121,6 +2123,24 @@ unsupported. Supporting facts:
   `dbus-update-activation-environment` once the socket exists. Backends are D-Bus-activated
   and only get the bus's environment, so variables exported inside the script are lost:
   `xdg-desktop-portal-umbriel` then exits with `XDG_RUNTIME_DIR is invalid`.
+- **`mise run gtk4-portal-smoke` proves the gtk4 backend on the wire** (#1889), on every
+  `desktop/xdg-desktop-portal-gtk4.bst` bump. Same container setup, then one Python/Gio
+  helper fakes `org.freedesktop.Notifications`, `org.freedesktop.ScreenSaver` and an
+  `org.freedesktop.Application`, and calls the impl interfaces on
+  `org.freedesktop.impl.portal.desktop.gtk4` directly. Two things it has to get right: make
+  every impl call over **one connection that stays open**, because the backend cancels an
+  Inhibit request when its caller disconnects, so `gdbus call` one-shots cancel their own
+  requests; and make the calls **asynchronously while spinning the main loop**, because
+  `AddNotification` waits on the fake's `Notify` and a blocking call from the same thread
+  would deadlock. A plain notification button is reported to the server under its own
+  action name and comes back as portal `ActionInvoked`; an `app.`-prefixed one becomes
+  `org.freedesktop.Application.ActivateAction` on the app with the prefix stripped and no
+  signal. The backend's release profile is `panic = "abort"`, so the Inhibit cases also check
+  that the gtk4 name keeps one owner when `org.freedesktop.ScreenSaver` is missing or drops.
+  A parentless `AccessDialog` (the case xdp-gnome fails without `org.gnome.Shell`) is
+  checked headlessly through `umbriel windows`: a new window must appear and the call stay
+  pending, and `Request.Close` must answer `2`. Nobody can click Allow in a headless run, so
+  the grant path stays a live check (#1928).
 
 **Resolving routing headlessly** — no session, GPU, seat or root needed:
 
@@ -2168,9 +2188,21 @@ compositor bump.
 
 ### krytis's `default=` hides upstream's per-interface keys (Luciole's FileChooser)
 
-Step 3 above stops the walk at the first file whose `default=` names a backend that implements the interface. Krytis's `/etc/xdg/xdg-desktop-portal/umbriel-portals.conf` sets `default=umbriel;gnome;gtk`, so upstream's `/usr/share` file is never consulted for any interface gnome or gtk implements, **including keys upstream adds later**. Upstream xdg-desktop-portal-umbriel ships `org.freedesktop.impl.portal.FileChooser=luciole;gtk` ("Luciole's chooser when it is installed", in its `data/umbriel-portals.conf` at `116e948`). Installing `desktop/luciole.bst` (#1649) alone left Open/Save under Umbriel on `gnome`. The Luciole default trial (#1845) adds an explicit `FileChooser=luciole;gnome;` key to the krytis file and changes the check's row to `luciole` in the same commit. Removing that key returns FileChooser to `gnome` through `default=`, so the check's redundancy rule keeps it from going stale.
+Step 3 above stops the walk at the first file whose `default=` names a backend that implements the interface. Krytis's `/etc/xdg/xdg-desktop-portal/umbriel-portals.conf` sets `default=umbriel;gnome;gtk4`, so upstream's `/usr/share` file is never consulted for any interface umbriel, gnome or gtk4 implements, **including keys upstream adds later**. Upstream xdg-desktop-portal-umbriel ships `org.freedesktop.impl.portal.FileChooser=luciole;gtk` ("Luciole's chooser when it is installed", in its `data/umbriel-portals.conf` at `116e948`). Installing `desktop/luciole.bst` (#1649) alone left Open/Save under Umbriel on `gnome`. The Luciole default trial (#1845) adds an explicit `FileChooser=luciole;gnome;` key to the krytis file and changes the check's row to `luciole` in the same commit. Removing that key returns FileChooser to `gnome` through `default=`, so the check's redundancy rule keeps it from going stale.
 
 **On a xdp-umbriel bump, diff upstream's `umbriel-portals.conf`.** A new per-interface key there is silently overridden here, which `portal-routing-check` can't flag, because the resolved routing doesn't change.
+
+### A feature-limited backend needs its own `.portal` (#1889)
+
+Upstream xdg-desktop-portal-gtk4's `data/gtk4.portal` declares all 13 interfaces whatever
+cargo features are built (checked at `v1.7.1`). krytis builds only Access, Notification,
+Inhibit and Email, so with upstream's file `default=umbriel;gnome;gtk4` would route every
+other interface gnome doesn't implement to a binary that doesn't export it, and xdp would only
+find out at call time. `desktop/xdg-desktop-portal-gtk4.bst` overwrites the file with the
+four interfaces, and first fails the build if upstream renames the D-Bus name or the binary,
+since xdp only warns about a descriptor pointing at nothing. Compare the `Interfaces=` line
+for equality, not as a subset: `portal-routing-check` only flags interfaces missing from its
+table, so an extra one gnome already serves would slip through.
 
 ### A `.portal` file without `[portal]` is silently skipped
 
