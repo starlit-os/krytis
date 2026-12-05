@@ -37,11 +37,11 @@ sources:
 - kind: tar
   (?):
   - arch == "x86_64":
-      url: tailscale_pkgs:tailscale_1.106.3_amd64.tgz
-      ref: ac5448a454988d2463aca4676ba90a930d4c810169c1fd691c20c046692435e2
+      url: tailscale_pkgs:tailscale_1.106.4_amd64.tgz
+      ref: b2ed0c7b6109669d690ceef57e9112a0fc24f45c5cafacdc2ae999a91d1050f1
   - arch == "aarch64":
-      url: tailscale_pkgs:tailscale_1.106.3_arm64.tgz
-      ref: d02e91069fcb8cb6031cfc00d406db240905adc2f89d5937bd6a5d402ef4f2cb
+      url: tailscale_pkgs:tailscale_1.106.4_arm64.tgz
+      ref: 60f9338104b1fef6cb1a9bfc2343ada46af245f31ec725851df267b8fa4d987d
 
 build-depends:
 - freedesktop-sdk.bst:public-stacks/runtime-gnu.bst
