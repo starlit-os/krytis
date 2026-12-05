@@ -58,8 +58,10 @@ read-only. It is also safe to nest: the command runs with `KRYTIS_HEAVY_LOCK_HEL
 `heavy-lock` or `remote-build` inside it doesn't take the lock again. Taking it again from a
 child process would wait on the parent forever. The lock is released when the command exits,
 so a build that fails or is killed never leaves it stuck. Killing the wrapper with TERM, HUP or
-Ctrl-C (closing its Rex pane, for instance) stops the job first and releases the lock only once
-it has exited. `kill -9` on the wrapper can't be forwarded: the lock goes while the job keeps
+Ctrl-C (closing its Rex pane, for instance) sends TERM to the job's whole process tree,
+including QEMU or `bst` under `mise run`. The lock is released only once all of it has exited,
+and anything still running after 60 s gets KILL. The job never inherits the lock's descriptor,
+so a daemon it leaves behind can't hold the lock. `kill -9` on the wrapper can't be forwarded: the lock goes while the job keeps
 running. So stop a job by signalling the wrapper normally, or kill the job itself.
 
 Put `mise run heavy-lock --` in front of the `mise run …` inside a Rex pane's `sh -c` too, so
