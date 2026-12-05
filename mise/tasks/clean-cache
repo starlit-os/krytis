@@ -131,6 +131,8 @@ VM_IN_USE=()
 # /proc cmdlines are world-readable, so this sees other users' VMs too.
 CMDLINES=$(ps -eo args= 2>/dev/null || true)
 # Every file our own processes hold open, plus every loop device's backing file.
+# Every process's cwd, for work dirs a task sits in without a file open.
+CWDS=$(find /proc/[0-9]*/cwd -maxdepth 0 -printf '%l\n' 2>/dev/null | sort -u || true)
 OPEN_FILES=$( { find /proc/[0-9]*/fd -maxdepth 1 -type l -printf '%l\n' 2>/dev/null;
                 losetup -nO BACK-FILE 2>/dev/null; } | sed 's/ (deleted)$//' | sort -u || true)
 
@@ -150,8 +152,13 @@ in_use() {
     local p="$1" dir base pid args
     printf '%s\n' "${CMDLINES}" | grep -Fq -- "$p" && return 0
     printf '%s\n' "${OPEN_FILES}" | grep -Fxq -- "$p" && return 0
-    # A work dir is in use while any process holds a file inside it open.
-    [ -d "$p" ] && printf '%s\n' "${OPEN_FILES}" | grep -Fq -- "$p/" && return 0
+    if [ -d "$p" ]; then
+        # A work dir is in use while any process holds a file inside it open,
+        # or runs with its cwd in it (a task between files, a shell parked there).
+        printf '%s\n' "${OPEN_FILES}" | grep -Fq -- "$p/" && return 0
+        printf '%s\n' "${CWDS}" | grep -Fxq -- "$p" && return 0
+        printf '%s\n' "${CWDS}" | grep -Fq -- "$p/" && return 0
+    fi
     dir=$(dirname "$p"); base=$(basename "$p")
     for pid in $(pgrep -f "generate-disk|boot-vm|qemu-system|${base}" 2>/dev/null); do
         [ "$(readlink "/proc/${pid}/cwd" 2>/dev/null)" = "${dir}" ] || continue
@@ -163,6 +170,12 @@ in_use() {
 }
 
 while IFS= read -r -d '' p; do
+    # A directory's own mtime only moves when an entry is added or removed, not
+    # when a file inside it is written. Judge a work dir by its newest content,
+    # so a run still writing logs or disks inside an old dir isn't reaped.
+    if [ -d "$p" ] && [ -n "$(find "$p" -mmin "-$((MIN_AGE_HOURS * 60))" -print -quit 2>/dev/null)" ]; then
+        continue
+    fi
     if in_use "$p"; then
         VM_IN_USE+=("$p")
     else
