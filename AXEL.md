@@ -36,107 +36,50 @@ runs are light and can overlap.
   failures (compare #764, where a busy guest starved `boot-test`'s probe into a timeout). Two
   builds side by side are both slower than the same two run one after the other.
 
-**Run every heavy job under one machine-wide lock.** Looking for running jobs and then
-starting your own is not enough: two threads can both find the machine idle and start
-together. `mise run heavy-lock` takes `/var/tmp/krytis-heavy.lock` atomically with `flock`,
-and waits until it is free without polling:
+**Before a heavy job, check for one already running:**
 
 ```shell
-mise run heavy-lock -- sh -c \
-  'mise run build --pull && podman tag localhost/krytis:latest localhost/krytis:gh<issue>'
-mise run heavy-lock -- mise run boot-test --image localhost/krytis:gh<issue>
+pgrep -af '[p]odman build --squash-all|[b]st .*build|[m]ise/tasks/(build|load-image|remote-build|build-iso|chunkify|generate-disk|boot-test|boot-vm|iso-|[a-z0-9-]+-test)|[q]emu-system.*krytis'
 ```
 
-Tag inside the same locked command as the build. A job waiting for the lock starts as soon as
-your command exits, and it can load over `latest` before a separate `podman tag` runs.
+The brackets stop the pattern from matching itself. Without them, the command line of the
+shell running `pgrep` matches too, along with any other thread's loop that waits on the same
+pattern. `pgrep` sees every user's processes, so root jobs in other Rex panes show up. QEMU
+counts only with `krytis` on its command line. Every krytis VM task names a krytis disk,
+socket or work dir, so long-lived VMs that aren't krytis jobs, such as materia's
+`bluefin-pilot-*` guests on melog, don't match. Also look at `axel thread ls`: a `working`
+thread on the krytis project may be about to start one.
 
-Use the task rather than `flock /var/tmp/krytis-heavy.lock <cmd>`. `flock(1)` opens the file
-with `O_CREAT`. With `fs.protected_regular=1` (the systemd default), the kernel refuses that
-open on a file another user owns in a sticky directory such as `/var/tmp`, even when the file
-already exists. The task creates the file world-writable when it's missing and opens it
-read-only. It is also safe to nest: the command runs with `KRYTIS_HEAVY_LOCK_HELD=1`, and a
-`heavy-lock` or `remote-build` inside it doesn't take the lock again. Taking it again from a
-child process would wait on the parent forever. The lock is released when the command exits,
-so a build that fails or is killed never leaves it stuck. Killing the wrapper with TERM, HUP or
-Ctrl-C (closing its Rex pane, for instance) sends TERM to the job's whole process tree,
-including QEMU or `bst` under `mise run`. The lock is released only once all of it has exited,
-and anything still running after 60 s gets KILL. The job never inherits the lock's descriptor,
-so a daemon it leaves behind can't hold the lock. `kill -9` on the wrapper can't be forwarded: the lock goes while the job keeps
-running. So stop a job by signalling the wrapper normally, or kill the job itself.
+**If something is running, wait for it.** Don't start a second heavy job alongside it. Wait in
+the background until it exits (a `run_in_background` Bash command looping on that `pgrep` with
+a sleep), then start yours. Prefer light work while you wait. A check followed by a start can
+still race when two threads find the machine idle at the same moment. A machine-wide lock that
+closes that gap is #1923. Until it lands, a tag of your own (below) is what protects your image.
 
-Put `mise run heavy-lock --` in front of the `mise run …` inside a Rex pane's `sh -c` too, so
-root steps queue the same way. The task prints `another heavy job holds … waiting` when it
-queues. Tell the owner the pane is queued, so they don't wait at a PIN prompt that hasn't
-appeared. To see whether the lock is free without queueing, run
-`{ flock -n 9 && echo free || echo held; } 9</var/tmp/krytis-heavy.lock`.
-
-The lock only covers jobs started under it. Two gaps remain:
-
-- **A job started without the lock,** such as a build the owner started by hand or an older
-  thread that doesn't know about the lock. Before you start, check for one:
-
-  ```shell
-  pgrep -af '[p]odman build --squash-all|[b]st .*build|[m]ise/tasks/(build|load-image|build-iso|chunkify|generate-disk|boot-test|boot-vm|iso-|[a-z0-9-]+-test)|[q]emu-system.*krytis'
-  ```
-
-  The brackets stop the pattern from matching itself. Without them, the command line of the
-  shell running `pgrep` matches too, along with any other thread's loop that waits on the
-  same pattern. `pgrep` sees every user's processes, so root jobs in other Rex panes show
-  up. QEMU counts only with `krytis` on its command line. Every krytis VM task names a
-  krytis disk, socket or work dir, so long-lived VMs that aren't krytis jobs, such as
-  materia's `bluefin-pilot-*` guests on melog, don't match. `remote-build` waits on the same
-  pattern.
-- **A VM that outlives its task.** `iso-boot-live` starts QEMU with `-daemonize` and returns,
-  so a lock around `mise run iso-boot-live` alone would be released while the VM is still up.
-  Hold the lock until the VM exits by waiting on QEMU's pidfile inside the locked command:
-
-  ```shell
-  mise run heavy-lock -- bash -c '. scripts/e2e-lib.sh
-    sock=/tmp/krytis-qemu-live.sock
-    mise run iso-boot-live || exit
-    trap "e2e_qemu_stop $sock \"live VM\"; exit 143" TERM INT HUP
-    pid=$(cat "$sock.pid")
-    while [ -d "/proc/$pid" ]; do sleep 5 & wait $!; done'
-  ```
-
-  Check `/proc/<pid>`, not `kill -0`. QEMU runs as root there, so `kill -0` from your user
-  fails with EPERM, and the loop would end and release the lock straight away. The QEMU
-  process has daemonized out of the job's process tree, so the trap stops it: closing the
-  pane or stopping `heavy-lock` runs `e2e_qemu_stop`. That sends `quit` on the monitor and
-  waits for QEMU to exit, falling back to KILL. Only then is the lock released. Run the
-  command in its own Rex pane, do your checks from your shell, and stop the VM the same way
-  when you're done: `. scripts/e2e-lib.sh; e2e_qemu_stop /tmp/krytis-qemu-live.sock`. The loop
-  then ends and the lock is released. The pidfile is `<monitor>.pid`, so use the matching path
-  if you passed `--monitor`.
-
-`remote-build` takes the lock itself. On the build host it holds the lock for the whole build.
-On the machine you run it from, it holds the lock from its check for other jobs through the
-`podman load` of the shipped image, so a local build can't replace `latest` in between. To tag
-the shipped image in the same scope, wrap the whole thing on the machine you run it from:
-
-```shell
-mise run heavy-lock -- sh -c \
-  'mise run remote-build && podman tag localhost/krytis:latest localhost/krytis:gh<issue>'
-```
-
-`remote-build` then sees the lock already held and doesn't take it again locally. The build
-host has its own lock, so that's safe. If the build host is the machine you're on, it refuses
-to start under `heavy-lock`: the remote side would wait on the lock the wrapper holds, which
-would deadlock. Build locally with the `mise run build` form above instead.
+**Stop the VMs you start.** `iso-boot-live` starts QEMU with `-daemonize` and returns, so its
+VM keeps running, and keeps its port and memory, after the task exits. When your checks are done,
+stop it with `. scripts/e2e-lib.sh; e2e_qemu_stop /tmp/krytis-qemu-live.sock`. That sends
+`quit` on the monitor and waits for QEMU to exit, falling back to KILL. Use the matching path
+if you passed `--monitor`.
 
 **You can't message another thread's agents.** `send` reaches only agents on your own
 thread. If another thread's job has to pause, or looks stuck, tell the owner. Give them the
 thread ID from `axel thread ls` and the PID `pgrep` printed, and let them decide. Don't kill
 another thread's processes or VMs.
 
-**Tag your image right after `build` finishes** (`localhost/krytis:gh<issue>`), check its
-`IMAGE_VERSION` against your build log, and use that tag for every later step: `--image` for
-`boot-test` and `load-image-root`, and for the gates (`docs/skills/mise.md` § Parallel builds on
-one machine share `localhost/krytis:latest`). A tag of your own protects the image even
-where the lock doesn't reach.
+**Tag your image in the same command as the build:**
 
-**Clean up after a VM run.** Stop the VMs you started, and keep `--debug-keep` work dirs only
-while you need them, so the next job finds the ports free and the disk space back.
+```shell
+mise run build --pull && podman tag localhost/krytis:latest localhost/krytis:gh<issue>
+```
+
+Then check its `IMAGE_VERSION` against your build log, and use that tag for every later step:
+`--image` for `boot-test` and `load-image-root`, and for the gates (`docs/skills/mise.md`
+§ Parallel builds on one machine share `localhost/krytis:latest`). Nothing else writes your
+tag, so it can't change under you.
+
+**Clean up after a VM run.** Keep `--debug-keep` work dirs only while you need them, so the
+next job gets the disk space back.
 
 **When another heavy job overlapped yours anyway,** say so in the PR. Re-run the gates against
 your tag. Re-run a VM test that timed out during the overlap before treating the timeout as

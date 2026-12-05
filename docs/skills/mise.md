@@ -444,12 +444,11 @@ The gates inside `mise run build` read `latest` again for each gate. A replaceme
 point from your `podman load` to your last gate can make one or more of them check the
 other image, and nothing in the log shows it. Two ways to rule that out:
 
-- **Serialise heavy jobs** so that no other build can load while yours runs. Under Axel, run
-  every build under the machine-wide lock: `mise run heavy-lock -- mise run build --pull`
-  (`AXEL.md` § Builds and VM runs share the machine with other threads).
-- **Re-run the gates against your own tag** whenever a build ran without the lock, or another
-  build's `Successfully tagged localhost/krytis:latest` came anywhere between your load and
-  your last gate. Nothing else writes your tag, so it can't change under you. The gates take
+- **Serialise heavy jobs** so that no other build loads while yours runs. Under Axel, check
+  for one before you start and wait for it (`AXEL.md` § Builds and VM runs share the machine
+  with other threads). A machine-wide lock that makes this atomic is #1923.
+- **Re-run the gates against your own tag** whenever another build's `Successfully tagged
+  localhost/krytis:latest` came anywhere between your load and your last gate. Nothing else writes your tag, so it can't change under you. The gates take
   it directly: `lint --tag` and `portal-routing-check --tag`, and `--image` on
   `umbriel-config-validate`, `cracklib-dict-check`, `sigpolicy-check` and `swap-audit`.
   #1910's gates overlapped a #1865 build by about two minutes, and all six passed when
@@ -511,18 +510,12 @@ Each design choice exists for a reason:
   only command run against melog's own `krytis` checkout is `git fetch`, because that checkout
   may hold the user's own work. `git clean -fd` (no `-x`) keeps ignored state such as
   `.load-image-state` and `.venv`.
-- **One build at a time, on both ends.** melog serialises on `/var/tmp/krytis-heavy.lock`,
-  the lock `mise run heavy-lock` takes for local builds and VM runs (`AXEL.md` § Builds and
-  VM runs share the machine with other threads). The laptop holds its own copy of the lock
-  from the wait below through `podman load`, unless a `heavy-lock` around the task already
-  holds it. It also waits for jobs that
-  didn't take the lock: a `pgrep` for `podman build --squash-all` and the heavy tasks
-  listed in `AXEL.md`. The laptop does the same `pgrep` wait before `podman load` retags
-  `localhost/krytis:latest`. QEMU counts only with `krytis` on its command line. Every krytis
-  VM task names a krytis disk, socket or work dir, so long-lived VMs that aren't krytis jobs,
-  such as materia's `bluefin-pilot-*` guests, can't stall the wait, or the shared lock held
-  during it (#1920). The lock file is opened read-only, so one created by another user still
-  queues the build instead of failing it.
+- **One build at a time, on both ends.** melog serialises on `flock
+  ~/.cache/krytis-remote-build/lock` and also waits for builds that didn't take the lock
+  (`pgrep` for `podman build --squash-all`, `boot-test` or `qemu-system`). The laptop does
+  the same `pgrep` wait before `podman load` retags `localhost/krytis:latest`. The
+  `qemu-system` match also catches long-lived VMs that aren't krytis jobs, such as materia's
+  `bluefin-pilot-*` guests on melog, and then waits forever (#1920).
 - **Disk preflights fail before the build, not after it.** melog needs 25 GB free under
   `$HOME`, and the laptop's rootless podman store needs `KRYTIS_REMOTE_LOCAL_FREE_GB`
   (default 12). The laptop check runs first, so a 20-minute remote build never ends in
