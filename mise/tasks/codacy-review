@@ -1,0 +1,44 @@
+#!/usr/bin/env bash
+#MISE description="Ask Codacy's AI Reviewer to review a PR again (it only reviews a PR on its own once, when the PR opens)"
+#USAGE arg "<pr>" help="Pull request number in starlit-os/krytis"
+
+# Codacy's AI Reviewer runs automatically only for a PR's first review. Every
+# later pass has to be requested: the "Run reviewer" link in its summary
+# comment (a browser login), or POST .../pull-requests/<n>/ai-reviewer/trigger
+# (operationId triggerPullRequestAiReview, api.codacy.com/api/v3). The
+# codacy CLI has no command for it, but its bundled API client has the method,
+# so this calls that client with the CLI's own auth: CODACY_API_TOKEN if set,
+# otherwise the token `codacy login` stored. When to ask for a re-review is in
+# docs/skills/codacy.md § Re-requesting the AI Reviewer.
+
+set -euo pipefail
+
+PR="${usage_pr:-${1:-}}"
+[[ "$PR" =~ ^[0-9]+$ ]] || { echo "usage: mise run codacy-review <pr-number>" >&2; exit 2; }
+
+if ! command -v codacy >/dev/null 2>&1 || ! command -v node >/dev/null 2>&1; then
+    echo "ERROR: needs the codacy CLI and node. Install with:" >&2
+    echo "  mise use -g npm:@codacy/codacy-cloud-cli && codacy login" >&2
+    exit 1
+fi
+# `codacy` is a shim in <node_modules>/.bin; the package sits beside it.
+DIST="$(dirname "$(command -v codacy)")/../@codacy/codacy-cloud-cli/dist"
+[ -f "$DIST/utils/auth.js" ] || { echo "ERROR: codacy CLI layout changed: no $DIST/utils/auth.js" >&2; exit 1; }
+
+node - "$DIST" "$PR" <<'EOF'
+const [dist, pr] = process.argv.slice(2);
+const auth = require(`${dist}/utils/auth.js`);
+const { AnalysisService } = require(`${dist}/api/client/services/AnalysisService.js`);
+(async () => {
+  try {
+    auth.requireAccountToken(auth.resolveAuthFromToken(undefined),
+      "codacy-review", "the AI Reviewer trigger takes an account token");
+    await AnalysisService.triggerPullRequestAiReview("gh", "starlit-os", "krytis", pr);
+    console.log(`==> Requested a Codacy AI review of starlit-os/krytis#${pr}.`);
+  } catch (e) {
+    const body = e.body ? ` ${JSON.stringify(e.body)}` : "";
+    console.error(`ERROR: trigger failed: ${e.status || ""} ${e.message}${body}`);
+    process.exit(1);
+  }
+})();
+EOF
