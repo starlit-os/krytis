@@ -29,19 +29,19 @@ Bazaar remains preinstalled as the store, with the curated page, blocklist and `
 
 `--shipped-config` requires the `launch requested for 'flatpak run --command=bazaar-daemon …'` line. That line proves the `[include]` overlay merged at runtime, not merely parsed. With the autostart gone, the shipped and default runs produce identical logs, so the check needs another signal.
 
-Replace it with `-s`, which spawns a command that asks the running compositor for a value only krytis sets:
+Replace it with `-s`, which spawns a probe that asks the running compositor for a value krytis sets in an *included* fragment:
 
 ```sh
-umbriel -s 'echo "smoke: show_cheatsheet=$(umbriel config get general.show_cheatsheet 2>&1)"'
+umbriel -s 'echo "smoke: layout.gap=<$(umbriel config get layout.gap 2>&1)>"'
 ```
 
-Tested on 2026-12-05 against `localhost/krytis:latest`: it prints `false` with the shipped config and `true` with `-c` on an empty file. Require `smoke: show_cheatsheet=false` in `--shipped-config` mode and `smoke: show_cheatsheet=true` in default mode. The default-mode check also proves the empty-file isolation still works.
+`layout.gap` comes from `files/umbriel/layout.toml` (`4`; upstream `8`). A key set directly in `config.toml`, such as `general.show_cheatsheet`, would still pass with every include dropped (entrapta's review). Tested on 2026-12-05 against `localhost/krytis:latest`: `<4>` with the shipped config and `<8>` with `-c` on an empty file. Require the exact `smoke: layout.gap=<4>` in `--shipped-config` mode and `smoke: layout.gap=<8>` in default mode. The angle brackets stop `4` from matching `40`.
 
 ## Existing accounts
 
 The skel file is copied only once, and the gsetting lives in each user's dconf. After the image update, an existing account can be in any of these states:
 
-- **Plugin enabled:** `/bzr` still works. Flatpak exports `io.github.kolunmi.Bazaar.SearchProvider.service`, and on melog `busctl --user list` shows `io.github.kolunmi.Bazaar` as activatable. Verify cold activation in step 3 below.
+- **Plugin enabled:** `/bzr` keeps working only if the plugin's `busctl` call D-Bus-activates the SearchProvider. Verified cold on melog on 2026-12-05: after `flatpak kill io.github.kolunmi.Bazaar`, `busctl --user call io.github.kolunmi.Bazaar.SearchProvider /io/github/kolunmi/Bazaar/SearchProvider org.gnome.Shell.SearchProvider2 GetInitialResultSet as 1 firefox` returned 17 ids. The user journal logged `Activating service name='io.github.kolunmi.Bazaar.SearchProvider' requested by … busctl`. Repeat on adora before relying on it there.
 - **Bazaar `auto-update` true, no autostart file:** Bazaar only runs updates while the app is open. The timer covers the rest, and the setting is otherwise inert.
 - **Autostart file present** (`~/.config/autostart/io.github.kolunmi.Bazaar.desktop`, written under niri): that daemon keeps running alongside the timer. This is harmless, but the account no longer needs it. Delete the file.
 
@@ -67,15 +67,20 @@ systemctl --user list-timers starlit-update-user.timer
 | Pending `--user` updates | Heroic | pending |
 | `starlit-update-user.timer` | enabled, last ran 00:57 | pending |
 
-After the change, also confirm the two points that differ per account:
+Record each machine's state before changing any account setting. After the change, also confirm the two points that differ per account:
 
 - If the autostart file is present, delete it and confirm that `pgrep -af bazaar-daemon` is empty after the next login.
-- If `bazaarsearch` is enabled, decide whether to keep it on that machine. Step 3 shows whether it still works without the spawn.
+- If `bazaarsearch` is enabled, run the cold-activation `busctl` call above. Keep the plugin only if it returns results.
 
 ## Verify
 
 1. `mise run build` (or `mise run remote-build` from adora). Then run `mise run compositor-smoke` and `mise run compositor-smoke --shipped-config`. Both must pass with the new markers.
 2. `mise run boot-test`.
-3. On melog, on the new image after a fresh login: `pgrep -af bazaar-daemon` is empty. Run `systemctl --user start starlit-update-user.service`, then `journalctl --user -u starlit-update-user -n 30`. The log should show Heroic updating, and `flatpak remote-ls --user --updates` should then be empty. To check cold activation, temporarily enable `bazaarsearch`, run `flatpak kill io.github.kolunmi.Bazaar`, and run `/bzr firefox`. Results mean D-Bus activation backs the plugin. No results means a user who opts in must add the autostart back themselves. Record which one happened in `docs/skills/desktop.md`.
+3. On each machine, on the new image after a fresh login:
+   - `pgrep -af bazaar-daemon` is empty, unless an autostart file is present.
+   - `systemctl --user is-enabled starlit-update-user.timer` prints `enabled` and `list-timers` shows a next run.
+   - Record `flatpak remote-ls --user --updates`. Heroic on melog was pending on 2026-12-05.
+   - The unit skips when on battery, in power-saver mode or on a metered connection (`ConditionACPower=`, `check-conditions.sh`). Its `-` prefix also lets a failed `flatpak` leave the unit successful. So check the specific invocation, not the unit result. Run `systemctl --user start starlit-update-user.service` on AC power, unmetered and not in power-saver mode. Then run `journalctl --user -u starlit-update-user _SYSTEMD_INVOCATION_ID=$(systemctl --user show -p InvocationID --value starlit-update-user.service)`. It must show `flatpak update` output with no error, and no `ExecCondition` skip.
+   - Re-run `flatpak remote-ls --user --updates`. Anything pending before must be gone, unless the journal shows a real failure.
 4. `mise run docs-links`.
 5. Grep `docs/`, `files/` and open issues for stale claims: `git grep -n 'bazaar-daemon\|bazaarsearch'` and `gh issue list --state open --search 'bazaar-daemon in:body'`. #1419 (upstream duplicate-daemon report) still applies to accounts with the autostart file. Update its body to say krytis no longer spawns the daemon.

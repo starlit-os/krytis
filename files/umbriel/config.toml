@@ -54,20 +54,12 @@ files = [
 ]
 
 [general]
-# noctalia (panel, launcher, lock screen, wallpaper) is not listed here: it
-# runs as noctalia.service in session.slice, out of systemd-oomd's reach
+# No `autostart`. noctalia (panel, launcher, lock screen, wallpaper) runs as
+# noctalia.service in session.slice, out of systemd-oomd's reach
 # (elements/config/noctalia-service.bst, #1253). Autostart would put it in an
-# app-umbriel-*.scope in app.slice.
-#
-# bazaar-daemon: D-Bus SearchProvider2 for noctalia's bazaarsearch launcher
-# plugin (`/bzr <query>`). Bazaar ships a D-Bus-activatable
-# io.github.kolunmi.Bazaar.SearchProvider.service, but upstream's plugin docs
-# call out explicit session startup as the supported way to guarantee it is
-# running rather than relying on that activation. Bazaar itself is a --system
-# flatpak, not a BST element -- files/flatpak-preinstall/ (#66).
-autostart = [
-  "flatpak run --command=bazaar-daemon io.github.kolunmi.Bazaar --no-window",
-]
+# app-umbriel-*.scope in app.slice. bazaar-daemon is no longer started here
+# (#1909): only the opt-in bazaarsearch plugin used it, and Bazaar's
+# SearchProvider D-Bus-activates on the plugin's first call.
 
 # niri sets `hotkey-overlay { skip-at-startup }`; upstream umbriel defaults this
 # to true and pops the cheatsheet on every login. Mod+Shift+7 still opens it.

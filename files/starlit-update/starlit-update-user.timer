@@ -1,5 +1,5 @@
 [Unit]
-Description=Periodic mise tool update
+Description=Periodic mise tool and user Flatpak update
 Documentation=https://github.com/starlit-os/krytis/issues/173
 
 [Timer]

@@ -72,11 +72,20 @@ case "$COMPOSITOR" in
         # ever saw because the UMBRIEL_CONFIG no-op above let the shipped
         # config's `autostart` fire. umbrielfx, the thing #775 added this task
         # to cover, was never asserted at all.
+        #
+        # GAP_PROBE asks the running compositor for layout.gap, which krytis
+        # sets in files/umbriel/layout.toml (4) over upstream's default (8).
+        # layout.toml is an [include] fragment, so reading 4 back proves the
+        # overlay merged at runtime, not merely parsed; reading 8 in default
+        # mode proves the empty-file isolation above still holds. This
+        # replaced matching the bazaar-daemon autostart line when #1909
+        # removed krytis's only autostart.
+        GAP_PROBE="-s 'echo \"smoke: layout.gap=<\$(umbriel config get layout.gap 2>&1)>\"'"
         if [ "$SHIPPED_CONFIG" = "true" ]; then
-            LAUNCH='/usr/bin/umbriel'
+            LAUNCH="/usr/bin/umbriel ${GAP_PROBE}"
             ENV_EXTRA=''
         else
-            LAUNCH='/usr/bin/umbriel -c /tmp/umbriel-defaults.toml'
+            LAUNCH="/usr/bin/umbriel -c /tmp/umbriel-defaults.toml ${GAP_PROBE}"
             ENV_EXTRA=': >/tmp/umbriel-defaults.toml;'
         fi
         REQUIRE=(
@@ -84,16 +93,10 @@ case "$COMPOSITOR" in
             'GL renderer:'
             "output 'HEADLESS-1': applied mode="
         )
-        # Only the shipped config carries krytis's `autostart` (bazaar-daemon
-        # since #1253 moved noctalia to noctalia.service), and this line is
-        # umbriel reporting that it acted on it -- so it also proves the
-        # [include] overlay in files/umbriel/config.toml really merged, not
-        # merely parsed. umbriel's wording changed from "spawned '<cmd>' on"
-        # to "launch requested for '<cmd>' (pid N) on" in a November 2026 bump;
-        # match only the stable command part so a rewording fails loudly here
-        # rather than reading as a missing autostart.
         if [ "$SHIPPED_CONFIG" = "true" ]; then
-            REQUIRE+=("launch requested for 'flatpak run --command=bazaar-daemon io.github.kolunmi.Bazaar --no-window' (pid")
+            REQUIRE+=('smoke: layout.gap=<4>')
+        else
+            REQUIRE+=('smoke: layout.gap=<8>')
         fi
         ;;
     greeter)

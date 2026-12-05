@@ -1,5 +1,6 @@
 # starlit-update: silently updates bootc, system Flatpak apps, firmware,
-# and mise-managed tools in the background on a daily timer. Anything that
+# mise-managed tools and user Flatpak apps in the background on daily
+# timers (the last two from the user unit, #1909). Anything that
 # needs a reboot to take effect (bootc, some fwupd firmware) applies on the
 # user's next natural reboot — no auto-reboot logic here. Closes #173.
 #
