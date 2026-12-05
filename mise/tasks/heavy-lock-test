@@ -130,8 +130,10 @@ EOF
 
     # A podman pause process (catatonit) that ended up in the job's scope is
     # neither waited for nor killed: it holds every rootless container's user
-    # namespace. A script named catatonit stands in for it.
-    printf '#!/bin/sh\nwhile :; do sleep 1; done\n' >"$T/catatonit"
+    # namespace. A script named catatonit stands in for it: one process that
+    # blocks reading a FIFO, with no children of its own.
+    mkfifo "$T/catatonit.fifo"
+    printf '#!/bin/bash\nread -r _ <>"$0.fifo"\n' >"$T/catatonit"
     chmod +x "$T/catatonit"
     cat >"$T/pause.sh" <<EOF
 (setsid $T/catatonit </dev/null >/dev/null 2>&1 &)
@@ -143,12 +145,31 @@ EOF
     CLEAN+=("$pp")
     wait_for "$T/p.up"
     sleep 0.3
-    pause=$(pgrep -xf "/bin/sh $T/catatonit")
+    pause=$(pgrep -xf "/bin/bash $T/catatonit")
     CLEAN+=("$pause")
     kill -TERM "$pp"
     wait_exit "$pp"
     check "the stop doesn't wait for a pause process in the scope" '[ "$RC" = 143 ] && ! locked'
     check "nor kill it" 'kill -0 "$pause" 2>/dev/null'
+
+    # The same for one that stays the job's child, in its process tree.
+    rm -f "$T/p.up"
+    cat >"$T/pause2.sh" <<EOF
+$T/catatonit </dev/null >/dev/null 2>&1 &
+touch $T/p.up
+while :; do sleep 0.1; done
+EOF
+    KRYTIS_HEAVY_LOCK_GRACE=3 "$HL" -- bash "$T/pause2.sh" 2>/dev/null &
+    pp=$!
+    CLEAN+=("$pp")
+    wait_for "$T/p.up"
+    sleep 0.3
+    pause2=$(pgrep -xf "/bin/bash $T/catatonit" | grep -vx "$pause")
+    CLEAN+=("$pause2")
+    kill -TERM "$pp"
+    wait_exit "$pp"
+    check "a pause process in the job's tree isn't waited for" '[ "$RC" = 143 ] && ! locked'
+    check "nor signalled" 'kill -0 "$pause2" 2>/dev/null'
 else
     echo "skip the job's scope: no user systemd manager, or KRYTIS_HEAVY_LOCK_NO_SCOPE is set"
 fi
