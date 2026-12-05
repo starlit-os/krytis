@@ -85,6 +85,18 @@ stop() {
         # shellcheck disable=SC2086
         kill -KILL $left 2>/dev/null
     fi
+    # Hold the lock for as long as any of the job is alive, even if KILL
+    # failed (a root process this user can't signal) or TERM was ignored.
+    # Releasing it early would let the next heavy job overlap this one.
+    n=0
+    while :; do
+        left=""
+        for p in $pids; do if alive "$p"; then left="$left $p"; fi; done
+        [ -z "$left" ] && break
+        [ $((n % 12)) = 0 ] && echo "heavy-lock: holding the lock until these exit (stop them as root if needed):$left" >&2
+        n=$((n + 1))
+        sleep 5
+    done
     wait "$child" 2>/dev/null
     exit "$1"
 }

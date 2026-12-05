@@ -91,22 +91,38 @@ The lock only covers jobs started under it. Two gaps remain:
   Hold the lock until the VM exits by waiting on QEMU's pidfile inside the locked command:
 
   ```shell
-  mise run heavy-lock -- sh -c 'mise run iso-boot-live &&
-    while [ -d "/proc/$(cat /tmp/krytis-qemu-live.sock.pid)" ]; do sleep 5; done'
+  mise run heavy-lock -- bash -c '. scripts/e2e-lib.sh
+    sock=/tmp/krytis-qemu-live.sock
+    mise run iso-boot-live || exit
+    trap "e2e_qemu_stop $sock \"live VM\"; exit 143" TERM INT HUP
+    pid=$(cat "$sock.pid")
+    while [ -d "/proc/$pid" ]; do sleep 5 & wait $!; done'
   ```
 
   Check `/proc/<pid>`, not `kill -0`. QEMU runs as root there, so `kill -0` from your user
-  fails with EPERM, and the loop would end and release the lock straight away. Run it in its
-  own Rex pane, do your checks from your shell, and stop the VM when you're done (`quit` on
-  the QEMU monitor socket). The loop then ends and the lock is released. The pidfile is
-  `<monitor>.pid`, so use the matching path if you passed `--monitor`.
+  fails with EPERM, and the loop would end and release the lock straight away. The QEMU
+  process has daemonized out of the job's process tree, so the trap stops it: closing the
+  pane or stopping `heavy-lock` runs `e2e_qemu_stop`. That sends `quit` on the monitor and
+  waits for QEMU to exit, falling back to KILL. Only then is the lock released. Run the
+  command in its own Rex pane, do your checks from your shell, and stop the VM the same way
+  when you're done: `. scripts/e2e-lib.sh; e2e_qemu_stop /tmp/krytis-qemu-live.sock`. The loop
+  then ends and the lock is released. The pidfile is `<monitor>.pid`, so use the matching path
+  if you passed `--monitor`.
 
-`remote-build` takes the lock itself, so don't wrap it. Under `heavy-lock`, with the build
-host set to the machine you're on, it refuses to start: the remote side would wait on the lock
-the wrapper holds, which would deadlock. On the build host it holds the lock
-for the whole build. On the machine you run it from, it holds the lock from its check for
-other jobs through the `podman load` of the shipped image. A local build therefore can't
-replace `latest` in between.
+`remote-build` takes the lock itself. On the build host it holds the lock for the whole build.
+On the machine you run it from, it holds the lock from its check for other jobs through the
+`podman load` of the shipped image, so a local build can't replace `latest` in between. To tag
+the shipped image in the same scope, wrap the whole thing on the machine you run it from:
+
+```shell
+mise run heavy-lock -- sh -c \
+  'mise run remote-build && podman tag localhost/krytis:latest localhost/krytis:gh<issue>'
+```
+
+`remote-build` then sees the lock already held and doesn't take it again locally. The build
+host has its own lock, so that's safe. If the build host is the machine you're on, it refuses
+to start under `heavy-lock`: the remote side would wait on the lock the wrapper holds, which
+would deadlock. Build locally with the `mise run build` form above instead.
 
 **You can't message another thread's agents.** `send` reaches only agents on your own
 thread. If another thread's job has to pause, or looks stuck, tell the owner. Give them the
