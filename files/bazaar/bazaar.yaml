@@ -13,8 +13,9 @@ yaml-blocklist-paths:
 curated-config-paths:
   - /run/host/etc/bazaar/curated.yaml
 
-# starlit-update.timer already runs `flatpak update --system` daily
-# (files/starlit-update/starlit-update.service). A second auto-update toggle
+# starlit-update.timer already runs `flatpak update --system` daily, and
+# starlit-update-user.timer runs `flatpak update --user` (#1909)
+# (files/starlit-update/). A second auto-update toggle
 # in Bazaar's preferences would only blur which one is in charge.
 # Bazaar hides the "App Updates" group only while its own auto-update is off
 # (the gsettings default): a user who has already switched it on keeps the

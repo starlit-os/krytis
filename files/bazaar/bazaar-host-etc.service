@@ -4,8 +4,8 @@ Documentation=https://github.com/starlit-os/krytis/issues/245
 # Same shape as flatpak-cursor-path.service: writes into /var, needs no
 # network, and must reassert itself if /var is reset, so there is no
 # ConditionPathExists gate. Ordered before the graphical session so the first
-# Bazaar launch, including the bazaar-daemon spawned at session start,
-# already sees its config.
+# Bazaar launch, including a SearchProvider D-Bus activation, already sees
+# its config.
 Before=graphical.target
 # Serialised with the other boot-time `flatpak --system` writers (#1371). On an
 # empty /var the first of them creates /var/lib/flatpak/repo, and that is not
