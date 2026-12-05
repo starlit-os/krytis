@@ -52,3 +52,6 @@ config:
     # and exit condition: `mise run gtk3-mirror-check`.
     sdk/libportal.bst: overrides/libportal.bst
     core/gnome-desktop.bst: overrides/gnome-desktop.bst
+    # Keep the GVfs client and daemon filters on one build with GOA and OneDrive off (#1865).
+    sdk-deps/gvfs.bst: overrides/gvfs.bst
+    core/gvfs-daemon.bst: overrides/gvfs-daemon.bst

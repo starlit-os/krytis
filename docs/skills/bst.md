@@ -1011,6 +1011,14 @@ Delete the mirror, its patch and its check task as soon as the junction ships a 
 
 **Second worked example, mirroring the junction's *own* namespace instead of a cross-project one:** `overrides/rust-bindgen.bst` and its two patches (#498, dropped in #1222 with the fdsdk 26.08.4 bump) mirrored freedesktop-sdk's own `components/rust-bindgen.bst` (not a gnome-build-meta redirect) to drop bindgen's unused `bindgen-tests/tests/quickchecking` workspace member and regenerate its `cargo2` vendoring, eliminating a `rand` 0.8.5 CVE the same way greetd dropped `agreety` (see "Dropping an unused workspace member" below) — except the vulnerable crate lived in an upstream-owned build tool, not a krytis-owned element, so the fix had to go through the mirror-and-override mechanism instead of a direct patch. **Gotcha specific to same-namespace mirrors:** step 2 of the duplicate-with-one-change recipe (prefixing sibling `components/*.bst` refs with `freedesktop-sdk.bst:`) means a naive drift check diffs every `depends:`/`build-depends:` line as "changed" even when nothing actually drifted. A gnome-build-meta-sourced mirror escapes this for its fdsdk deps, which gnome-build-meta already writes with the full `freedesktop-sdk.bst:` prefix, but hits it for gnome-build-meta-local deps (`desktop/gnome-disk-utility.bst` prefixes those with `gnome-build-meta.bst:`). The checks strip the prefix back off before comparing: `btrfs-progs-check` (and `python3-pil-check` until the fdsdk 26.08.5 bump) with `sed 's/^- freedesktop-sdk\.bst:/- /'`, `gnome-disk-utility-check` with `sed 's/^- gnome-build-meta\.bst:/- /'`. Copy that normalization step for any future mirror.
 
+GVfs splits one Meson build into client and daemon artifacts. To disable GOA and
+OneDrive (#1865), override both `sdk-deps/gvfs.bst` and `core/gvfs-daemon.bst`.
+The Meson mirror removes the two build dependencies and disables both features.
+The daemon mirror drops their explicit runtime dependencies and preserves the
+client split and license overlap rules. The upstream client filter follows the
+Meson override automatically. Both recipes have rows in `gtk3-mirror-check`;
+compare the runtime closure at `oci/krytis/stack.bst`, which is staged into the image.
+
 ### Overriding a gnome-build-meta-namespace element
 
 *Source: #641, verified 2026-09-30 while planning `docs/plans/2026-09-30-gtk3-realistic-floor.md`;

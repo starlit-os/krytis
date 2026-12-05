@@ -1,16 +1,12 @@
 #!/usr/bin/env python3
-#MISE description="Verify the GTK3-strip mirrors (elements/overrides/) still match their junction elements apart from the GTK3 delta"
-"""Drift and exit-condition check for every GTK3-strip mirror of #641.
+#MISE description="Verify local mirrors still match their junction elements apart from the declared feature changes"
+"""Drift and exit-condition check for feature-removal mirrors (#641, #1865).
 
-docs/plans/2026-09-30-gtk3-realistic-floor.md steps 4-5 replace a few junction
-elements with local copies that differ in exactly two ways: one GTK3 dependency
-line removed, and one meson option added to turn the GTK3 variant off. A third
-difference is allowed where the GTK3 dependency was carrying something upstream
-needs but never declares: those `depends` lines are listed per row, so the
-mirror can declare them (plymouth, #1035). A copy
-like that rots silently: a junction bump moves upstream's source, deps or
-config while the mirror keeps building the old recipe. One table-driven check
-covers all of them, instead of one near-identical task per mirror.
+The #641 mirrors disable GTK3 variants. The #1865 mirrors disable GVfs's
+GOA and OneDrive backends in the build recipe and remove their runtime
+dependencies from the daemon filter. Each row declares removed dependencies,
+added feature options, and any dependencies the mirror must add explicitly.
+One check catches source, dependency and config drift when a junction moves.
 
 For each row, the upstream element is fetched at the junction ref pinned in
 elements/<junction>.bst and compared against the mirror:
@@ -21,13 +17,13 @@ elements/<junction>.bst and compared against the mirror:
                owns the element, so the mirror cannot reach upstream's);
   2. deps      build-depends / depends / runtime-depends, each as a set, after
                re-namespacing the mirror's entries, dropping each junction's
-               build plumbing, removing the row's GTK3 dependency, and
+               build plumbing, removing the row's disabled feature dependencies, and
                removing the row's added depends from the mirror's side;
   3. options   upstream meson-local/conf-local tokens + the row's added tokens
                == the mirror's tokens;
   4. the rest  kind, config and public must be identical.
 
-Exit condition, checked first: if upstream already lacks the GTK3 dependency or
+Exit condition, checked first: if upstream already lacks the removed dependencies or
 already sets the option, the mirror has no reason to exist. The task fails
 with "delete this mirror".
 
@@ -58,6 +54,11 @@ import yaml
 # mirror | junction | upstream path | removed dep lines | added option tokens |
 # added `depends` lines (what the removed GTK3 dep was carrying in undeclared)
 MIRRORS = [
+    ("elements/overrides/gvfs.bst", "gnome-build-meta",
+     "elements/sdk-deps/gvfs.bst", ["core-deps/gnome-online-accounts.bst", "core-deps/msgraph.bst"],
+     ["-Dgoa=false", "-Donedrive=false"], []),
+    ("elements/overrides/gvfs-daemon.bst", "gnome-build-meta",
+     "elements/core/gvfs-daemon.bst", ["core-deps/gnome-online-accounts.bst", "core-deps/msgraph.bst"], [], []),
     ("elements/overrides/libportal.bst", "gnome-build-meta",
      "elements/sdk/libportal.bst", ["sdk/gtk+-3.bst"], ["-Dbackend-gtk3=disabled"], []),
     ("elements/overrides/gnome-desktop.bst", "gnome-build-meta",
@@ -167,7 +168,8 @@ def check(mirror_path, junction, upstream_path, removed, added, added_deps, sha)
     # Exit condition first: a mirror whose reason is gone is the most useful
     # thing this task can report.
     upstream_deps = set().union(*(deps(upstream, k) for k in DEP_KEYS))
-    if not any(r in upstream_deps for r in removed) or any(t in tokens(upstream) for t in added):
+    options_already_set = added and all(t in tokens(upstream) for t in added)
+    if upstream_deps.isdisjoint(removed) or options_already_set:
         return [f"upstream {junction}:{upstream_path} no longer depends on "
                 f"{', '.join(removed)} or already sets {' '.join(added)}: "
                 f"delete this mirror and its overrides entry"], True
