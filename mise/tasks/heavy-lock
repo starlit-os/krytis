@@ -1,0 +1,43 @@
+#!/usr/bin/env bash
+#MISE description="Run a command under the machine-wide heavy-job lock, so builds and VM runs on one machine queue instead of overlapping"
+#USAGE arg "<cmd>" var=#true help="The command to run, e.g. mise run build --pull"
+
+# Every build writes localhost/krytis:latest, and VM tasks use fixed ports and
+# several GB of RAM each, so one heavy job runs per machine at a time
+# (AXEL.md § Builds and VM runs share the machine with other threads).
+#
+#   mise run heavy-lock -- mise run build --pull
+#   mise run heavy-lock -- mise run boot-test --image localhost/krytis:gh<n>
+#
+# Why not plain `flock /var/tmp/krytis-heavy.lock <cmd>`: flock(1) opens the
+# file with O_CREAT, and with fs.protected_regular=1 (the systemd default) the
+# kernel refuses an O_CREAT open of a file another user owns in a sticky
+# world-writable directory such as /var/tmp, even when the file exists. So
+# this creates the file world-writable only when it is missing and then opens
+# it read-only without O_CREAT. flock needs no write access.
+#
+# Nesting is safe: KRYTIS_HEAVY_LOCK_HELD=1 is exported to the command, and a
+# heavy-lock (or remote-build) inside it runs without taking the lock again.
+# Taking it again from a child process would wait on the parent forever.
+#
+# The command doesn't inherit the lock's file descriptor, so a daemon it leaves
+# behind can't keep the lock. The lock is released when the command exits.
+
+set -uo pipefail
+
+LOCK="${KRYTIS_HEAVY_LOCK:-/var/tmp/krytis-heavy.lock}"
+if [ $# -gt 0 ] && [ "$1" = "--" ]; then shift; fi
+[ $# -gt 0 ] || { echo "usage: mise run heavy-lock -- <command> [args...]" >&2; exit 2; }
+
+if [ "${KRYTIS_HEAVY_LOCK_HELD:-}" = 1 ]; then
+    exec "$@"
+fi
+
+[ -e "$LOCK" ] || (umask 000; : >>"$LOCK") 2>/dev/null || true
+exec 9<"$LOCK" || { echo "heavy-lock: cannot open $LOCK" >&2; exit 1; }
+if ! flock -n 9; then
+    echo "heavy-lock: another heavy job holds $LOCK; waiting for it to finish" >&2
+    flock 9
+fi
+export KRYTIS_HEAVY_LOCK_HELD=1
+"$@" 9<&-

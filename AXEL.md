@@ -38,24 +38,32 @@ runs are light and can overlap.
 
 **Run every heavy job under one machine-wide lock.** Looking for running jobs and then
 starting your own is not enough: two threads can both find the machine idle and start
-together. `flock` takes the lock atomically, and it waits until the lock is free without
-polling:
+together. `mise run heavy-lock` takes `/var/tmp/krytis-heavy.lock` atomically with `flock`,
+and waits until it is free without polling:
 
 ```shell
-flock /var/tmp/krytis-heavy.lock sh -c \
+mise run heavy-lock -- sh -c \
   'mise run build --pull && podman tag localhost/krytis:latest localhost/krytis:gh<issue>'
-flock /var/tmp/krytis-heavy.lock mise run boot-test --image localhost/krytis:gh<issue>
+mise run heavy-lock -- mise run boot-test --image localhost/krytis:gh<issue>
 ```
 
 Tag inside the same locked command as the build. A job waiting for the lock starts as soon as
 your command exits, and it can load over `latest` before a separate `podman tag` runs.
 
-Put `flock /var/tmp/krytis-heavy.lock` in front of the `mise run …` inside a Rex pane's
-`sh -c` too, so root steps queue the same way. If the lock is taken, tell the owner the pane
-is queued, so they don't wait at a PIN prompt that hasn't appeared. `flock -n
-/var/tmp/krytis-heavy.lock true` exits 1 while another job holds the lock, which shows
-whether yours would queue. The lock is released when its command exits, so a build that
-fails or is killed never leaves it stuck.
+Use the task rather than `flock /var/tmp/krytis-heavy.lock <cmd>`. `flock(1)` opens the file
+with `O_CREAT`. With `fs.protected_regular=1` (the systemd default), the kernel refuses that
+open on a file another user owns in a sticky directory such as `/var/tmp`, even when the file
+already exists. The task creates the file world-writable when it's missing and opens it
+read-only. It is also safe to nest: the command runs with `KRYTIS_HEAVY_LOCK_HELD=1`, and a
+`heavy-lock` or `remote-build` inside it doesn't take the lock again. Taking it again from a
+child process would wait on the parent forever. The lock is released when the command exits,
+so a build that fails or is killed never leaves it stuck.
+
+Put `mise run heavy-lock --` in front of the `mise run …` inside a Rex pane's `sh -c` too, so
+root steps queue the same way. The task prints `another heavy job holds … waiting` when it
+queues. Tell the owner the pane is queued, so they don't wait at a PIN prompt that hasn't
+appeared. To see whether the lock is free without queueing, run
+`{ flock -n 9 && echo free || echo held; } 9</var/tmp/krytis-heavy.lock`.
 
 The lock only covers jobs started under it. Two gaps remain:
 
@@ -63,31 +71,35 @@ The lock only covers jobs started under it. Two gaps remain:
   thread that doesn't know about the lock. Before you start, check for one:
 
   ```shell
-  pgrep -a qemu-system
-  pgrep -af '[b]st .*build|[m]ise/tasks/(build|load-image|remote-build|build-iso|chunkify|generate-disk|boot-test|boot-vm|iso-|[a-z0-9-]+-test)'
+  pgrep -af '[p]odman build --squash-all|[b]st .*build|[m]ise/tasks/(build|load-image|build-iso|chunkify|generate-disk|boot-test|boot-vm|iso-|[a-z0-9-]+-test)|[q]emu-system.*krytis'
   ```
 
   The brackets stop the pattern from matching itself. Without them, the command line of the
   shell running `pgrep` matches too, along with any other thread's loop that waits on the
   same pattern. `pgrep` sees every user's processes, so root jobs in other Rex panes show
-  up. Long-lived VMs that aren't krytis jobs also match `qemu-system`, for example materia's
-  `bluefin-pilot-*` guests on melog (`-name bluefin-pilot-…`). They run for days, so count
-  them as standing load and don't wait for them.
+  up. QEMU counts only with `krytis` on its command line. Every krytis VM task names a
+  krytis disk, socket or work dir, so long-lived VMs that aren't krytis jobs, such as
+  materia's `bluefin-pilot-*` guests on melog, don't match. `remote-build` waits on the same
+  pattern.
 - **A VM that outlives its task.** `iso-boot-live` starts QEMU with `-daemonize` and returns,
-  so `flock … mise run iso-boot-live` would release the lock while the VM is still up. Hold
-  the lock until the VM exits by waiting on QEMU's pidfile inside the locked command:
+  so a lock around `mise run iso-boot-live` alone would be released while the VM is still up.
+  Hold the lock until the VM exits by waiting on QEMU's pidfile inside the locked command:
 
   ```shell
-  flock /var/tmp/krytis-heavy.lock sh -c 'mise run iso-boot-live &&
-    while kill -0 "$(cat /tmp/krytis-qemu-live.sock.pid)" 2>/dev/null; do sleep 5; done'
+  mise run heavy-lock -- sh -c 'mise run iso-boot-live &&
+    while [ -d "/proc/$(cat /tmp/krytis-qemu-live.sock.pid)" ]; do sleep 5; done'
   ```
 
-  Run it in its own Rex pane, do your checks from your shell, and stop the VM when you're
-  done (`quit` on the QEMU monitor socket). The loop then ends and the lock is released.
-  The pidfile is `<monitor>.pid`, so use the matching path if you passed `--monitor`.
+  Check `/proc/<pid>`, not `kill -0`. QEMU runs as root there, so `kill -0` from your user
+  fails with EPERM, and the loop would end and release the lock straight away. Run it in its
+  own Rex pane, do your checks from your shell, and stop the VM when you're done (`quit` on
+  the QEMU monitor socket). The loop then ends and the lock is released. The pidfile is
+  `<monitor>.pid`, so use the matching path if you passed `--monitor`.
 
-`remote-build` takes the same `/var/tmp/krytis-heavy.lock` on the build host and holds it
-for the whole build, so it queues behind local heavy jobs there and they queue behind it.
+`remote-build` takes the lock itself, so don't wrap it. On the build host it holds the lock
+for the whole build. On the machine you run it from, it holds the lock from its check for
+other jobs through the `podman load` of the shipped image. A local build therefore can't
+replace `latest` in between.
 
 **You can't message another thread's agents.** `send` reaches only agents on your own
 thread. If another thread's job has to pause, or looks stuck, tell the owner. Give them the

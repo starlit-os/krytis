@@ -113,7 +113,7 @@ echo "remote-build: log $log"
 # created (0644) still queues this job instead of failing it. A new one is
 # made world-writable for the same reason.
 lock=/var/tmp/krytis-heavy.lock
-[ -e "$lock" ] || (umask 000; : >>"$lock")
+[ -e "$lock" ] || (umask 000; : >>"$lock") 2>/dev/null || true
 exec 9<"$lock"
 if ! flock -n 9; then echo "remote-build: another heavy job holds the lock; waiting"; flock 9; fi
 # Heavy jobs started without the lock: the AXEL.md pgrep list, plus podman
@@ -351,7 +351,17 @@ ship_attempt() {
 
 # Loading replaces this machine's $IMAGE tag, which another session's gates or
 # boot-test may be reading by name (docs/skills/mise.md § Standard build workflow).
-# Same pattern as the remote side (#1920).
+# Hold this machine's heavy-job lock from here to the end of the script, so
+# no local build can start between the check below and the load. Opened the
+# same way as mise/tasks/heavy-lock, and skipped when that task already holds
+# it for us (taking it again would wait on our own parent forever).
+if [ "${KRYTIS_HEAVY_LOCK_HELD:-}" != 1 ]; then
+    lock=/var/tmp/krytis-heavy.lock
+    [ -e "$lock" ] || (umask 000; : >>"$lock") 2>/dev/null || true
+    exec 9<"$lock"
+    if ! flock -n 9; then echo "remote-build: another heavy job holds the lock here; waiting before loading"; flock 9; fi
+fi
+# Jobs started without the lock. Same pattern as the remote side (#1920).
 while pgrep -f "[p]odman build --squash-all|[b]st .*build|[m]ise/tasks/(build|load-image|build-iso|chunkify|generate-disk|boot-test|boot-vm|iso-|[a-z0-9-]+-test)|[q]emu-system.*krytis" >/dev/null; do
     echo "remote-build: a krytis build or VM job is running on this machine; waiting 60s before loading"; sleep 60
 done

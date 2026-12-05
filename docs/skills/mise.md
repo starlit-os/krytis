@@ -445,7 +445,7 @@ point from your `podman load` to your last gate can make one or more of them che
 other image, and nothing in the log shows it. Two ways to rule that out:
 
 - **Serialise heavy jobs** so that no other build can load while yours runs. Under Axel, run
-  every build under the machine-wide lock: `flock /var/tmp/krytis-heavy.lock mise run build`
+  every build under the machine-wide lock: `mise run heavy-lock -- mise run build --pull`
   (`AXEL.md` § Builds and VM runs share the machine with other threads).
 - **Re-run the gates against your own tag** whenever a build ran without the lock, or another
   build's `Successfully tagged localhost/krytis:latest` came anywhere between your load and
@@ -511,9 +511,11 @@ Each design choice exists for a reason:
   only command run against melog's own `krytis` checkout is `git fetch`, because that checkout
   may hold the user's own work. `git clean -fd` (no `-x`) keeps ignored state such as
   `.load-image-state` and `.venv`.
-- **One build at a time, on both ends.** melog serialises on `flock
-  /var/tmp/krytis-heavy.lock`, the lock local builds and VM runs take too (`AXEL.md`
-  § Builds and VM runs share the machine with other threads). It also waits for jobs that
+- **One build at a time, on both ends.** melog serialises on `/var/tmp/krytis-heavy.lock`,
+  the lock `mise run heavy-lock` takes for local builds and VM runs (`AXEL.md` § Builds and
+  VM runs share the machine with other threads). The laptop holds its own copy of the lock
+  from the wait below through `podman load`, unless a `heavy-lock` around the task already
+  holds it. It also waits for jobs that
   didn't take the lock: a `pgrep` for `podman build --squash-all` and the heavy tasks
   listed in `AXEL.md`. The laptop does the same `pgrep` wait before `podman load` retags
   `localhost/krytis:latest`. QEMU counts only with `krytis` on its command line. Every krytis
