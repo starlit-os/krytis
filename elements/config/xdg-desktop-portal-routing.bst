@@ -8,11 +8,12 @@ kind: manual
 # key here, and no default= here, resolves from the upstream file in
 # /usr/share.
 #
-# umbriel-portals.conf is not a delta. Its default=umbriel;gnome;gtk shadows
+# umbriel-portals.conf is not a delta. Its default=umbriel;gnome;gtk4 shadows
 # upstream's default=umbriel;gtk for every interface those backends
 # implement, so Umbriel gets xdp-gnome (Settings, FileChooser, …) plus pins:
-# Access and Notification on gtk, none for what needs gnome-shell, Secret →
-# oo7-portal (krytis#1029).
+# Access and Notification on gtk4 (xdg-desktop-portal-gtk4, #1889), none for
+# what needs gnome-shell, Secret → oo7-portal (krytis#1029). Inhibit and Email
+# reach gtk4 through default=. Nothing routes to xdp-gtk (gtk) any more.
 #
 # /etc/xdg rather than %{datadir}: the upstream file already owns
 # /usr/share/xdg-desktop-portal/umbriel-portals.conf, and XDG_CONFIG_DIRS

@@ -61,22 +61,22 @@ XDP_NAME = "org.freedesktop.portal.Desktop"
 READY = "@@READY"
 
 # interface (without the org.freedesktop.impl.portal. prefix) -> (backend, why)
-UMBRIEL_KRYTIS = "krytis umbriel-portals.conf default=umbriel;gnome;gtk"
+UMBRIEL_KRYTIS = "krytis umbriel-portals.conf default=umbriel;gnome;gtk4"
 EXPECTED = {
     "Umbriel": {
-        "Access": ("gtk", "krytis pin: xdp-gnome needs org.gnome.Shell for parentless requests"),
+        "Access": ("gtk4", "krytis pin: xdp-gnome needs org.gnome.Shell for parentless requests (#1889)"),
         "Account": ("gnome", UMBRIEL_KRYTIS),
         "AppChooser": ("gnome", UMBRIEL_KRYTIS),
         "Background": ("none", "krytis pin: needs org.gnome.Shell.Introspect (#1029)"),
         "Clipboard": ("none", "krytis pin: needs Mutter RemoteDesktop (#1029)"),
         "DynamicLauncher": ("gnome", UMBRIEL_KRYTIS),
-        "Email": ("gtk", "gnome.portal lacks it"),
+        "Email": ("gtk4", "gnome.portal lacks it; gtk4 via default= (#1889)"),
         "FileChooser": ("luciole", "krytis pin: Luciole default trial, gnome fallback (#1845)"),
         "GlobalShortcuts": ("umbriel", "xdg-desktop-portal-umbriel global shortcuts backend (#1055)"),
-        "Inhibit": ("gtk", "gnome.portal lacks it"),
+        "Inhibit": ("gtk4", "gnome.portal lacks it; gtk4 via default= (#1889)"),
         "InputCapture": ("umbriel", "xdg-desktop-portal-umbriel input capture backend"),
         "Lockdown": ("gnome", UMBRIEL_KRYTIS),
-        "Notification": ("gtk", "krytis pin: xdp-gnome needs org.gtk.Notifications"),
+        "Notification": ("gtk4", "krytis pin: xdp-gnome needs org.gtk.Notifications (#1889)"),
         "Print": ("gnome", UMBRIEL_KRYTIS),
         "RemoteDesktop": ("none", "krytis pin: needs Mutter RemoteDesktop (#1029)"),
         "ScreenCast": ("umbriel", "xdg-desktop-portal-umbriel"),

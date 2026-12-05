@@ -882,6 +882,13 @@ jobs:
             element: desktop/krytis-prompter.bst
             branch: auto/track-krytis-prompter
             title: "chore(deps): update krytis-prompter"
+          # Portal backend: every release needs `mise run gtk4-portal-smoke`
+          # (notification buttons, Inhibit without a ScreenSaver owner, Email
+          # without a mailto handler) and a human merge (#1889).
+          - group: manual-merge
+            element: desktop/xdg-desktop-portal-gtk4.bst
+            branch: auto/track-xdg-desktop-portal-gtk4
+            title: "chore(deps): update xdg-desktop-portal-gtk4"
           - group: manual-merge
             element: desktop/presence-bridge.bst
             branch: auto/track-presence-bridge
