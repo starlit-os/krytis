@@ -113,9 +113,24 @@ LAYOUT_JSON="$(python3 scripts/iso-oci-layout.py "${ISO}")"
 # verify, and its signed .krytis section must name this payload.
 EFI_DIR="$(mktemp -d -p "${TMPDIR:-/var/tmp}" verify-iso-efi-XXXXXX)"
 trap 'rm -rf "${EFI_DIR}"' EXIT
-EFI_FOUND="$(python3 scripts/iso-efi-layout.py "${ISO}" "${EFI_DIR}")"
+# The ISO9660 copies, and EFI/efi.img, come out through the Joliet reader; the
+# FAT image's files through mtools.
+ISO_FOUND="$(python3 scripts/iso-efi-layout.py "${ISO}" "${EFI_DIR}")"
+EFI_PATHS=("EFI/BOOT/BOOTX64.EFI" "EFI/BOOT/mmx64.efi" "EFI/BOOT/grubx64.efi" "EFI/Linux/krytis-live.efi"
+           "Enroll Krytis Secure Boot key.cer" "loader/loader.conf" "loader/entries/krytis-live.conf")
+ESP_FOUND=""
+for f in "${EFI_PATHS[@]}"; do
+    mkdir -p "$(dirname "${EFI_DIR}/esp/${f}")"
+    if MTOOLS_SKIP_CHECK=1 mcopy -n -i "${EFI_DIR}/efi.img" "::/${f}" "${EFI_DIR}/esp/${f}" 2>/dev/null; then
+        ESP_FOUND+="${f}"$'\n'
+    fi
+done
 SB_FILES=("EFI/BOOT/mmx64.efi" "EFI/BOOT/grubx64.efi" "EFI/Linux/krytis-live.efi" "Enroll Krytis Secure Boot key.cer")
-efi_has() { python3 -c 'import json,sys; sys.exit(sys.argv[3] not in json.loads(sys.argv[1])[sys.argv[2]])' "${EFI_FOUND}" "$1" "$2"; }
+efi_has() {
+    local found
+    if [[ "$1" == esp ]]; then found="${ESP_FOUND}"; else found="${ISO_FOUND}"; fi
+    grep -qxF -- "$2" <<<"${found}"
+}
 efi_fail() { echo "ERROR: ${ISO} $*" >&2; exit 1; }
 for where in esp iso; do
     efi_has "${where}" EFI/BOOT/BOOTX64.EFI || efi_fail "has no EFI/BOOT/BOOTX64.EFI in ${where}"

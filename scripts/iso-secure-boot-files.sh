@@ -67,7 +67,10 @@ import json, sys
 config, registry = sys.argv[1:]
 found = [r for r in json.load(sys.stdin).get("referrers") or []
          if r.get("annotations", {}).get("dev.starlit.krytis.live-uki.payload-config") == config]
-found.sort(key=lambda r: r["annotations"].get("org.opencontainers.image.created", ""))
+# Newest first by creation time, digest as the tie-break, so reruns agree.
+found.sort(key=lambda r: (r["annotations"].get("org.opencontainers.image.created", ""), r["digest"]))
+if len(found) > 1:
+    print("==> %d live UKIs for %s; using the newest, %s" % (len(found), config, found[-1]["digest"]), file=sys.stderr)
 print(registry + "@" + found[-1]["digest"] if found else "")
 ' "${PAYLOAD_CONFIG}" "${REGISTRY}")
         [[ -n "${UKI_REF}" ]] && break

@@ -323,6 +323,13 @@ else
         echo ">>> Checking the live UKI was built for this payload and live root..."
         python3 "$(dirname "${BASH_SOURCE[0]}")/../../scripts/live-uki-id.py" check \
             "${LIVE_UKI}" "${BOOT_DIR}/usr/lib/modules/${kernel}" --payload-config "${PAYLOAD_CONFIG}"
+        # dmsquash-live finds the ISO by the label frozen into the signed
+        # .cmdline, so a UKI sealed for another --label would never find its root.
+        uki_cmdline=$(python3 "$(dirname "${BASH_SOURCE[0]}")/../../scripts/live-uki-id.py" section "${LIVE_UKI}" .cmdline)
+        case " ${uki_cmdline} " in
+            *" root=live:LABEL=${LABEL} "*) ;;
+            *) echo "ERROR: the live UKI's .cmdline has no root=live:LABEL=${LABEL}: ${uki_cmdline}" >&2; exit 1 ;;
+        esac
         echo ">>> EFI:      shim → Krytis-signed systemd-boot → EFI/Linux/krytis-live.efi"
         for tree in "${ESP_STAGING}" "${ISO_ROOT}"; do
             mkdir -p "${tree}/EFI/BOOT" "${tree}/EFI/Linux"

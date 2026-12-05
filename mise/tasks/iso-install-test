@@ -48,6 +48,11 @@ if [[ "${SHIM_BOOT}" -eq 1 && -z "${KEEP_VARS}" ]]; then
     exit 1
 fi
 EXPECT_FAIL=$([[ "${usage_expect_fail:-}" == "true" ]] && echo 1 || echo 0)
+if [[ "${EXPECT_FAIL}" -eq 1 && "${SHIM_BOOT}" -eq 1 ]]; then
+    # --expect-fail wants the unsigned ISO; the shim legs judge an enrolled boot.
+    echo "ERROR: --expect-fail can't be combined with --shim-boot or --live-secure-boot." >&2
+    exit 1
+fi
 
 # Mode-dependent defaults are resolved here, not in the #USAGE annotations: a
 # `default=` there is indistinguishable from the user typing the same value, so
