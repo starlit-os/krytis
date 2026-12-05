@@ -57,7 +57,10 @@ already exists. The task creates the file world-writable when it's missing and o
 read-only. It is also safe to nest: the command runs with `KRYTIS_HEAVY_LOCK_HELD=1`, and a
 `heavy-lock` or `remote-build` inside it doesn't take the lock again. Taking it again from a
 child process would wait on the parent forever. The lock is released when the command exits,
-so a build that fails or is killed never leaves it stuck.
+so a build that fails or is killed never leaves it stuck. Killing the wrapper with TERM, HUP or
+Ctrl-C (closing its Rex pane, for instance) stops the job first and releases the lock only once
+it has exited. `kill -9` on the wrapper can't be forwarded: the lock goes while the job keeps
+running. So stop a job by signalling the wrapper normally, or kill the job itself.
 
 Put `mise run heavy-lock --` in front of the `mise run …` inside a Rex pane's `sh -c` too, so
 root steps queue the same way. The task prints `another heavy job holds … waiting` when it
@@ -96,7 +99,9 @@ The lock only covers jobs started under it. Two gaps remain:
   the QEMU monitor socket). The loop then ends and the lock is released. The pidfile is
   `<monitor>.pid`, so use the matching path if you passed `--monitor`.
 
-`remote-build` takes the lock itself, so don't wrap it. On the build host it holds the lock
+`remote-build` takes the lock itself, so don't wrap it. Under `heavy-lock`, with the build
+host set to the machine you're on, it refuses to start: the remote side would wait on the lock
+the wrapper holds, which would deadlock. On the build host it holds the lock
 for the whole build. On the machine you run it from, it holds the lock from its check for
 other jobs through the `podman load` of the shipped image. A local build therefore can't
 replace `latest` in between.

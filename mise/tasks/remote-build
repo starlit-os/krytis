@@ -49,6 +49,20 @@ command -v zstd >/dev/null || { echo "remote-build: zstd is not installed" >&2; 
 
 r() { rex -S "$HOST" "$@"; }
 
+# Under `mise run heavy-lock` this machine's heavy-job lock is already held.
+# If the build host is this machine, the remote side would wait on that lock
+# while this side waits on the remote build, which is a deadlock. Refuse it
+# rather than hang. (On another host the lock is a different file, and this
+# side skips re-taking its own lock via KRYTIS_HEAVY_LOCK_HELD.)
+if [ "${KRYTIS_HEAVY_LOCK_HELD:-}" = 1 ] && [ -z "$SHIP_ONLY" ]; then
+    # Rex server names are host names here (melog, adora), so compare directly.
+    if [ "${HOST%%.*}" = "$(hostname -s)" ]; then
+        echo "remote-build: $HOST is this machine and its heavy-job lock is already held (heavy-lock)." >&2
+        echo "  Run remote-build without heavy-lock (it takes the lock itself), or run: mise run build --pull" >&2
+        exit 1
+    fi
+fi
+
 r whoami --json >/dev/null 2>&1 || {
     echo "remote-build: Rex server $HOST does not answer (is the host up and on the tailnet?)" >&2
     exit 1

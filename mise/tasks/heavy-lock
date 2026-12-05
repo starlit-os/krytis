@@ -21,7 +21,8 @@
 # Taking it again from a child process would wait on the parent forever.
 #
 # The command doesn't inherit the lock's file descriptor, so a daemon it leaves
-# behind can't keep the lock. The lock is released when the command exits.
+# behind (rootless podman's pause process, say) can't keep the lock. The lock
+# is released when the command exits; see the signal handling below.
 
 set -uo pipefail
 
@@ -40,4 +41,16 @@ if ! flock -n 9; then
     flock 9
 fi
 export KRYTIS_HEAVY_LOCK_HELD=1
-"$@" 9<&-
+# Run the command as a child and forward TERM, HUP and INT to it, so killing
+# this wrapper (closing a Rex pane, Ctrl-C) stops the job before the lock is
+# released rather than leaving it running unlocked. SIGKILL can't be caught:
+# `kill -9` on the wrapper releases the lock while the job runs on, so stop
+# the job itself instead. The explicit `<&0` keeps the job's stdin: a
+# backgrounded command in a non-interactive shell otherwise reads /dev/null.
+"$@" 9<&- <&0 &
+child=$!
+stop() { kill "-$1" "$child" 2>/dev/null; wait "$child"; exit "$2"; }
+trap 'stop TERM 143' TERM
+trap 'stop HUP 129' HUP
+trap 'stop TERM 130' INT   # a background child ignores SIGINT, so send TERM
+wait "$child"
