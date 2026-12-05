@@ -136,7 +136,7 @@ EOF
     printf '#!/bin/bash\nread -r _ <>"$0.fifo"\n' >"$T/catatonit"
     chmod +x "$T/catatonit"
     cat >"$T/pause.sh" <<EOF
-(setsid $T/catatonit </dev/null >/dev/null 2>&1 &)
+(setsid $T/catatonit -P </dev/null >/dev/null 2>&1 &)
 touch $T/p.up
 while :; do sleep 0.1; done
 EOF
@@ -145,7 +145,7 @@ EOF
     CLEAN+=("$pp")
     wait_for "$T/p.up"
     sleep 0.3
-    pause=$(pgrep -xf "/bin/bash $T/catatonit")
+    pause=$(pgrep -xf "/bin/bash $T/catatonit -P")
     CLEAN+=("$pause")
     kill -TERM "$pp"
     wait_exit "$pp"
@@ -155,7 +155,7 @@ EOF
     # The same for one that stays the job's child, in its process tree.
     rm -f "$T/p.up"
     cat >"$T/pause2.sh" <<EOF
-$T/catatonit </dev/null >/dev/null 2>&1 &
+$T/catatonit -P </dev/null >/dev/null 2>&1 &
 touch $T/p.up
 while :; do sleep 0.1; done
 EOF
@@ -164,12 +164,49 @@ EOF
     CLEAN+=("$pp")
     wait_for "$T/p.up"
     sleep 0.3
-    pause2=$(pgrep -xf "/bin/bash $T/catatonit" | grep -vx "$pause")
+    pause2=$(pgrep -xf "/bin/bash $T/catatonit -P" | grep -vx "$pause")
     CLEAN+=("$pause2")
     kill -TERM "$pp"
     wait_exit "$pp"
     check "a pause process in the job's tree isn't waited for" '[ "$RC" = 143 ] && ! locked'
     check "nor signalled" 'kill -0 "$pause2" 2>/dev/null'
+
+    # A job process that execs into the pause process while the job stops is
+    # let go from then on.
+    rm -f "$T/p.up"
+    cat >"$T/pause3.sh" <<EOF
+trap 'exec $T/catatonit -P' TERM
+touch $T/p.up
+while :; do sleep 0.1; done
+EOF
+    KRYTIS_HEAVY_LOCK_GRACE=3 "$HL" -- bash "$T/pause3.sh" 2>/dev/null &
+    pp=$!
+    CLEAN+=("$pp")
+    wait_for "$T/p.up"
+    p3=$(pgrep -xf "bash $T/pause3.sh")
+    CLEAN+=("$p3")
+    kill -TERM "$pp"
+    wait_exit "$pp"
+    check "a process that becomes the pause process during the stop is let go" '[ "$RC" = 143 ] && ! locked && [ "$(cat /proc/$p3/comm 2>/dev/null)" = catatonit ]'
+
+    # A catatonit without -P (a container's init) is an ordinary process: the
+    # stop waits for it and stops it.
+    rm -f "$T/p.up"
+    cat >"$T/init.sh" <<EOF
+$T/catatonit </dev/null >/dev/null 2>&1 &
+touch $T/p.up
+while :; do sleep 0.1; done
+EOF
+    KRYTIS_HEAVY_LOCK_GRACE=3 "$HL" -- bash "$T/init.sh" 2>/dev/null &
+    pp=$!
+    CLEAN+=("$pp")
+    wait_for "$T/p.up"
+    sleep 0.3
+    init=$(pgrep -xf "/bin/bash $T/catatonit")
+    CLEAN+=("$init")
+    kill -TERM "$pp"
+    wait_exit "$pp"
+    check "a catatonit init without -P is stopped with the job" '[ "$RC" = 143 ] && ! locked && ! kill -0 "$init" 2>/dev/null'
 else
     echo "skip the job's scope: no user systemd manager, or KRYTIS_HEAVY_LOCK_NO_SCOPE is set"
 fi

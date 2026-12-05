@@ -67,8 +67,13 @@ heavy_lock_take() {
 # Rootless podman's pause process holds the user namespace for every running
 # container. Podman usually daemonizes it into its own scope, but not always:
 # wherever it turns up, in the job's tree or its scope, never wait on it or
-# signal it.
-_heavy_pause() { [ "$(cat "/proc/$1/comm" 2>/dev/null)" = catatonit ]; }
+# signal it. It is catatonit in pause mode (-P); a container's catatonit init
+# runs without -P and is tracked like any other process. Checked again every
+# time, since a process found earlier can exec into it later.
+_heavy_pause() {
+    [ "$(cat "/proc/$1/comm" 2>/dev/null)" = catatonit ] || return 1
+    tr '\0' '\n' <"/proc/$1/cmdline" 2>/dev/null | grep -qx -- -P
+}
 _heavy_tree() {   # every descendant of $1, parents before children
     local p
     for p in $(pgrep -P "$1"); do
@@ -142,7 +147,9 @@ _heavy_refresh() {
 # exited after the refresh still shows up here through its child.
 _heavy_left() {
     local p left=""
-    for p in $_heavy_pids; do if _heavy_alive "$p"; then left="$left $p"; fi; done
+    for p in $_heavy_pids; do
+        if _heavy_alive "$p" && ! _heavy_pause "$p"; then left="$left $p"; fi
+    done
     for p in $(_heavy_scope_procs); do
         case " $left " in *" $p "*) ;; *) if _heavy_alive "$p"; then left="$left $p"; fi ;; esac
     done
