@@ -445,7 +445,11 @@ them check the other image, so you can't be sure your own image passed. Under Ax
 before starting a build that no other heavy job is running (`AXEL.md` § Builds and VM runs
 share the machine with other threads). Otherwise, compare the time of the other build's
 `Successfully tagged localhost/krytis:latest` line with your gates, and re-run your gates
-if the two overlapped.
+if the two overlapped. They take your tag directly: `lint --tag` and
+`portal-routing-check --tag`, plus `--image` on `umbriel-config-validate`,
+`cracklib-dict-check`, `sigpolicy-check` and `swap-audit`. #1910's gates overlapped the
+#1865 build by about two minutes, and re-running all six against `localhost/krytis:gh1910`
+passed.
 
 ## Building on melog: `mise run remote-build`
 

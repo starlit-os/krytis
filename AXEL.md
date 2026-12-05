@@ -46,6 +46,9 @@ runs are light and can overlap.
    ```
 
    `pgrep` sees every user's processes, so root jobs running in other Rex panes show up too.
+   Long-lived VMs that aren't krytis jobs also match `qemu-system`, for example materia's
+   `bluefin-pilot-*` guests on melog (`-name bluefin-pilot-…`). They run for days, so don't
+   wait for them. Count them as standing load on the machine.
 2. **If something is running, wait for it.** Don't start a second heavy job alongside it. Wait
    in the background until it exits (a `run_in_background` Bash command looping on that
    `pgrep` with a sleep), then start yours. Prefer light work while you wait.
