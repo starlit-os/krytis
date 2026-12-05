@@ -471,8 +471,13 @@ mise run boot-test --image localhost/krytis:gh<issue>    # boot-test locally, wi
 `--tag` tags the loaded image by ID while the laptop's lock is still held, so another build
 can't replace `latest` first. Don't wrap `remote-build` in `heavy-lock`: it refuses to build
 under it, because two machines doing that to each other would deadlock (`AXEL.md`).
-`--build-only` leaves the image on melog. `--ship-only --image <tag>` copies an image that
-melog already has, for example to retry a failed transfer. `--push` builds with `--push`.
+The build is shipped by a tag of its own, `localhost/krytis:rb-<sha12>`, which melog sets
+while its lock is still held. So a later build on melog can't replace it before the copy
+(#1930). Here the loaded image is tagged `--image` (default `localhost/krytis:latest`) by ID,
+and the `rb-` tag is dropped on both machines once the copy checks out.
+`--build-only` leaves the image on melog at `localhost/krytis:latest`, with no `rb-` tag.
+`--ship-only --image <tag>` copies an image that melog already has, for example to retry a
+failed transfer. `--push` builds with `--push`.
 `--ref <rev>` builds a commit other than `HEAD`.
 
 **Configuration.** `KRYTIS_REMOTE_HOST` (the build host's Rex label or address) is required
@@ -564,9 +569,10 @@ Each design choice exists for a reason:
     frame. The only local error would then be `podman load`'s "payload does not match any
     of the supported image formats". The server-reported ID is what the loaded image is
     checked against, for `--ship-only` too, which before had no ID check at all. After a
-    build, the task also compares it with the ID the build logged: if they differ, another
-    build retagged the host's `localhost/krytis:latest` in between, and the task stops
-    rather than ship the wrong image. The server block's tail goes into a separate log and
+    build, the task also compares it with the ID the build logged. The served tag is the
+    build's own `rb-<sha12>`, so a mismatch now means someone retagged that by hand; the task
+    stops rather than ship the wrong image. Before #1930 it served `localhost/krytis:latest`,
+    and any later build on melog failed the copy this way. The server block's tail goes into a separate log and
     is printed whole after the local errors, so a long forward error can't push it out of
     view.
   - **Each attempt's server block gets a unique label** (`ship <sha> #<pid>.<n>`). A Ctrl-C
@@ -584,8 +590,9 @@ Each design choice exists for a reason:
   - **`set -e` is off inside `ship_attempt`, because it's called from `if`.** Every step
     sets `rc` explicitly, and one unconditional `ship_teardown` runs before `return`. An
     early `return 1` would skip teardown, and the EXIT trap doesn't run between attempts.
-  - After 3 failures the image is still on the host: retry with
-    `mise run remote-build --ship-only --image <tag>`.
+  - After 3 failures the image is still on the host under its `rb-` tag. The task prints the
+    retry: `mise run remote-build --ship-only --image localhost/krytis:rb-<sha12> --tag
+    localhost/krytis:latest`, then `podman untag` the `rb-` tag on both machines.
 
 ## File tasks
 

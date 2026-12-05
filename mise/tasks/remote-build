@@ -5,7 +5,7 @@
 #USAGE flag "--force" help="Forwarded to build: reload into podman even if the image key is unchanged"
 #USAGE flag "--build-only" help="Build and gate on the remote host, but leave the image there"
 #USAGE flag "--ship-only" help="Skip the build; just stream --image from the remote host (e.g. after a failed transfer)"
-#USAGE flag "--image <tag>" default="localhost/krytis:latest" help="Image tag to ship back. build/lint leave the gated image at localhost/krytis:latest"
+#USAGE flag "--image <tag>" default="localhost/krytis:latest" help="Tag the shipped image gets here. With --ship-only, also the tag copied from the remote host"
 #USAGE flag "--tag <tag>" help="Also tag the loaded image here, by ID inside the locked load, e.g. localhost/krytis:gh<issue>"
 
 # Why this exists, and why each step is shaped the way it is:
@@ -119,11 +119,19 @@ SHORT=${SHA:0:12}
 echo "remote-build: building $SHORT on $HOST ($CACHE_FLAG${FORCE:+ $FORCE})"
 
 
-# Runs on the remote host. Positional args: repo, sha, cache flag, force flag.
+# The build is shipped by a tag of its own, set while the build host's lock is
+# still held, so a later build there can't replace it before the copy (#1930).
+# --build-only leaves the image at localhost/krytis:latest and sets no extra
+# tag, which would otherwise keep every such build from being pruned.
+SHIP_TAG=""
+[ -n "$BUILD_ONLY" ] || SHIP_TAG="localhost/krytis:rb-${SHA:0:12}"
+
+# Runs on the remote host. Positional args: repo, sha, cache flag, force flag,
+# the tag to ship the build by (empty for --build-only).
 # shellcheck disable=SC2016 # expanded on the remote host, not here
 REMOTE_BUILD='
 set -euo pipefail
-repo=$(eval echo "$1"); sha=$2; cache=$3; force=$4
+repo=$(eval echo "$1"); sha=$2; cache=$3; force=$4; ship_tag=$5
 state=$HOME/.cache/krytis-remote-build
 wt=$repo.worktrees/remote-build
 mkdir -p "$state"
@@ -163,14 +171,19 @@ fi
 cd "$wt"
 mise trust -q >/dev/null 2>&1 || true
 mise run build $cache $force
-echo "remote-build: image $(podman image inspect --format "{{.Id}}" localhost/krytis:latest)"
+id=$(podman image inspect --format "{{.Id}}" localhost/krytis:latest)
+if [ -n "$ship_tag" ]; then
+    podman tag "$id" "$ship_tag"
+    echo "remote-build: tagged $ship_tag"
+fi
+echo "remote-build: image $id"
 }
 heavy_lock_run build_region
 '
 REMOTE_BUILD="$(cat "${REPO_ROOT}/scripts/heavy-lock-lib.sh")"$'\n'"$REMOTE_BUILD"
 
 created=$(r run -s "$SESSION" --label "build $SHORT" --keep-open --focus=false --json -- \
-    bash -c "$REMOTE_BUILD" remote-build "$REMOTE_REPO" "$SHA" "$CACHE_FLAG" "$FORCE")
+    bash -c "$REMOTE_BUILD" remote-build "$REMOTE_REPO" "$SHA" "$CACHE_FLAG" "$FORCE" "$SHIP_TAG")
 BLOCK=$(jq -er '.block_ids[0]' <<<"$created")
 echo "remote-build: running in Rex session krytis-build on $HOST, block $BLOCK"
 echo "remote-build: watch it with: rex -S $HOST capture -s $SESSION -b $BLOCK --trim | tail"
@@ -238,6 +251,8 @@ while not H.done:
 # down (ship_teardown), so a dropped stream costs one more copy, not the build
 # (#1689). The attempt's state lives in these globals so the EXIT trap can
 # tear down an attempt that Ctrl-C interrupted.
+# What the build host serves: the build's own tag, or --image for --ship-only.
+SERVE_IMAGE="${SHIP_TAG:-$IMAGE}"
 SERVE_BLOCK=""
 SERVE_LABEL=""
 SERVE_PORT=""
@@ -309,6 +324,19 @@ ship_teardown() {
     SERVE_PORT=""
 }
 
+# Drop a tag on the build host. Best effort: it only costs disk there.
+untag_remote() {
+    local out blk
+    out=$(r run -s "$SESSION" --label "untag $1" --focus=false --json -- podman untag "$1" 2>/dev/null) || {
+        echo "remote-build: could not untag $1 on $HOST; run there: podman untag $1" >&2
+        return 0
+    }
+    blk=$(jq -r '.block_ids[0] // empty' <<<"$out")
+    [ -n "$blk" ] || return 0
+    r wait -s "$SESSION" "$blk" --for 1m >/dev/null 2>&1 || true
+    r block close -s "$SESSION" "$blk" >/dev/null 2>&1 || true
+}
+
 cleanup() {
     ship_teardown
     rm -f "$fwd_log" "$attempt_log" "$server_log"
@@ -324,17 +352,17 @@ ship_attempt() {
     local rc=0 served URL=""
     : >"$attempt_log"; : >"$server_log"
     SERVE_LABEL="ship $SHORT #$$.$1"
-    served=$(r run -s "$SESSION" --label "$SERVE_LABEL" --focus=false --json -- python3 -I -c "$SERVE" "$IMAGE" 2>>"$attempt_log") || rc=1
+    served=$(r run -s "$SESSION" --label "$SERVE_LABEL" --focus=false --json -- python3 -I -c "$SERVE" "$SERVE_IMAGE" 2>>"$attempt_log") || rc=1
     [ "$rc" != 0 ] || SERVE_BLOCK=$(jq -er '.block_ids[0]' <<<"$served") || rc=1
     if [ "$rc" != 0 ]; then
         echo "could not start the image server" >>"$attempt_log"
     else
         server_ready || rc=$?
     fi
-    # The build tagged $IMAGE; if the host's tag now names another image,
+    # The build set $SERVE_IMAGE; if the host's tag now names another image,
     # another build retagged it in between and no retry will bring it back.
     if [ "$rc" = 0 ] && [ -n "$BUILT_ID" ] && [ "$SHIP_ID" != "$BUILT_ID" ]; then
-        echo "$IMAGE on $HOST is now $SHIP_ID, not the $BUILT_ID this run built (another build retagged it)" >>"$attempt_log"
+        echo "$SERVE_IMAGE on $HOST is now $SHIP_ID, not the $BUILT_ID this run built (it was retagged)" >>"$attempt_log"
         rc=2
     fi
     if [ "$rc" = 0 ]; then
@@ -360,7 +388,7 @@ ship_attempt() {
         fi
     fi
     if [ "$rc" = 0 ]; then
-        echo "remote-build: streaming $IMAGE from $HOST (attempt $1/3)"
+        echo "remote-build: streaming $SERVE_IMAGE from $HOST (attempt $1/3)"
         # --speed-limit/--speed-time catch a dead stream (under 1 KiB/s for
         # 5 min), not a slow one: podman save's first bytes can take a while.
         if ! curl -fsS --connect-timeout 30 --speed-limit 1024 --speed-time 300 "$URL" 2>>"$attempt_log" |
@@ -396,7 +424,7 @@ done
 
 if [ -z "$SHIP_ONLY" ] && [ -z "$BUILT_ID" ]; then
     echo "remote-build: WARNING: could not read the built image's ID from the build log;" >&2
-    echo "  the copy is still checked against the ID $HOST reports when it serves $IMAGE." >&2
+    echo "  the copy is still checked against the ID $HOST reports when it serves $SERVE_IMAGE." >&2
 fi
 
 loaded=""
@@ -420,16 +448,29 @@ for n in 1 2 3; do
 done
 if [ -z "$loaded" ]; then
     echo "remote-build: image copy failed 3 times; the image is still on $HOST. Retry with:" >&2
-    echo "  mise run remote-build --ship-only --image $IMAGE" >&2
+    if [ "$SERVE_IMAGE" = "$IMAGE" ]; then
+        echo "  mise run remote-build --ship-only --image $IMAGE" >&2
+    else
+        echo "  mise run remote-build --ship-only --image $SERVE_IMAGE --tag $IMAGE" >&2
+        echo "  and afterwards, on $HOST and here: podman untag $SERVE_IMAGE" >&2
+    fi
     exit 1
 fi
 
-LOCAL_ID=$(podman image inspect --format '{{.Id}}' "$IMAGE")
+LOCAL_ID=$(podman image inspect --format '{{.Id}}' "$SERVE_IMAGE")
 if [ "$LOCAL_ID" != "$SHIP_ID" ]; then
     echo "remote-build: image ID mismatch: $HOST served $SHIP_ID, loaded $LOCAL_ID" >&2
     exit 1
 fi
 echo "remote-build: loaded image ID matches what $HOST served"
+if [ "$SERVE_IMAGE" != "$IMAGE" ]; then
+    # Tag by ID, then drop the build's own tag here and on the build host. A
+    # failed untag there only leaves a tag behind (the same store, when the
+    # build host is this machine, has already lost it).
+    podman tag "$LOCAL_ID" "$IMAGE"
+    podman untag "$LOCAL_ID" "$SERVE_IMAGE" 2>/dev/null || true
+    untag_remote "$SERVE_IMAGE"
+fi
 if [ -n "$SHIP_ONLY" ]; then
     echo "remote-build: $IMAGE is $LOCAL_ID (copied from $HOST; no build ran)"
 else
