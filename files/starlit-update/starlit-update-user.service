@@ -10,5 +10,6 @@ Type=oneshot
 ExecCondition=/usr/libexec/starlit-update/check-conditions.sh
 ExecStart=-/usr/bin/mise upgrade --yes
 ExecStart=-/usr/bin/flatpak update --user --noninteractive --assumeyes
+ExecStart=-/usr/bin/flatpak uninstall --user --unused --noninteractive --assumeyes
 Nice=19
 IOSchedulingClass=idle
