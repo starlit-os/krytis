@@ -103,4 +103,4 @@ sources:
 - kind: git_repo
   url: github:noctalia-dev/luciole.git
   track: refs/heads/main
-  ref: 5bc34ea6fa9532b603a89aba64429eddd84999fb
+  ref: v1.0.0-7-g793ec86fee62f35a057785e106a3e7b38516ff5d
