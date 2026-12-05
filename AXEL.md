@@ -42,9 +42,13 @@ together. `flock` takes the lock atomically, and it waits until the lock is free
 polling:
 
 ```shell
-flock /var/tmp/krytis-heavy.lock mise run build --pull
+flock /var/tmp/krytis-heavy.lock sh -c \
+  'mise run build --pull && podman tag localhost/krytis:latest localhost/krytis:gh<issue>'
 flock /var/tmp/krytis-heavy.lock mise run boot-test --image localhost/krytis:gh<issue>
 ```
+
+Tag inside the same locked command as the build. A job waiting for the lock starts as soon as
+your command exits, and it can load over `latest` before a separate `podman tag` runs.
 
 Put `flock /var/tmp/krytis-heavy.lock` in front of the `mise run …` inside a Rex pane's
 `sh -c` too, so root steps queue the same way. If the lock is taken, tell the owner the pane
@@ -53,7 +57,7 @@ is queued, so they don't wait at a PIN prompt that hasn't appeared. `flock -n
 whether yours would queue. The lock is released when its command exits, so a build that
 fails or is killed never leaves it stuck.
 
-The lock only covers jobs started under it. Three gaps remain:
+The lock only covers jobs started under it. Two gaps remain:
 
 - **A job started without the lock,** such as a build the owner started by hand or an older
   thread that doesn't know about the lock. Before you start, check for one:
@@ -69,11 +73,21 @@ The lock only covers jobs started under it. Three gaps remain:
   up. Long-lived VMs that aren't krytis jobs also match `qemu-system`, for example materia's
   `bluefin-pilot-*` guests on melog (`-name bluefin-pilot-…`). They run for days, so count
   them as standing load and don't wait for them.
-- **A VM that outlives its task.** `iso-boot-live` puts QEMU in the background and returns, which
-  releases the lock while the VM is still up. Stop it as soon as your checks are done. The
-  `pgrep -a qemu-system` check above catches one that another thread left running.
-- **`remote-build`.** It takes the lock on the machine you run it from, not on melog where the
-  build runs. Run the checks above on melog first, over Rex.
+- **A VM that outlives its task.** `iso-boot-live` starts QEMU with `-daemonize` and returns,
+  so `flock … mise run iso-boot-live` would release the lock while the VM is still up. Hold
+  the lock until the VM exits by waiting on QEMU's pidfile inside the locked command:
+
+  ```shell
+  flock /var/tmp/krytis-heavy.lock sh -c 'mise run iso-boot-live &&
+    while kill -0 "$(cat /tmp/krytis-qemu-live.sock.pid)" 2>/dev/null; do sleep 5; done'
+  ```
+
+  Run it in its own Rex pane, do your checks from your shell, and stop the VM when you're
+  done (`quit` on the QEMU monitor socket). The loop then ends and the lock is released.
+  The pidfile is `<monitor>.pid`, so use the matching path if you passed `--monitor`.
+
+`remote-build` takes the same `/var/tmp/krytis-heavy.lock` on the build host and holds it
+for the whole build, so it queues behind local heavy jobs there and they queue behind it.
 
 **You can't message another thread's agents.** `send` reaches only agents on your own
 thread. If another thread's job has to pause, or looks stuck, tell the owner. Give them the

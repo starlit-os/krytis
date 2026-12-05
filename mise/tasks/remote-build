@@ -106,8 +106,10 @@ log=$state/$sha.log
 exec > >(tee "$log") 2>&1
 echo "remote-build: log $log"
 
-# One build at a time per host: every build writes localhost/krytis:latest.
-exec 9>"$state/lock"
+# One heavy job at a time per host: every build writes localhost/krytis:latest.
+# The same lock local builds and VM runs take (AXEL.md § Builds and VM runs
+# share the machine with other threads), held until this script exits.
+exec 9>/var/tmp/krytis-heavy.lock
 if ! flock -n 9; then echo "remote-build: another remote build holds the lock; waiting"; flock 9; fi
 # Builds started by hand (not through this task) do not take the lock.
 while pgrep -f "[p]odman build --squash-all|[m]ise/tasks/boot-test|[q]emu-system" >/dev/null; do
