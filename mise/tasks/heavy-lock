@@ -1,0 +1,29 @@
+#!/usr/bin/env bash
+#MISE description="Run a command under the machine-wide heavy-job lock, so builds and VM runs on one machine queue instead of overlapping"
+#USAGE arg "<cmd>" var=#true help="The command to run, e.g. mise run build --pull"
+
+# Every build writes localhost/krytis:latest, and VM tasks use fixed ports and
+# several GB of RAM each, so one heavy job runs per machine at a time
+# (AXEL.md § Builds and VM runs share the machine with other threads).
+#
+#   mise run heavy-lock -- mise run build --pull
+#   mise run heavy-lock -- mise run boot-test --image localhost/krytis:gh<n>
+#
+# How the lock is taken and how a stopped job is waited for:
+# scripts/heavy-lock-lib.sh.
+
+set -uo pipefail
+
+REPO_ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
+# shellcheck source=scripts/heavy-lock-lib.sh
+source "${REPO_ROOT}/scripts/heavy-lock-lib.sh"
+
+if [ $# -gt 0 ] && [ "$1" = "--" ]; then shift; fi
+[ $# -gt 0 ] || { echo "usage: mise run heavy-lock -- <command> [args...]" >&2; exit 2; }
+
+if [ "${KRYTIS_HEAVY_LOCK_HELD:-}" = 1 ]; then
+    exec "$@"
+fi
+
+heavy_lock_take heavy-lock || exit 1
+heavy_lock_run "$@"

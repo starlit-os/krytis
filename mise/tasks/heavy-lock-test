@@ -1,0 +1,220 @@
+#!/usr/bin/env bash
+#MISE description="Test the heavy-job lock (heavy-lock, scripts/heavy-lock-lib.sh) against a lock file in a temp dir"
+
+# Runs mise/tasks/heavy-lock and scripts/heavy-lock-lib.sh on the host with
+# KRYTIS_HEAVY_LOCK pointing into a temp dir, so it never touches the real
+# /var/tmp/krytis-heavy.lock. Checks that a second job queues, nesting doesn't
+# deadlock, exit status and stdin pass through, a stopped job keeps the lock
+# until its whole tree has exited (also past KILL, and for a shell function
+# with its own EXIT trap, as remote-build uses), a daemon left behind doesn't
+# hold the lock, and the heavy-job pgrep pattern. No root, VM or network.
+
+# Conditions passed to check() are single-quoted on purpose: eval expands them.
+# shellcheck disable=SC2016,SC2034
+set -uo pipefail
+
+SRC=$(git rev-parse --show-toplevel)
+HL="$SRC/mise/tasks/heavy-lock"
+LIB="$SRC/scripts/heavy-lock-lib.sh"
+T=$(mktemp -d)
+CLEAN=()
+cleanup() {
+    local p
+    for p in "${CLEAN[@]}"; do kill -KILL "$p" 2>/dev/null; done
+    rm -rf "$T"
+}
+trap cleanup EXIT
+export KRYTIS_HEAVY_LOCK="$T/lock"
+export KRYTIS_HEAVY_LOCK_GRACE=2
+unset KRYTIS_HEAVY_LOCK_HELD
+PASS=0
+FAIL=0
+
+ok() { echo "ok   $1"; PASS=$((PASS + 1)); }
+bad() { echo "FAIL $1"; FAIL=$((FAIL + 1)); }
+check() { if eval "$2"; then ok "$1"; else bad "$1"; fi; }
+locked() { ! flock -n "$KRYTIS_HEAVY_LOCK" true; }
+wait_for() {  # $1: file to appear, within 10 s
+    local _
+    for _ in $(seq 1 100); do [ -e "$1" ] && return 0; sleep 0.1; done
+    return 1
+}
+wait_exit() {  # $1: pid; sets RC; gives up after 30 s
+    local _ state
+    for _ in $(seq 1 300); do
+        # Gone or a zombie: wait collects its status either way.
+        state=$(awk '{print $3}' "/proc/$1/stat" 2>/dev/null) || state=""
+        if [ -z "$state" ] || [ "$state" = Z ]; then wait "$1"; RC=$?; return 0; fi
+        sleep 0.1
+    done
+    RC=timeout
+}
+
+# A second job waits for the first: the first holds the lock until the test
+# has seen the second say it is waiting, so no timing is involved.
+"$HL" -- sh -c "echo start1 >>'$T/order'; touch '$T/q1'; while [ ! -e '$T/q1.go' ]; do sleep 0.1; done; echo end1 >>'$T/order'" &
+q1=$!
+CLEAN+=("$q1")
+wait_for "$T/q1"
+"$HL" -- sh -c "echo start2 >>'$T/order'" 2>"$T/q2.err" &
+q2=$!
+for _ in $(seq 1 100); do grep -q "another heavy job holds" "$T/q2.err" 2>/dev/null && break; sleep 0.1; done
+touch "$T/q1.go"
+wait "$q1"
+wait "$q2"
+check "second job queues behind the first" '[ "$(tr "\n" " " <"$T/order")" = "start1 end1 start2 " ]'
+check "the queued job says it is waiting" 'grep -q "another heavy job holds" "$T/q2.err"'
+
+# Nesting, exit status, stdin.
+timeout 10 "$HL" -- "$HL" -- true
+check "nesting doesn't deadlock" '[ $? = 0 ]'
+"$HL" -- sh -c 'exit 7'
+check "exit status passes through" '[ $? = 7 ]'
+check "stdin passes through" '[ "$(echo hi | "$HL" -- cat)" = hi ]'
+check "the job runs without the lock fd" '! "$HL" -- sh -c "[ -e /proc/\$\$/fd/9 ]"'
+check "the job sees KRYTIS_HEAVY_LOCK_HELD=1" '[ "$("$HL" -- sh -c "echo \$KRYTIS_HEAVY_LOCK_HELD")" = 1 ]'
+
+# TERM: a grandchild with a slow TERM cleanup keeps the lock held.
+rm -f "$T/g"*
+KRYTIS_HEAVY_LOCK_GRACE=10 "$HL" -- sh -c "bash -c 'trap \"sleep 2; echo cleaned >$T/g.done; exit 0\" TERM; touch $T/g.up; while :; do sleep 0.1; done'" 2>/dev/null &
+g=$!
+CLEAN+=("$g")
+wait_for "$T/g.up"
+kill -TERM "$g"
+sleep 1
+check "after TERM the lock is held while the job cleans up" 'locked'
+wait_exit "$g"
+check "TERM exits 143" '[ "$RC" = 143 ]'
+check "the grandchild finished its cleanup" '[ -e "$T/g.done" ]'
+check "the lock is free once the tree has exited" '! locked'
+
+# A child the job starts while it shuts down, which outlives the process that
+# started it, keeps the lock held too. Its parent lives 1 s, five polls, so
+# the test doesn't depend on timing; a parent that exits within one poll
+# isn't covered yet (#1929).
+cat >"$T/late.sh" <<EOF
+trap '(sleep 3; touch $T/l.done) & sleep 1; exit 0' TERM
+touch $T/l.up
+while :; do sleep 0.1; done
+EOF
+KRYTIS_HEAVY_LOCK_GRACE=10 "$HL" -- bash "$T/late.sh" 2>/dev/null &
+l=$!
+CLEAN+=("$l")
+wait_for "$T/l.up"
+kill -TERM "$l"
+sleep 2
+check "a child started during shutdown keeps the lock" 'locked'
+wait_exit "$l"
+check "the lock is released only after that child finished" '[ -e "$T/l.done" ] && ! locked'
+
+# A symlink at the lock path is refused, dangling or not, and nothing is
+# created where it points.
+ln -s "$T/elsewhere" "$T/dangling"
+KRYTIS_HEAVY_LOCK="$T/dangling" "$HL" -- touch "$T/s1.ran" 2>"$T/s1.err"
+RC=$?
+check "a dangling symlink lock path is refused" '[ "$RC" != 0 ] && [ ! -e "$T/s1.ran" ] && [ ! -e "$T/elsewhere" ]'
+: >"$T/target"
+ln -s "$T/target" "$T/link"
+KRYTIS_HEAVY_LOCK="$T/link" "$HL" -- touch "$T/s2.ran" 2>"$T/s2.err"
+RC=$?
+check "a symlink to a file is refused" '[ "$RC" != 0 ] && [ ! -e "$T/s2.ran" ] && grep -q "symlink" "$T/s2.err"'
+KRYTIS_HEAVY_LOCK="$T/fresh" "$HL" -- true
+check "a new lock file is created world-writable" '[ "$(stat -c %a "$T/fresh")" = 666 ]'
+
+# TERM ignored: KILL after the grace period, lock held until then.
+rm -f "$T/i"*
+"$HL" -- sh -c "trap '' TERM; touch $T/i.up; exec sleep 30" 2>"$T/i.err" &
+i=$!
+CLEAN+=("$i")
+wait_for "$T/i.up"
+kill -TERM "$i"
+sleep 1
+check "a job ignoring TERM keeps the lock during the grace period" 'locked'
+wait_exit "$i"
+check "it is KILLed after the grace period" 'grep -q "sending KILL" "$T/i.err" && [ "$RC" = 143 ]'
+check "the lock is free after KILL" '! locked'
+
+# A daemon left behind doesn't hold the lock.
+"$HL" -- sh -c "setsid sleep 30 </dev/null >/dev/null 2>&1 & echo \$! >$T/d.pid"
+CLEAN+=("$(cat "$T/d.pid")")
+check "the daemon is still running" 'kill -0 "$(cat "$T/d.pid")" 2>/dev/null'
+check "a daemon left behind doesn't hold the lock" '! locked'
+
+# remote-build's shape: a shell function with its own EXIT trap under
+# heavy_lock_run in a `set -e` script, stopped with HUP (a closed Rex tab)
+# while a foreground command runs.
+rm -f "$T/f"*
+bash -c "
+    set -euo pipefail
+    source '$LIB'
+    heavy_lock_take test || exit 1
+    region() {
+        trap 'sleep 1; echo torn-down >$T/f.done' EXIT
+        trap 'exit 143' TERM
+        touch $T/f.up
+        sleep 30
+    }
+    heavy_lock_run region
+" 2>/dev/null &
+f=$!
+CLEAN+=("$f")
+wait_for "$T/f.up"
+kill -HUP "$f"
+sleep 0.5
+check "a stopped region keeps the lock through its EXIT trap" 'locked'
+wait_exit "$f"
+check "the region's EXIT trap ran" '[ -e "$T/f.done" ]'
+check "the region exits 129 under set -e" '[ "$RC" = 129 ]'
+check "the lock is free after the region" '! locked'
+
+# A failing step in a function job under set -e stops the job and fails the
+# run, as remote-build's load_region relies on.
+bash -c "
+    set -euo pipefail
+    source '$LIB'
+    heavy_lock_take test 2>/dev/null
+    region() { false; touch $T/e.reached; }
+    heavy_lock_run region
+    touch $T/e.after
+"
+RC=$?
+check "a failing step fails a set -e function job" '[ "$RC" = 1 ] && [ ! -e "$T/e.reached" ] && [ ! -e "$T/e.after" ]'
+
+# A lock that can't be taken stops the job instead of running it unlocked.
+: >"$T/nolock"; chmod 000 "$T/nolock"
+KRYTIS_HEAVY_LOCK="$T/nolock" "$HL" -- touch "$T/u.ran" 2>"$T/u.err"
+RC=$?
+check "a lock that can't be opened stops the job" '[ "$RC" != 0 ] && [ ! -e "$T/u.ran" ]'
+check "and says how to fix it" 'grep -q "chmod 666" "$T/u.err"'
+
+# remote-build refuses to build under heavy-lock, which can deadlock across
+# two machines. It stops before touching rex or the network.
+KRYTIS_HEAVY_LOCK_HELD=1 KRYTIS_REMOTE_HOST=elsewhere bash "$SRC/mise/tasks/remote-build" >/dev/null 2>"$T/rb.err"
+RC=$?
+check "remote-build refuses to build under heavy-lock" '[ "$RC" = 1 ] && grep -q "can deadlock" "$T/rb.err"'
+
+# The heavy-job pattern. Each fake process is a sleep renamed through exec -a,
+# and only its own PID is looked for, since this test is itself a *-test task.
+# shellcheck source=scripts/heavy-lock-lib.sh
+source "$LIB"
+fake() {  # $1: command line to show; sets p to the PID
+    bash -c "exec -a '$1' sleep 30" </dev/null >/dev/null 2>&1 &
+    p=$!
+    CLEAN+=("$p")
+}
+matches() { sleep 0.3; pgrep -f "$HEAVY_JOB_PATTERN" | grep -qx "$1"; }
+fake "qemu-system-x86_64 -name bluefin-pilot-1 -drive file=/var/lib/pilot.raw"
+check "QEMU without krytis doesn't match (#1920)" '! matches "$p"'
+fake "qemu-system-x86_64 -drive file=/var/tmp/krytis-boot-test/disk.raw"
+check "a krytis QEMU matches" 'matches "$p"'
+fake "podman build --squash-all -t localhost/krytis:latest ."
+check "podman build matches" 'matches "$p"'
+fake "/bin/bash $SRC/mise/tasks/boot-test"
+check "a VM task matches" 'matches "$p"'
+bash -c "sleep 30; : '$HEAVY_JOB_PATTERN'" </dev/null >/dev/null 2>&1 &
+p=$!
+CLEAN+=("$p")
+check "a shell holding the pattern doesn't match itself" '! matches "$p"'
+
+echo "heavy-lock-test: $PASS passed, $FAIL failed"
+[ "$FAIL" = 0 ]
