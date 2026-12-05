@@ -514,10 +514,13 @@ Each design choice exists for a reason:
 - **One build at a time, on both ends.** melog serialises on `flock
   /var/tmp/krytis-heavy.lock`, the lock local builds and VM runs take too (`AXEL.md`
   § Builds and VM runs share the machine with other threads). It also waits for jobs that
-  didn't take the lock (`pgrep` for `podman build --squash-all`, `boot-test` or
-  `qemu-system`). The laptop does the same `pgrep` wait before `podman load` retags
-  `localhost/krytis:latest`. The `qemu-system` match also catches long-lived VMs that aren't
-  krytis jobs, such as materia's `bluefin-pilot-*` guests, and then waits forever (#1920).
+  didn't take the lock: a `pgrep` for `podman build --squash-all` and the heavy tasks
+  listed in `AXEL.md`. The laptop does the same `pgrep` wait before `podman load` retags
+  `localhost/krytis:latest`. QEMU counts only with `krytis` on its command line. Every krytis
+  VM task names a krytis disk, socket or work dir, so long-lived VMs that aren't krytis jobs,
+  such as materia's `bluefin-pilot-*` guests, can't stall the wait, or the shared lock held
+  during it (#1920). The lock file is opened read-only, so one created by another user still
+  queues the build instead of failing it.
 - **Disk preflights fail before the build, not after it.** melog needs 25 GB free under
   `$HOME`, and the laptop's rootless podman store needs `KRYTIS_REMOTE_LOCAL_FREE_GB`
   (default 12). The laptop check runs first, so a 20-minute remote build never ends in

@@ -109,11 +109,20 @@ echo "remote-build: log $log"
 # One heavy job at a time per host: every build writes localhost/krytis:latest.
 # The same lock local builds and VM runs take (AXEL.md § Builds and VM runs
 # share the machine with other threads), held until this script exits.
-exec 9>/var/tmp/krytis-heavy.lock
-if ! flock -n 9; then echo "remote-build: another remote build holds the lock; waiting"; flock 9; fi
-# Builds started by hand (not through this task) do not take the lock.
-while pgrep -f "[p]odman build --squash-all|[m]ise/tasks/boot-test|[q]emu-system" >/dev/null; do
-    echo "remote-build: another build or boot-test is running here; waiting 60s"; sleep 60
+# Opened read-only: flock needs no write access, so a lock file another user
+# created (0644) still queues this job instead of failing it. A new one is
+# made world-writable for the same reason.
+lock=/var/tmp/krytis-heavy.lock
+[ -e "$lock" ] || (umask 000; : >>"$lock")
+exec 9<"$lock"
+if ! flock -n 9; then echo "remote-build: another heavy job holds the lock; waiting"; flock 9; fi
+# Heavy jobs started without the lock: the AXEL.md pgrep list, plus podman
+# build. QEMU counts only with "krytis" on its command line (every krytis VM
+# task names a krytis disk, socket or work dir), so long-lived VMs that are not
+# krytis jobs, such as materia bluefin-pilot guests, cannot hold this lock
+# forever (#1920). The brackets keep the pattern from matching this script.
+while pgrep -f "[p]odman build --squash-all|[b]st .*build|[m]ise/tasks/(build|load-image|build-iso|chunkify|generate-disk|boot-test|boot-vm|iso-|[a-z0-9-]+-test)|[q]emu-system.*krytis" >/dev/null; do
+    echo "remote-build: another krytis build or VM job is running here; waiting 60s"; sleep 60
 done
 
 free_gb=$(df -BG --output=avail "$HOME" | tail -n1 | tr -dc 0-9)
@@ -342,8 +351,9 @@ ship_attempt() {
 
 # Loading replaces this machine's $IMAGE tag, which another session's gates or
 # boot-test may be reading by name (docs/skills/mise.md § Standard build workflow).
-while pgrep -f "[p]odman build --squash-all|[m]ise/tasks/boot-test|[q]emu-system" >/dev/null; do
-    echo "remote-build: a build or boot-test is running on this machine; waiting 60s before loading"; sleep 60
+# Same pattern as the remote side (#1920).
+while pgrep -f "[p]odman build --squash-all|[b]st .*build|[m]ise/tasks/(build|load-image|build-iso|chunkify|generate-disk|boot-test|boot-vm|iso-|[a-z0-9-]+-test)|[q]emu-system.*krytis" >/dev/null; do
+    echo "remote-build: a krytis build or VM job is running on this machine; waiting 60s before loading"; sleep 60
 done
 
 if [ -z "$SHIP_ONLY" ] && [ -z "$BUILT_ID" ]; then
