@@ -113,7 +113,7 @@ Then run the verification below. If it passes, do the removal.
 
 ## Verification (no repo changes)
 
-Run this on a krytis machine with a real Umbriel session. Do every clipboard step. Paste into a Wayland-native text field such as ghostty or Zen's address bar.
+Run this on a krytis machine with a real Umbriel session. Do every clipboard step. Paste into a Wayland-native text field where Ctrl+V pastes, such as Zen's address bar. Not a terminal: ghostty pastes with Ctrl+Shift+V.
 
 1. **Baseline the native build.** Click-copy a username, a password and a TOTP code, and
    paste each with Ctrl+V and with middle-click. If native already fails somewhere, the
