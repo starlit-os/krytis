@@ -69,7 +69,7 @@ boot setup** behind a VM test while bootc is asked for a command that does it (#
 | Encryption | Passphrase; TPM hidden by a udev rule (#1276); FIDO2 enrollment planned, not built (`docs/plans/2026-08-06-fido2-installer-enrollment.md`) | Passphrase, FIDO2 at install, TPM opt-in |
 | Account | `krytis-firstboot` on a VT after the restart | GTK app in the session, while the data moves |
 | Disk safety | bootc-installer's disk list; fisherman recipe validation | The service lists disks itself, re-checks name, disk sequence, serial and size before erasing, refuses the live medium, and only root or `wheel` may call it |
-| Tests | `iso-install-test`, `iso-e2e-test`, `luks-install-test`, `tpm-install-test`, `fisherman-wrapper-test`, `verify-iso-payload` (local; no CI workflow runs them) | None yet; the #1823 VM runs are scripts in `/var/tmp/1823` |
+| Tests | `iso-install-test`, `iso-e2e-test`, `luks-install-test`, `tpm-install-test`, `fisherman-wrapper-test`, `verify-iso-payload` (local; no CI workflow runs them) | None yet; the #1823 VM scripts are on the unmerged branch `proto/1823-live-installer` |
 | What Krytis maintains | `live/` (its Containerfile, `build-iso.sh` and `configure-live-krytis.sh` alone are 1,172 lines), `fisherman-cleanup.bst`, the ISO tasks; installer and backend are upstream releases (`installer-bundle-update`) | A port of Dakota's `files/live-iso/` + `elements/iso/` with Krytis patches (zram deps, greetd, masks, account app, sealed finish, encryption, GDBus instead of dbus-python), the signed live UKI, and new tests |
 | Upstream direction | Dakota no longer builds its ISOs with it (projectbluefin/dakota-iso#493) | Dakota's production path, nightly |
 
