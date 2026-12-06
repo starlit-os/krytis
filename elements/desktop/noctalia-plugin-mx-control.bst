@@ -47,7 +47,7 @@ sources:
 - kind: git_repo
   url: github:noctalia-dev/community-plugins.git
   track: refs/heads/main
-  ref: 875b56073155f2c858d394210228cffca855f744
+  ref: 84c7acce6d8fab4bd426fbe1f673db054646b16d
 - kind: patch
   path: patches/noctalia-plugin-mx-control/accept-pro-device-names.patch
 - kind: patch
