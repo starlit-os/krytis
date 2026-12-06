@@ -1,0 +1,530 @@
+diff -ruN -x '*.step*' -x __pycache__ -x krytis projectbluefin-dakota-3ca251c//files/live-iso/build.py /var/tmp/1823/live-iso/build.py
+--- projectbluefin-dakota-3ca251c//files/live-iso/build.py	2026-12-05 18:57:06.000000000 +0100
++++ /var/tmp/1823/live-iso/build.py	2026-12-05 22:17:44.483416644 +0100
+@@ -58,6 +58,12 @@
+     "uupd.timer", "bootc-fetch-apply-updates.timer", "boot.automount",
+     "efi.automount", "systemd-boot-random-seed.service",
+     "systemd-boot-update.service",
++    # Krytis (#1823)
++    "krytis-firstboot.service", "krytis-secure-boot-update.service",
++    "krytis-swapfile-init.service", "secure-boot-enroll.service",
++    "krytis-fisherman-cleanup.service", "krytis-fisherman-scratch-cleanup.service",
++    "systemd-homed-firstboot.service", "systemd-cryptenroll-firstboot.service",
++    "starlit-update.timer", "podman-auto-update.timer",
+ ]
+ # Firmware that boots the ESP from an optical disc can fail when it is larger
+ # than 256 MiB (GNOME OS holds its ISO to 240 MiB for the same reason).
+@@ -69,6 +75,10 @@
+     "/etc", "/var", "/usr/lib/modules/*/vmlinuz",
+     "/usr/lib/modules/*/initramfs.img",
+     "/usr/lib/modules/*/kernel/drivers/block/zram/zram.ko*",
++    # Krytis (#1823): CachyOS builds zram's compressors as modules.
++    "/usr/lib/modules/*/kernel/lib/lz4/lz4hc_compress.ko*",
++    "/usr/lib/modules/*/kernel/lib/842/842_compress.ko*",
++    "/usr/lib/modules/*/kernel/lib/842/842_decompress.ko*",
+     "/usr/lib/systemd/boot/efi/systemd-boot*.efi*", "/usr/lib/bootc/kargs.d",
+     "/usr/lib/os-release",
+ ]
+@@ -118,19 +128,51 @@
+     return found.group(1)
+ 
+ 
+-def origin_file(reference: str, boot_digest: str, manifest: str) -> str:
++def origin_file(reference: str, boot_digest: str, manifest: str, boot_type: str = "bls") -> str:
+     """The deployment's .origin file, as bootc writes it."""
+     return (
+         "[origin]\n"
+         f"container-image-reference = ostree-unverified-image:docker://{reference}\n"
+         "\n[boot]\n"
+-        "boot_type = bls\n"
++        f"boot_type = {boot_type}\n"
+         f"digest = {boot_digest}\n"
+         "\n[image]\n"
+         f"manifest_digest = {manifest}\n"
+     )
+ 
+ 
++def pe_sections(data: bytes) -> dict[str, bytes]:
++    """The sections of a PE file such as a UKI, by name."""
++    header = int.from_bytes(data[0x3C:0x40], "little")
++    count = int.from_bytes(data[header + 6:header + 8], "little")
++    optional = int.from_bytes(data[header + 20:header + 22], "little")
++    table = header + 24 + optional
++    sections = {}
++    for index in range(count):
++        entry = data[table + 40 * index:table + 40 * index + 40]
++        name = entry[:8].rstrip(b"\0").decode()
++        virtual, raw, pointer = (int.from_bytes(entry[o:o + 4], "little") for o in (8, 16, 20))
++        sections[name] = data[pointer:pointer + min(virtual, raw)]
++    return sections
++
++
++def sealed_uki(dump: Path) -> tuple[str, str] | None:
++    """Krytis (#1823 step 6): the signed UKI a sealed image carries in
++    /boot/EFI/Linux, as (path, object), or None for an unsealed image."""
++    found = []
++    with dump.open("rb") as handle:
++        for line in handle:
++            fields = line.rstrip(b"\n").split(b" ")
++            if len(fields) < 11 or not re.fullmatch(rb"/boot/EFI/Linux/[^/]+\.efi", fields[0]):
++                continue
++            if fields[8] in (b"", b"-") or not stat.S_ISREG(int(fields[2].lstrip(b"@"), 8)):
++                raise BuildFailed(f"{fields[0].decode()} is not an external regular file")
++            found.append((fields[0].decode(), fields[8].decode()))
++    if len(found) > 1:
++        raise BuildFailed(f"more than one UKI in /boot/EFI/Linux: {found}")
++    return found[0] if found else None
++
++
+ def kernel_arguments(directory: Path, architecture: str) -> list[str]:
+     """The kernel arguments the image asks for in /usr/lib/bootc/kargs.d."""
+     arguments: list[str] = []
+@@ -302,6 +344,11 @@
+         rewrite(path, lambda text, entry=entry: text if re.search(r"^live:", text, re.MULTILINE)
+                 else text + entry + "\n")
+     rewrite(etc / "group", lambda text: with_wheel_member(text, "live"))
++    # Krytis (#1823): greetd, not GDM. initial_session runs once per boot.
++    greetd = etc / "greetd/config.toml"
++    if greetd.exists():
++        rewrite(greetd, lambda text: text if "[initial_session]" in text else
++                text + '\n[initial_session]\ncommand = "start-umbriel"\nuser = "live"\n')
+     gdm = etc / "gdm/custom.conf"
+     gdm.parent.mkdir(parents=True, exist_ok=True)
+     if not gdm.exists():
+@@ -375,8 +422,22 @@
+     shutil.move(extracted / "etc", deploy / "etc")
+     shutil.move(extracted / "var", var)
+     (deploy / "var").symlink_to("../../os/default/var")
+-    (deploy / f"{image_id}.origin").write_text(
+-        origin_file(reference, sha256_of(vmlinuz, initrd), manifest))
++    uki = sealed_uki(dump)
++    if uki:
++        # The installer copies this object to the ESP as the deployment's UKI.
++        # Its command line must name the boot image, or it cannot boot the seed.
++        sections = pe_sections((repository / "objects" / uki[1]).read_bytes())
++        cmdline = sections[".cmdline"].decode()
++        if f"composefs.digest=v1-sha512-12:{image_id}" not in cmdline.split():
++            raise BuildFailed(f"{uki[0]} names another composefs image: {cmdline}")
++        boot_digest = hashlib.sha256(sections[".linux"] + sections[".initrd"]).hexdigest()
++        (root / "dakota-sealed-uki").write_text(uki[1] + "\n")
++        print(f"sealed: {uki[0]} (object {uki[1]})")
++        (deploy / f"{image_id}.origin").write_text(
++            origin_file(reference, boot_digest, manifest, "uki"))
++    else:
++        (deploy / f"{image_id}.origin").write_text(
++            origin_file(reference, sha256_of(vmlinuz, initrd), manifest))
+     repository.chmod(0o700)
+     make_readable(deploy / "etc", var)
+ 
+@@ -433,6 +494,10 @@
+     shutil.copy(TOOLS / "initrd/sprout", hook / "usr/lib/dakota-live")
+     for module in sorted((kernel / "kernel/drivers/block/zram").glob("zram.ko*")):
+         shutil.copy(module, hook / "usr/lib/dakota-live")
++    # Krytis (#1823): zram's dependencies, loaded first by sprout.
++    for pattern in ("kernel/lib/lz4/lz4hc_compress.ko*", "kernel/lib/842/842_*compress.ko*"):
++        for module in sorted(kernel.glob(pattern)):
++            shutil.copy(module, hook / "usr/lib/dakota-live" / ("dep-" + module.name))
+     for unit in sorted((TOOLS / "initrd").glob("*.service")):
+         shutil.copy(unit, units)
+     (wants / "dakota-live-sprout.service").symlink_to("../dakota-live-sprout.service")
+diff -ruN -x '*.step*' -x __pycache__ -x krytis projectbluefin-dakota-3ca251c//files/live-iso/check-seed.py /var/tmp/1823/live-iso/check-seed.py
+--- projectbluefin-dakota-3ca251c//files/live-iso/check-seed.py	2026-12-05 18:57:06.000000000 +0100
++++ /var/tmp/1823/live-iso/check-seed.py	2026-12-05 20:33:26.643671086 +0100
+@@ -11,6 +11,7 @@
+ """
+ from __future__ import annotations
+ 
++import os
+ import subprocess
+ import sys
+ 
+@@ -51,7 +52,10 @@
+     problem = unused_problem(fields)
+     if problem:
+         print(problem, file=sys.stderr)
+-        return 1
++        # Krytis prototype (#1823): btrfs-progs 7.1 lacks Dakota's 7.3 --shrink
++        # patch, so the unused space is expected. Warn instead of failing.
++        if os.environ.get("SEED_UNUSED_WARN_ONLY") != "1":
++            return 1
+     print(f"seed: {fields['total_bytes']} bytes, {fields['bytes_used']} used")
+     return 0
+ 
+diff -ruN -x '*.step*' -x __pycache__ -x krytis projectbluefin-dakota-3ca251c//files/live-iso/initrd/sprout /var/tmp/1823/live-iso/initrd/sprout
+--- projectbluefin-dakota-3ca251c//files/live-iso/initrd/sprout	2026-12-05 18:57:06.000000000 +0100
++++ /var/tmp/1823/live-iso/initrd/sprout	2026-12-05 20:46:54.259094794 +0100
+@@ -3,7 +3,13 @@
+ # session can write, which is also what lets the installer move the running
+ # filesystem onto the target disk later.
+ set -eu
+-[ -e /sys/block/zram0 ] || insmod /usr/lib/dakota-live/zram.ko.zst
++if [ ! -e /sys/block/zram0 ]; then
++    # Krytis (#1823): zram's compressor modules first.
++    for dep in /usr/lib/dakota-live/dep-*.ko*; do
++        [ -e "$dep" ] && { insmod "$dep" || true; }
++    done
++    insmod /usr/lib/dakota-live/zram.ko.zst
++fi
+ # Half of memory; zram only uses what is written, compressed.
+ while read -r key value _; do
+     if [ "$key" = MemTotal: ]; then kb=$((value / 2)); fi
+diff -ruN -x '*.step*' -x __pycache__ -x krytis projectbluefin-dakota-3ca251c//files/live-iso/installer/daemon.py /var/tmp/1823/live-iso/installer/daemon.py
+--- projectbluefin-dakota-3ca251c//files/live-iso/installer/daemon.py	2026-12-05 18:57:06.000000000 +0100
++++ /var/tmp/1823/live-iso/installer/daemon.py	2026-12-05 22:57:59.451691776 +0100
+@@ -22,6 +22,7 @@
+ import pwd
+ import re
+ import secrets
++import shutil
+ import struct
+ import subprocess
+ import sys
+@@ -101,6 +102,23 @@
+     return subprocess.run(args, capture_output=True, text=True, **kwargs)
+ 
+ 
++
++SEALED_MARKER = 'dakota-sealed-uki'  # in the seed's top directory (build.py)
++
++
++def sealed_marker(target):
++    """The UKI's composefs object if the image is sealed, else None."""
++    os.makedirs(f'{WORK}/fs', exist_ok=True)
++    run('mount', '-o', 'ro', target, f'{WORK}/fs')
++    try:
++        with open(f'{WORK}/fs/{SEALED_MARKER}') as f:
++            return f.read().strip()
++    except FileNotFoundError:
++        return None
++    finally:
++        quiet('umount', f'{WORK}/fs')
++
++
+ def os_release():
+     out = {}
+     with open('/usr/lib/os-release') as f:
+@@ -206,6 +224,15 @@
+     return disks.describe(disks.lsblk(), devices_in_use(), disks.candidates())
+ 
+ 
++
++def fido2_devices():
++    """The FIDO2 security keys plugged in, as systemd-cryptenroll lists them."""
++    r = quiet('systemd-cryptenroll', '--fido2-device=list')
++    if r.returncode != 0:
++        return []
++    return [l.split()[0] for l in r.stdout.splitlines()[1:] if l.startswith('/dev/')]
++
++
+ def new_recovery_key():
+     # The alphabet systemd uses for recovery keys (modhex): the same keys
+     # on every keyboard layout.
+@@ -215,6 +242,18 @@
+ 
+ 
+ def strip_autologin():
++    # Krytis (#1823): greetd's live autologin is its [initial_session].
++    greetd = '/etc/greetd/config.toml'
++    if os.path.exists(greetd):
++        out, skip = [], False
++        with open(greetd) as f:
++            for line in f:
++                if line.startswith('['):
++                    skip = line.strip() == '[initial_session]'
++                if not skip:
++                    out.append(line)
++        with open(greetd, 'w') as f:
++            f.writelines(out)
+     conf = '/etc/gdm/custom.conf'
+     if not os.path.exists(conf):
+         return
+@@ -381,9 +420,12 @@
+     @dbus.service.method(BUS, in_signature='', out_signature='s',
+                          sender_keyword='sender')
+     def GetEncryptionBlocker(self, sender=None):
+-        """Why the disk cannot be encrypted on this computer, or ''."""
++        """Why the disk cannot be encrypted on this computer, or ''.
++
++        Krytis: nothing; a passphrase always works.
++        """
+         self._authorize(sender)
+-        return '' if has_tpm2() else NO_TPM
++        return ''
+ 
+     @dbus.service.method(BUS, in_signature='', out_signature='a(sssstbs)',
+                          sender_keyword='sender')
+@@ -428,8 +470,18 @@
+             if self._state != 'idle':
+                 raise Refused('An installation is already running.')
+             encrypt = bool(options.get('encrypt', True))
+-            if encrypt and not has_tpm2():
++            # Krytis (#1823 step 7): the passphrase is the key; FIDO2 and the
++            # TPM are extra ways in.
++            self._passphrase = str(options.get('passphrase', ''))
++            self._fido2 = bool(options.get('fido2', bool(fido2_devices())))
++            self._fido2_pin = str(options.get('fido2-pin', ''))
++            self._tpm2 = bool(options.get('tpm2', False))
++            if encrypt and len(self._passphrase) < 8:
++                raise Refused('Choose a passphrase of at least 8 characters.')
++            if encrypt and self._tpm2 and not has_tpm2():
+                 raise Refused(NO_TPM)
++            if encrypt and self._fido2 and not fido2_devices():
++                raise Refused('Plug in your security key, or turn off security key unlock.')
+             try:
+                 disk = disks.choose(installable_disks(), str(device),
+                                     str(ident))
+@@ -440,7 +492,7 @@
+                        and os.path.exists(CERT))
+             self._state = 'preparing'
+             self._message = ''
+-            self._key = new_recovery_key() if encrypt else ''
++            self._key = ''  # Krytis: no generated recovery key
+             self._mok_queued = want_sb and not key_enrolled()
+             self._save()
+         log(f'installing on {disk.name} ({disk.model}, {disk.size} bytes), '
+@@ -551,45 +603,149 @@
+         with open(f'{WORK}/repart.d/10-esp.conf', 'w') as f:
+             f.write('[Partition]\nType=esp\nFormat=vfat\nSizeMinBytes=2G\n'
+                     f'SizeMaxBytes=2G\nCopyFiles={live_esp()}:/\n')
++        tpm2 = encrypt and getattr(self, '_tpm2', False)
++        fido2 = encrypt and getattr(self, '_fido2', False)
+         with open(f'{WORK}/repart.d/50-root.conf', 'w') as f:
+-            f.write(disks.root_partition(encrypt))
++            f.write(disks.root_partition(encrypt, tpm2))
+         repart = ['systemd-repart', '--dry-run=no', '--empty=force',
+                   f'--definitions={WORK}/repart.d', '--no-pager']
+-        if encrypt:
+-            # With Secure Boot off the policy would change when it is turned
+-            # on, so bind to no PCR now and let the reseal unit bind to PCR 7
+-            # later.
+-            pcrs = '7' if secure_boot_enabled() else ''
+-            keyfile = f'{WORK}/key'
+-            fd = os.open(keyfile, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+-            try:
+-                os.write(fd, self._key.encode())
+-                os.close(fd)
++        if not encrypt:
++            run(*repart, disk)
++            run('udevadm', 'settle')
++            esp, root = self._partitions(disk)
++            return esp, root, root
++        keyfile = f'{WORK}/key'
++        fd = os.open(keyfile, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
++        try:
++            # Exactly the passphrase: no newline, or typing it would not match.
++            os.write(fd, self._passphrase.encode())
++            os.close(fd)
++            if tpm2:
++                # With Secure Boot off the policy would change when it is
++                # turned on, so bind to no PCR now and let the reseal unit
++                # bind to PCR 7 later.
++                pcrs = '7' if secure_boot_enabled() else ''
+                 run(*repart, f'--key-file={keyfile}', '--tpm2-device=auto',
+                     f'--tpm2-pcrs={pcrs}', disk)
+-            finally:
++            else:
++                run(*repart, f'--key-file={keyfile}', disk)
++            run('udevadm', 'settle')
++            esp, root = self._partitions(disk)
++            if fido2:
++                self._progress('Touch your security key', 0.08)
++                self._enroll_fido2(root, keyfile)
++            self._progress('Unlocking the new disk', 0.12)
++            run('/usr/lib/systemd/systemd-cryptsetup', 'attach', MAPPING, root,
++                keyfile, 'headless=1')
++        finally:
++            if os.path.exists(keyfile):
+                 os.unlink(keyfile)
+-        else:
+-            run(*repart, disk)
+-        run('udevadm', 'settle')
++        return esp, root, f'/dev/mapper/{MAPPING}'
++
++    def _partitions(self, disk):
++        """The ESP and root partition repart made, with grow-at-boot cleared."""
+         parts = run('lsblk', '-ln', '-o', 'PATH', disk).split()[1:]
+         if len(parts) != 2:
+             raise RuntimeError(f'expected two partitions on {disk}, '
+                                f'found {len(parts)}')
+-        esp, root = parts
+         # systemd-repart flags a root partition to be grown at boot, also
+         # with GrowFileSystem=no. The filesystem fills it already, and on
+         # an unencrypted root systemd-growfs-root.service would fail on
+         # every boot: / is the composefs image, which cannot be grown.
+         run('sfdisk', '--part-attrs', disk, '2', '')
+         run('udevadm', 'settle')
+-        if not encrypt:
+-            return esp, root, root
++        return parts
+ 
+-        self._progress('Unlocking the new disk with the security chip', 0.12)
+-        run('/usr/bin/systemd-cryptsetup', 'attach', MAPPING, root, '-',
+-            'tpm2-device=auto,headless=1')
+-        return esp, root, f'/dev/mapper/{MAPPING}'
++    def _enroll_fido2(self, root, keyfile):
++        """Krytis (#1823 step 7): add a FIDO2 token to the root's LUKS header.
++
++        The PIN, if the key has one, goes to systemd-cryptenroll as the
++        cryptenroll.fido2-pin credential, never on the command line
++        (docs/plans/2026-08-06-fido2-installer-enrollment.md). The initrd's
++        krytis-fido2-root-unlock tries the token before the passphrase.
++        """
++        pin = getattr(self, '_fido2_pin', '')
++        creds = f'{WORK}/creds'
++        os.makedirs(creds, mode=0o700, exist_ok=True)
++        env = dict(os.environ)
++        try:
++            if pin:
++                fd = os.open(f'{creds}/cryptenroll.fido2-pin',
++                             os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o400)
++                os.write(fd, pin.encode())
++                os.close(fd)
++                env['CREDENTIALS_DIRECTORY'] = creds
++            run('systemd-cryptenroll', f'--unlock-key-file={keyfile}',
++                '--fido2-device=auto',
++                f'--fido2-with-client-pin={"yes" if pin else "no"}',
++                '--fido2-with-user-presence=yes', root, env=env)
++        finally:
++            for name in os.listdir(creds):
++                os.unlink(f'{creds}/{name}')
++
++    def _finish_sealed(self, e, esp, target, digest, entry, rel, os_id, version):
++        """Krytis (#1823 step 6): the ESP of a sealed install.
++
++        What bootc install --bootloader systemd writes for a UKI image
++        (bootc 1.17 setup_composefs_uki_boot): the UKI as
++        EFI/Linux/bootc/bootc_composefs-<id>.efi, a "uki" entry, systemd-boot
++        and the install-time loader.conf and Secure Boot keys. Then the shim
++        chain and MOK request that krytis-fisherman's wrapper adds
++        (live/src/krytis/secure-boot/krytis-post-install-secure-boot.sh).
++        """
++        image_id = digest.split(':', 1)[1]
++        name = f'bootc_composefs-{image_id}.efi'
++        run('mount', target, f'{WORK}/fs')
++        try:
++            uki = open(f'{WORK}/fs/{SEALED_MARKER}').read().strip()
++            os.makedirs(f'{e}/EFI/Linux/bootc', exist_ok=True)
++            shutil.copyfile(f'{WORK}/fs/composefs/objects/{uki}',
++                            f'{e}/EFI/Linux/bootc/{name}.tmp')
++            os.sync()
++            os.rename(f'{e}/EFI/Linux/bootc/{name}.tmp', f'{e}/EFI/Linux/bootc/{name}')
++            os.unlink(f'{WORK}/fs/{SEALED_MARKER}')
++        finally:
++            quiet('umount', f'{WORK}/fs')
++        # The live kernel and initramfs: the UKI carries its own.
++        for d in os.listdir(f'{e}/EFI/Linux'):
++            if d.startswith('bootc_composefs-'):
++                shutil.rmtree(f'{e}/EFI/Linux/{d}')
++        with open(entry, 'w') as f:
++            f.write(f'title {rel.get("PRETTY_NAME", rel.get("NAME", "Linux"))}\n'
++                    f'version {version}\n'
++                    f'uki /EFI/Linux/bootc/{name}\n'
++                    f'sort-key bootc-{os_id.replace("_", "-")}-0\n')
++        loader = '/usr/lib/systemd/boot/efi/systemd-bootx64.efi'
++        os.makedirs(f'{e}/EFI/systemd', exist_ok=True)
++        shutil.copyfile(loader, f'{e}/EFI/systemd/systemd-bootx64.efi')
++        shutil.copyfile(loader, f'{e}/EFI/BOOT/BOOTX64.EFI')
++        conf = '/usr/lib/bootc/install/systemd-boot/loader.conf'
++        if os.path.exists(conf):
++            shutil.copyfile(conf, f'{e}/loader/loader.conf')
++        keys = '/usr/lib/bootc/install/secureboot-keys'
++        if os.path.isdir(keys):
++            shutil.copytree(keys, f'{e}/loader/keys', dirs_exist_ok=True)
++        os.sync()
++        # The shim chain, the firmware entry and the MOK request. A failure
++        # here leaves a system that boots with Secure Boot off.
++        disk = '/dev/' + run('lsblk', '-dno', 'PKNAME', esp).strip()
++        part = run('lsblk', '-dno', 'PARTN', esp).strip()
++        try:
++            run('krytis-secure-boot', 'update', '--esp', e,
++                '--loader', f'{e}/EFI/systemd/systemd-bootx64.efi',
++                '--disk', disk, '--part', part, '--boot-next')
++            word = run('krytis-secure-boot', 'enroll', '--if-needed', '--esp', e).strip()
++            log(f'krytis-secure-boot enroll: {word}')
++            if word in ('queued', 'pending'):
++                status = json.loads(run('krytis-secure-boot', 'status', '--json', '--esp', e))
++                self._message = ('On the next start, choose "Enroll MOK" and type the '
++                                 f'password: {status.get("mok_password", "")}')
++        except Exception as error:  # the install itself is complete
++            log(f'krytis-secure-boot: {error}')
++            self._message = ("Secure Boot setup didn't finish. Turn Secure Boot off "
++                             'before restarting, and run "sudo krytis-secure-boot update '
++                             '&& sudo krytis-secure-boot enroll" once started.')
++        os.sync()
+ 
+     def _move(self, esp, root, target, want_sb):
+         self._progress('Moving this session to your disk', 0.15)
+@@ -659,8 +815,11 @@
+         digest = digest.split('=', 1)[1].lstrip('?')
+         kargs = [a for a in cmdline
+                  if not a.startswith(('initrd=', 'systemd.mask=', 'root=',
+-                                      'rootfstype=', 'rootflags=',
++                                      'rootfstype=',
+                                       'composefs.digest=', 'BOOT_IMAGE='))
++                 # Krytis (#1823): keep rootflags=compress (#1719); the live
++                 # entry's systemd.firstboot=no and serial consoles stay live-only.
++                 and not a.startswith(('systemd.firstboot=', 'console='))
+                  and a not in ('dakota.live', 'ro', 'rw')]
+         kargs.insert(0, 'rw')
+         kargs.append(f'composefs.digest={digest}')
+@@ -679,13 +838,18 @@
+             os_id = rel.get('ID', 'bluefin').replace('-', '_')
+             version = rel.get('VERSION_ID', '0')
+             entry = f'{e}/loader/entries/bootc_{os_id}-{version}-0.conf'
+-            with open(entry, 'w') as f:
+-                f.write(f'title {rel.get("NAME", "Bluefin")}\n'
+-                        f'version {version}\n'
+-                        f'linux /EFI/Linux/{bootdir}/vmlinuz\n'
+-                        f'initrd /EFI/Linux/{bootdir}/initrd\n'
+-                        f'options {" ".join(kargs)}\n'
+-                        f'sort-key bootc-{os_id.replace("_", "-")}-0\n')
++            if sealed_marker(target):
++                # Krytis (#1823 step 6): boot the image's signed UKI, as
++                # bootc install does for a sealed image.
++                self._finish_sealed(e, esp, target, digest, entry, rel, os_id, version)
++            else:
++              with open(entry, 'w') as f:
++                  f.write(f'title {rel.get("NAME", "Bluefin")}\n'
++                          f'version {version}\n'
++                          f'linux /EFI/Linux/{bootdir}/vmlinuz\n'
++                          f'initrd /EFI/Linux/{bootdir}/initrd\n'
++                          f'options {" ".join(kargs)}\n'
++                          f'sort-key bootc-{os_id.replace("_", "-")}-0\n')
+         finally:
+             quiet('umount', f'{WORK}/esp')
+ 
+@@ -696,7 +860,7 @@
+         # making the install any less complete.
+         open(CLEANUP_MARKER, 'w').close()
+         strip_autologin()
+-        if target != root and not secure_boot_enabled():
++        if target != root and getattr(self, '_tpm2', False) and not secure_boot_enabled():
+             partuuid = run('lsblk', '-dno', 'PARTUUID', root).strip()
+             open('/etc/dakota-tpm-reseal-pending', 'w').close()
+             enable_unit('dakota-tpm-reseal.service',
+diff -ruN -x '*.step*' -x __pycache__ -x krytis projectbluefin-dakota-3ca251c//files/live-iso/installer/disks.py /var/tmp/1823/live-iso/installer/disks.py
+--- projectbluefin-dakota-3ca251c//files/live-iso/installer/disks.py	2026-12-05 18:57:06.000000000 +0100
++++ /var/tmp/1823/live-iso/installer/disks.py	2026-12-05 22:57:59.450974300 +0100
+@@ -20,15 +20,17 @@
+ REPART = "/usr/bin/systemd-repart"
+ 
+ 
+-def root_partition(encrypt: bool) -> str:
++def root_partition(encrypt: bool, tpm2: bool = False) -> str:
+     """The systemd-repart definition of the root partition.
+ 
+-    Encrypted, it opens with the recovery key (the key file) and with the
+-    TPM. Either way the initramfs finds it by its partition type, so the
+-    loader entry names no root device.
++    Encrypted, it opens with the passphrase (the key file), and with the TPM
++    when asked for. Either way the initramfs finds it by its partition type,
++    so the loader entry names no root device.
+     """
+     definition = "[Partition]\nType=root\nLabel=root\nFormat=btrfs\n"
+-    return definition + ("Encrypt=key-file+tpm2\n" if encrypt else "")
++    if not encrypt:
++        return definition
++    return definition + ("Encrypt=key-file+tpm2\n" if tpm2 else "Encrypt=key-file\n")
+ 
+ 
+ class Refused(Exception):

@@ -1,0 +1,7 @@
+[Desktop Entry]
+Name=Create Krytis account
+Comment=Create the account you log in with once Krytis is installed
+Exec=/var/opt/dakota-installer/account-setup.py
+Terminal=false
+Type=Application
+Icon=system-users

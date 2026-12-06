@@ -1,0 +1,12 @@
+// #1823 step 5 prototype: the live user may run the account helper without a
+// password, as Dakota's installer daemon trusts wheel in the active session. Not
+// limited to the active or a "local" session: polkit reported neither for the
+// live user here, and the live user has passwordless root anyway.
+// cleanup.py removes this file on the installed system's first boot.
+polkit.addRule(function(action, subject) {
+    if (subject.user == "live" &&
+        action.id == "org.freedesktop.policykit.exec" &&
+        action.lookup("program") == "/var/opt/dakota-installer/krytis-account-finish") {
+        return polkit.Result.YES;
+    }
+});

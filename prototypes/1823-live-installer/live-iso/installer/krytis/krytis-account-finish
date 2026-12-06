@@ -1,0 +1,31 @@
+#!/usr/bin/bash
+# krytis-account-finish USERNAME FULL_NAME   (password on stdin)
+#
+# Root half of the #1823 step 5 prototype, run by account-setup.py via pkexec.
+# Creates the first account with krytis-firstboot's own homectl settings
+# (files/systemd-firstboot/firstboot-wizard.sh), marks first boot done so the
+# installed system doesn't prompt for a user again, and drops the live
+# session's greetd autologin so the installed system shows the greeter.
+set -euo pipefail
+user="$1" name="$2"
+IFS= read -r password
+
+# --disk-size=35% is of the free space at creation, so this has to run once
+# the target disk is part of the filesystem, not while it is only zram + seed.
+NEWPASSWORD="${password}" homectl create "${user}" \
+    --real-name="${name}" \
+    --member-of=wheel \
+    --auto-resize-mode=off --rebalance-weight=off --disk-size=35% \
+    --luks-offline-discard=no \
+    --enforce-password-policy=no
+
+mkdir -p /var/lib/krytis
+: > /var/lib/krytis/firstboot-done
+
+conf=/etc/greetd/config.toml
+if [[ -f "${conf}" ]]; then
+    # Everything from [initial_session] to the next section header.
+    awk '/^\[initial_session\]/{skip=1; next} /^\[/{skip=0} !skip' "${conf}" > "${conf}.new"
+    mv "${conf}.new" "${conf}"
+fi
+echo "created ${user}"

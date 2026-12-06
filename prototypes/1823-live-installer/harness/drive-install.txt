@@ -1,0 +1,58 @@
+mkdir -p /tmp/stub/dbus/mainloop; cat > /tmp/stub/dbus/__init__.py <<'PYEOF'
+# Stand-in for dbus-python, enough to import Dakota's daemon.py (#1823 prototype).
+class DBusException(Exception):
+    pass
+class SystemBus:
+    pass
+PYEOF
+cat > /tmp/stub/dbus/service.py <<'PYEOF'
+class Object:
+    def __init__(self, *args, **kwargs):
+        pass
+def method(*args, **kwargs):
+    return lambda f: f
+def signal(*args, **kwargs):
+    return lambda f: f
+class BusName:
+    def __init__(self, *args, **kwargs):
+        pass
+PYEOF
+: > /tmp/stub/dbus/mainloop/__init__.py
+cat > /tmp/stub/dbus/mainloop/glib.py <<'PYEOF'
+def DBusGMainLoop(**kwargs):
+    pass
+def threads_init():
+    pass
+PYEOF
+cat > /tmp/drive.py <<'PYEOF'
+# Run Dakota's unencrypted install directly, without D-Bus (#1823 step 4).
+import sys, time, traceback
+sys.path[:0] = ["/tmp/stub", "/var/opt/dakota-installer"]
+import daemon
+inst = daemon.Installer.__new__(daemon.Installer)
+inst._lock = None
+inst._state, inst._step, inst._fraction = "preparing", "", 0.0
+inst._key, inst._mok_queued, inst._message = "", False, ""
+def progress(step, fraction):
+    print(f"{time.strftime('%H:%M:%S')} {fraction:5.2f} {step}", flush=True)
+inst._progress = progress
+inst.InstallationFinished = lambda: None
+inst.InstallationFailed = lambda *a: None
+disk = sys.argv[1]
+import os
+enc = os.environ.get("ENC") == "1"
+inst._passphrase = os.environ.get("PASS", "")
+inst._fido2 = os.environ.get("FIDO2") == "1"
+inst._fido2_pin = os.environ.get("PIN", "")
+inst._tpm2 = os.environ.get("TPM2") == "1"
+try:
+    esp, root, target = inst._prepare(disk, enc)
+    print("prepared:", esp, root, target, flush=True)
+    inst._move(esp, root, target, False)
+    print("MESSAGE:", inst._message, flush=True)
+    print("INSTALL-DONE", flush=True)
+except Exception:
+    traceback.print_exc()
+    print("INSTALL-FAILED", flush=True)
+PYEOF
+lsblk -dno NAME,SIZE,MODEL; echo ZZ""END
