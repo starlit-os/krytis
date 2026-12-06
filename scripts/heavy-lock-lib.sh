@@ -43,7 +43,9 @@ heavy_job_pids() {
     done
     for q in $(pgrep -f "$HEAVY_JOB_PATTERN"); do
         case "$self" in *" $q "*) continue ;; esac
-        tr '\0' '\n' <"/proc/$q/cmdline" 2>/dev/null | grep -qF "$HEAVY_LOCK_LIB_MARK" && continue
+        # grep reads all of it: with -q it could exit early, and under the
+        # caller's pipefail tr's SIGPIPE would fail the test on a long line.
+        tr '\0' '\n' <"/proc/$q/cmdline" 2>/dev/null | grep -F "$HEAVY_LOCK_LIB_MARK" >/dev/null && continue
         echo "$q"
     done
 }
@@ -98,7 +100,7 @@ heavy_lock_take() {
 # time, since a process found earlier can exec into it later.
 _heavy_pause() {
     [ "$(cat "/proc/$1/comm" 2>/dev/null)" = catatonit ] || return 1
-    tr '\0' '\n' <"/proc/$1/cmdline" 2>/dev/null | grep -qx -- -P
+    tr '\0' '\n' <"/proc/$1/cmdline" 2>/dev/null | grep -x -- -P >/dev/null
 }
 _heavy_tree() {   # every descendant of $1, parents before children
     local p
