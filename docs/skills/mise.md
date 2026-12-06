@@ -471,7 +471,7 @@ mise run boot-test --image localhost/krytis:gh<issue>    # boot-test locally, wi
 `--tag` tags the loaded image by ID while the laptop's lock is still held, so another build
 can't replace `latest` first. Don't wrap `remote-build` in `heavy-lock`: it refuses to build
 under it, because two machines doing that to each other would deadlock (`AXEL.md`).
-The build is shipped by a tag of its own, `localhost/krytis:rb-<sha12>`, which melog sets
+The build is shipped by a tag of its own, `localhost/krytis:rb-<sha12>-<laptop>-<pid>`, unique to the run, which melog sets
 while its lock is still held. So a later build on melog can't replace it before the copy
 (#1930). Here the loaded image is tagged `--image` (default `localhost/krytis:latest`) by ID,
 and the `rb-` tag is dropped on both machines once the copy checks out.
@@ -570,7 +570,7 @@ Each design choice exists for a reason:
     of the supported image formats". The server-reported ID is what the loaded image is
     checked against, for `--ship-only` too, which before had no ID check at all. After a
     build, the task also compares it with the ID the build logged. The served tag is the
-    build's own `rb-<sha12>`, so a mismatch now means someone retagged that by hand; the task
+    build's own `rb-` tag, so a mismatch now means someone retagged that by hand; the task
     stops rather than ship the wrong image. Before #1930 it served `localhost/krytis:latest`,
     and any later build on melog failed the copy this way. The server block's tail goes into a separate log and
     is printed whole after the local errors, so a long forward error can't push it out of
@@ -591,8 +591,8 @@ Each design choice exists for a reason:
     sets `rc` explicitly, and one unconditional `ship_teardown` runs before `return`. An
     early `return 1` would skip teardown, and the EXIT trap doesn't run between attempts.
   - After 3 failures the image is still on the host under its `rb-` tag. The task prints the
-    retry: `mise run remote-build --ship-only --image localhost/krytis:rb-<sha12> --tag
-    localhost/krytis:latest`, then `podman untag localhost/krytis:rb-<sha12> localhost/krytis:rb-<sha12>`
+    retry: `mise run remote-build --ship-only --image localhost/krytis:rb-<…> --tag
+    localhost/krytis:latest`, then `podman untag localhost/krytis:rb-<…> localhost/krytis:rb-<…>`
     on both machines. Name the tag twice: `podman untag <name>` alone removes every tag of
     the image, `latest` included. The first real run hit that on melog.
 

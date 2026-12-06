@@ -123,8 +123,10 @@ echo "remote-build: building $SHORT on $HOST ($CACHE_FLAG${FORCE:+ $FORCE})"
 # still held, so a later build there can't replace it before the copy (#1930).
 # --build-only leaves the image at localhost/krytis:latest and sets no extra
 # tag, which would otherwise keep every such build from being pruned.
+# The tag names this run, not just the commit: two runs of one commit must
+# not untag each other's image.
 SHIP_TAG=""
-[ -n "$BUILD_ONLY" ] || SHIP_TAG="localhost/krytis:rb-${SHA:0:12}"
+[ -n "$BUILD_ONLY" ] || SHIP_TAG="localhost/krytis:rb-${SHA:0:12}-$(printf %s "$(hostname -s)" | tr -c 'A-Za-z0-9_.-' '-' | head -c 32)-$$"
 
 # Runs on the remote host. Positional args: repo, sha, cache flag, force flag,
 # the tag to ship the build by (empty for --build-only).
@@ -326,17 +328,22 @@ ship_teardown() {
 
 # Drop a tag on the build host. Best effort: it only costs disk there.
 untag_remote() {
-    local out blk
+    local out blk code=""
     # Name the tag twice: `podman untag <name>` alone drops every tag of the
-    # image, localhost/krytis:latest included.
-    out=$(r run -s "$SESSION" --label "untag $1" --focus=false --json -- podman untag "$1" "$1" 2>/dev/null) || {
-        echo "remote-build: could not untag $1 on $HOST; run there: podman untag $1 $1" >&2
-        return 0
-    }
-    blk=$(jq -r '.block_ids[0] // empty' <<<"$out")
-    [ -n "$blk" ] || return 0
-    r wait -s "$SESSION" "$blk" --for 1m >/dev/null 2>&1 || true
-    r block close -s "$SESSION" "$blk" >/dev/null 2>&1 || true
+    # image, localhost/krytis:latest included. --keep-open, so the block's
+    # exit status can still be read once it has finished.
+    if out=$(r run -s "$SESSION" --label "untag $1" --keep-open --focus=false --json -- podman untag "$1" "$1" 2>/dev/null) &&
+        blk=$(jq -er '.block_ids[0]' <<<"$out"); then
+        r wait -s "$SESSION" "$blk" --for 1m >/dev/null 2>&1 || true
+        code=$(r block call -s "$SESSION" -b "$blk" process 2>/dev/null | jq -r '.last_exit.exit_code // empty' 2>/dev/null) || code=""
+        r block close -s "$SESSION" "$blk" >/dev/null 2>&1 || true
+    fi
+    if [ "$code" != 0 ]; then
+        echo "remote-build: could not untag $1 on $HOST (exit ${code:-unknown}). Run there:" >&2
+        echo "  podman untag $1 $1" >&2
+        echo "  (If $HOST is this machine, the tag is already gone and this is harmless.)" >&2
+    fi
+    return 0
 }
 
 cleanup() {
