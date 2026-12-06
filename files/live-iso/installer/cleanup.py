@@ -39,7 +39,10 @@ def main() -> int:
     # 6: the account is already gone.
     if result.returncode not in (0, 6):
         print(f"userdel: {result.stderr.strip()}", file=sys.stderr)
-        failed = True
+        # Krytis (#1940): the live user has no password and is in wheel, so it
+        # must not outlive a failed cleanup. Keep this script, its unit and
+        # the marker, and try again on the next boot.
+        return 1
     for path in paths:
         if not removable(path):
             print(f"not removing {path!r}", file=sys.stderr)

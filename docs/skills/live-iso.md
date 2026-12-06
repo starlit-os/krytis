@@ -125,6 +125,11 @@ about 4.4 GB at level 3, under fisherman's 4.84 GB. Measure again once #1944 lan
   has no GDM: ending the session would leave greetd with no account and no installer
   window to show the result. `daemon.py` refuses `HandOver()` and the UI never calls it
   (`Krytis (#1940)` comments) until #1941 creates the account in the service.
+- **The live account must not survive a failed cleanup.** `live` has an empty password and
+  is in `wheel`, and it reaches the installed system's `/etc/passwd` through the seed.
+  Dakota's `cleanup.py` removed its pending marker even when `userdel` failed, so the
+  account stayed forever. On Krytis it returns early and keeps the marker, script and unit,
+  and the next boot tries again (`Krytis (#1940)`, Codacy AI Reviewer on #1953).
 - **Encryption is still Dakota's** (TPM plus a generated recovery key). The passphrase,
   FIDO2 and opt-in TPM options from #1823 step 7 come with #1941.
 - **No install test.** #1945.
