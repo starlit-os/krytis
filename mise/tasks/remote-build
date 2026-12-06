@@ -124,9 +124,10 @@ echo "remote-build: building $SHORT on $HOST ($CACHE_FLAG${FORCE:+ $FORCE})"
 # --build-only leaves the image at localhost/krytis:latest and sets no extra
 # tag, which would otherwise keep every such build from being pruned.
 # The tag names this run, not just the commit: two runs of one commit must
-# not untag each other's image.
+# not untag each other's image, and a tag kept after a failed copy must not
+# be reused by a later run (launching host, PID, and a random part).
 SHIP_TAG=""
-[ -n "$BUILD_ONLY" ] || SHIP_TAG="localhost/krytis:rb-${SHA:0:12}-$(printf %s "$(hostname -s)" | tr -c 'A-Za-z0-9_.-' '-' | head -c 32)-$$"
+[ -n "$BUILD_ONLY" ] || SHIP_TAG="localhost/krytis:rb-${SHA:0:12}-$(printf %s "$(hostname -s)" | tr -c 'A-Za-z0-9_.-' '-' | head -c 32)-$$-$(od -An -N4 -tx4 /dev/urandom | tr -d ' ')"
 
 # Runs on the remote host. Positional args: repo, sha, cache flag, force flag,
 # the tag to ship the build by (empty for --build-only).
