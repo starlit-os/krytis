@@ -18,9 +18,26 @@ HEAVY_LOCK="${KRYTIS_HEAVY_LOCK:-/var/tmp/krytis-heavy.lock}"
 # command line (every krytis VM task names a krytis disk, socket or work dir),
 # so long-lived VMs that are not krytis jobs, such as materia bluefin-pilot
 # guests, don't hold a waiter forever (#1920). The brackets keep the pattern
-# from matching the shell that runs pgrep.
+# from matching the shell that runs pgrep, but not a script that carries
+# other text on its command line: use heavy_job_pids, not pgrep, to wait.
 # shellcheck disable=SC2034 # read by the scripts that source this
 HEAVY_JOB_PATTERN='[p]odman build --squash-all|[b]st .*build|[m]ise/tasks/(build|load-image|build-iso|chunkify|generate-disk|boot-test|boot-vm|iso-|[a-z0-9-]+-test)|[q]emu-system.*krytis'
+
+# The heavy jobs running now, leaving out this shell and its ancestors.
+# remote-build runs this library as `bash -c "<its text>"` on the build host,
+# and in a regex `.` also matches a newline, so its own command line matched
+# `[b]st .*build` ("bst" in one comment, "build" in a later line). It then
+# waited on itself forever.
+heavy_job_pids() {
+    local self=" " p=$BASHPID q
+    while [ -n "$p" ] && [ "$p" -gt 1 ] 2>/dev/null; do
+        self="$self$p "
+        p=$(sed -n 's/^PPid:[[:space:]]*//p' "/proc/$p/status" 2>/dev/null)
+    done
+    for q in $(pgrep -f "$HEAVY_JOB_PATTERN"); do
+        case "$self" in *" $q "*) ;; *) echo "$q" ;; esac
+    done
+}
 
 # Why not plain `flock /var/tmp/krytis-heavy.lock <cmd>`: flock(1) opens the
 # file with O_CREAT, and with fs.protected_regular=1 (the systemd default) the

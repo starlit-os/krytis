@@ -297,6 +297,23 @@ KRYTIS_HEAVY_LOCK_HELD=1 KRYTIS_REMOTE_HOST=elsewhere bash "$SRC/mise/tasks/remo
 RC=$?
 check "remote-build refuses to build under heavy-lock" '[ "$RC" = 1 ] && grep -q "can deadlock" "$T/rb.err"'
 
+# heavy_job_pids leaves out the shell that asks and its ancestors, even when
+# their command lines match, as remote-build's does on the build host, but
+# still lists another job.
+bash -c "
+    # bst ... build: text that matches the pattern, as the library's did
+    source '$LIB'
+    sub() { echo \$BASHPID >'$T/hj.sub'; heavy_job_pids; }
+    out=\$(sub)
+    echo \"\$out\" | grep -qx -e \$\$ -e \"\$(cat '$T/hj.sub')\" || echo self-clear >'$T/hj.self'
+" </dev/null
+check "heavy_job_pids leaves out its own script" '[ -e "$T/hj.self" ]'
+bash -c "exec -a 'podman build --squash-all -t x .' sleep 30" </dev/null >/dev/null 2>&1 &
+hj=$!
+CLEAN+=("$hj")
+sleep 0.3
+check "heavy_job_pids lists another job" 'bash -c "source \"$LIB\"; heavy_job_pids" | grep -qx "$hj"'
+
 # The heavy-job pattern. Each fake process is a sleep renamed through exec -a,
 # and only its own PID is looked for, since this test is itself a *-test task.
 # shellcheck source=scripts/heavy-lock-lib.sh
