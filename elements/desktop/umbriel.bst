@@ -128,4 +128,4 @@ sources:
 - kind: git_repo
   url: github:noctalia-dev/umbriel.git
   track: refs/heads/main
-  ref: 40f79640d7a987b7d3df1dea526c87c1a121643f
+  ref: 1ddd3095712ef5e4c235d2cb08304e06e6363dc1
