@@ -327,8 +327,10 @@ ship_teardown() {
 # Drop a tag on the build host. Best effort: it only costs disk there.
 untag_remote() {
     local out blk
-    out=$(r run -s "$SESSION" --label "untag $1" --focus=false --json -- podman untag "$1" 2>/dev/null) || {
-        echo "remote-build: could not untag $1 on $HOST; run there: podman untag $1" >&2
+    # Name the tag twice: `podman untag <name>` alone drops every tag of the
+    # image, localhost/krytis:latest included.
+    out=$(r run -s "$SESSION" --label "untag $1" --focus=false --json -- podman untag "$1" "$1" 2>/dev/null) || {
+        echo "remote-build: could not untag $1 on $HOST; run there: podman untag $1 $1" >&2
         return 0
     }
     blk=$(jq -r '.block_ids[0] // empty' <<<"$out")
@@ -452,7 +454,7 @@ if [ -z "$loaded" ]; then
         echo "  mise run remote-build --ship-only --image $IMAGE" >&2
     else
         echo "  mise run remote-build --ship-only --image $SERVE_IMAGE --tag $IMAGE" >&2
-        echo "  and afterwards, on $HOST and here: podman untag $SERVE_IMAGE" >&2
+        echo "  and afterwards, on $HOST and here: podman untag $SERVE_IMAGE $SERVE_IMAGE" >&2
     fi
     exit 1
 fi

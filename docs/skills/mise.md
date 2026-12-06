@@ -592,7 +592,9 @@ Each design choice exists for a reason:
     early `return 1` would skip teardown, and the EXIT trap doesn't run between attempts.
   - After 3 failures the image is still on the host under its `rb-` tag. The task prints the
     retry: `mise run remote-build --ship-only --image localhost/krytis:rb-<sha12> --tag
-    localhost/krytis:latest`, then `podman untag` the `rb-` tag on both machines.
+    localhost/krytis:latest`, then `podman untag localhost/krytis:rb-<sha12> localhost/krytis:rb-<sha12>`
+    on both machines. Name the tag twice: `podman untag <name>` alone removes every tag of
+    the image, `latest` included. The first real run hit that on melog.
 
 ## File tasks
 
