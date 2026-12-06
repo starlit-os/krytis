@@ -1,0 +1,128 @@
+# Live Installer: Dakota's Seed-and-Migrate vs Fisherman
+
+Status: **decided, option B** (owner, 2026-12-06): port seed-and-migrate as a second
+ISO, keep fisherman's published until the new one passes an install test, then retire
+fisherman. Tracked in #1939. Investigation in #1823 (2026-12-05); this document records
+what it found and why.
+
+## Question
+
+Should Krytis replace fisherman (the `tuna-os/bootc-installer` flatpak and its
+backend, driven by `live/`) with the GNOME OS-style live installer that
+projectbluefin/dakota merged in projectbluefin/dakota#1934, run both, or stop?
+
+## The two designs
+
+**Fisherman (today).** `mise run build-iso` builds a second operating system for
+the live session: `live/Containerfile` assembles a Fedora/Debian-based root with a
+Debian-built dracut `dmsquash-live` initramfs, packed into a squashfs. The ISO also
+carries the payload as a read-only OCI layout with a `media-input.json` receipt
+(#1479). The bootc-installer flatpak collects the choices into `recipe.json`, and
+fisherman runs `bootc install to-filesystem` from that layout. Krytis glue:
+`live/src/configure-live-krytis.sh` (live-session config, TPM hiding #1276),
+`live/src/krytis/secure-boot/` (shim chain and MOK after install, #1822), the
+`fisherman-cleanup.bst` units (plain-text LUKS passphrase #1280, ~11 GB scratch
+#1282) and the ISO tasks below. The user restarts into the installed system.
+
+**Dakota's seed-and-migrate (projectbluefin/dakota `files/live-iso/`, `elements/iso/`).**
+The ISO is a `systemd-repart --el-torito` hybrid image: an ESP (≤ 256 MiB, the El Torito
+limit) and a read-only btrfs **seed** that already holds the image as a composefs
+deployment. The live session is the image itself, booted with its own kernel and
+initramfs plus a small hook (`sprout`) that adds zram as the seed's writable device.
+To install, the service partitions the target, runs `btrfs device add`, then removes
+zram and the seed: btrfs moves the data while the session keeps running. It enables
+fs-verity, checks the repository, writes the boot entry, and the account is created
+while the data moves. **No restart into an installer, and no second OS.** Upstream
+status as of 2026-12-06: merged 2026-11-30; Dakota publishes this ISO nightly
+(projectbluefin/dakota#1964) and makes its ISOs from the dakota repository
+(projectbluefin/dakota-iso#493, open only for its author to close).
+
+## What the prototype showed (#1823 steps 3–7)
+
+Built with projectbluefin/dakota's `files/live-iso/build.py` in a container of the Krytis image (the image already
+has bootc's `cfs`, btrfs-progs, systemd-repart, mtools, GTK4/libadwaita), from
+`ghcr.io/starlit-os/krytis:latest` and from the published `:sealed` digest:
+
+| Step | Result |
+|---|---|
+| Live boot under Umbriel/greetd | Works after three fixes: zram's compressor modules (CachyOS builds them as modules), greetd `[initial_session]` instead of GDM autologin, live masks for Krytis's first-boot units |
+| Unencrypted install | 2 min 45 s; the session survives the move; the target boots without the medium |
+| Account (owner chose a GTK app, step 5) | `homectl create` with krytis-firstboot's settings, after `btrfs device add`; the installed system boots to noctalia-greeter with the account, no VT wizard |
+| Sealed finish (step 6) | Seed from `:sealed`; the finish places the image's signed UKI as bootc does and runs `krytis-secure-boot update`/`enroll`. Boots shim → systemd-boot → UKI under Secure Boot; `bootc upgrade --check` reports no changes |
+| Encryption (step 7) | User passphrase as the LUKS key, FIDO2 enrolled at install when a key is present, TPM opt-in. Passphrase unlock verified under Secure Boot; FIDO2 unlock not yet tested on hardware |
+
+Step 6 decisions (owner, 2026-12-05): the live session gets a **signed live UKI** with
+a slimmer initramfs (no NVIDIA GSP firmware, about 110 of the 232 MB), signed at
+publish like `mise run seal-live-uki`; the installer keeps its **copy of bootc's
+boot setup** behind a VM test while bootc is asked for a command that does it (#1934).
+
+## Comparison
+
+| | Fisherman | Seed-and-migrate (prototype) |
+|---|---|---|
+| Restart to install | Yes: boot the live ISO, install, restart | No: the live session becomes the installed system |
+| Live session | A second OS (Fedora/Debian container + Debian dracut) | The Krytis image itself |
+| Install time (VM, 40 GB virtio) | Not measured in #1823 | 2 m 45 s plain, 3.5 min sealed, 4.5 min encrypted |
+| ISO size | 4.84 GB (`krytis-live-sealed.iso`, published 2026-11-01) | 6.5 GB at seed zstd level 3 (Dakota's is 5.09 GB). Not tuned: `SEED_ZSTD_LEVEL` |
+| Payload integrity | OCI layout + `media-input.json`, embedded byte-identically (#371) | Composefs repository in the seed; fs-verity on every object at install, `cfs --require-verity fsck`; the build checks the UKI's signed digest against the seed |
+| Secure Boot | Signed live UKI via shim (#1822), chain + MOK after install | Same chain after install (reuses `krytis-secure-boot`); the live session needs the signed live UKI (decision B) |
+| Encryption | Passphrase; TPM hidden by a udev rule (#1276); FIDO2 enrollment planned, not built (`docs/plans/2026-08-06-fido2-installer-enrollment.md`) | Passphrase, FIDO2 at install, TPM opt-in |
+| Account | `krytis-firstboot` on a VT after the restart | GTK app in the session, while the data moves |
+| Disk safety | bootc-installer's disk list; fisherman recipe validation | The service lists disks itself, re-checks name, disk sequence, serial and size before erasing, refuses the live medium, and only root or `wheel` may call it |
+| Tests | `iso-install-test`, `iso-e2e-test`, `luks-install-test`, `tpm-install-test`, `fisherman-wrapper-test`, `verify-iso-payload` (local; no CI workflow runs them) | None yet; the #1823 VM runs are scripts in `/var/tmp/1823` |
+| What Krytis maintains | `live/` (its Containerfile, `build-iso.sh` and `configure-live-krytis.sh` alone are 1,172 lines), `fisherman-cleanup.bst`, the ISO tasks; installer and backend are upstream releases (`installer-bundle-update`) | A port of Dakota's `files/live-iso/` + `elements/iso/` with Krytis patches (zram deps, greetd, masks, account app, sealed finish, encryption, GDBus instead of dbus-python), the signed live UKI, and new tests |
+| Upstream direction | Dakota no longer builds its ISOs with it (projectbluefin/dakota-iso#493) | Dakota's production path, nightly |
+
+## Known gaps before a port could ship
+
+1. **Kernel: btrfs fs-verity false positives.** Our kernel lacks `254e15591ee4`
+   (#1881). The prototype saw no `FILE CORRUPTED` reports, but a compressed seed with
+   fs-verity is the case the bug hits. Wait for the fix, or ship the seed uncompressed
+   for verity'd files, before relying on it.
+2. **btrfs-progs 7.3** with Dakota's `--shrink` patch for the seed build (we have
+   7.1; the seed-size check was made a warning in the prototype).
+3. **Installer service on GDBus.** Krytis has no `dbus-python`; the prototype drove
+   the service's methods directly.
+4. **Installer screens:** passphrase, security key, TPM, the account page, keymap and
+   timezone; Dakota's `.desktop` is `OnlyShowIn=GNOME`.
+5. **Signed live UKI** with a slim initramfs (decision B) and a BuildStream (or publish
+   step) for the ISO itself; the prototype ran `build.py` in a container.
+6. **Tests:** an ISO install test equivalent to `iso-install-test`, including the
+   sealed finish (decision C's guard) and FIDO2 unlock on hardware.
+7. **Noctalia's first-run dialog** in the live session, and the polkit rule replaced by
+   the service creating the account itself.
+
+## Options
+
+- **A. Replace fisherman.** Port seed-and-migrate, close the gaps above, then retire
+  `live/` and the fisherman cleanup units. One live system (the image), no restart,
+  and Krytis follows Dakota's maintained path instead of one Dakota left. Costs the
+  most work up front (gaps 1–7) and drops fisherman's tested ISO path.
+- **B. Run both for a while.** Port seed-and-migrate as a second ISO; keep fisherman as
+  the published ISO until the new one passes the same install tests, then retire it.
+  The same work as A plus maintaining two ISO builds during the overlap.
+- **C. Stop.** Keep fisherman; finish its FIDO2 enrollment plan. Least work now, but
+  fisherman's main downstream has moved away, and the restart and second OS stay.
+
+**Chosen: B, ending in A** (the recommendation, accepted 2026-12-06). The prototype answered every Krytis-specific
+question (greetd, account, sealed UKI, encryption) with a working install, and the
+remaining gaps are known and bounded. Keeping fisherman published until the new ISO
+passes an install test in the same shape as `iso-install-test` avoids a period with
+no tested installer. Gap 1 (the kernel fix) gates making the new ISO the default.
+
+## Follow-ups
+
+Under #1939:
+
+| Issue | Work |
+|---|---|
+| #1940 | Port the live ISO build (elements, task, Krytis patches) |
+| #1941 | Installer service on GDBus, creating the account itself |
+| #1942 | Installer screens: encryption, account, keymap, timezone |
+| #1943 | Signed slim live UKI |
+| #1944 | btrfs-progs 7.3 with Dakota's `--shrink` patch, for the ISO build |
+| #1945 | ISO install test (also the guard for the copied bootc boot setup) |
+| #1946 | FIDO2 enrollment and unlock on hardware |
+| #1947 | Retire fisherman's ISO and `live/` |
+| #1934 | Ask bootc for a boot-setup command for existing deployments |
+| #1881 | btrfs fs-verity kernel fix; gates making the new ISO the default |
