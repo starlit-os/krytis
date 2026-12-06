@@ -151,7 +151,8 @@ Krytis changes from #1941:
   `check_disk()` compares the kernel's disk sequence number (`/sys/block/<name>/diskseq`,
   the first field of `ident`) and re-runs `disks.choose()`. It returns
   `/dev/disk/by-diskseq/<seq>`, and `wipefs`, `systemd-repart` and `sfdisk` get that link,
-  never `/dev/sdb`. A kernel name is reused by the next disk plugged in; the by-diskseq
+  never `/dev/sdb`. The partitions are `<seq>-part1` and `<seq>-part2` from then on, through
+  the FIDO2 enrollment, `cryptsetup attach`, `btrfs device add` and the ESP writes. A kernel name is reused by the next disk plugged in; the by-diskseq
   link names one attached instance and disappears with it, so a disk swapped in between
   two commands makes the next one fail instead of erasing the replacement (entrapta's
   review of #1941).

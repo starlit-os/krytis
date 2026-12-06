@@ -849,7 +849,16 @@ class Installer:
         # every boot: / is the composefs image, which cannot be grown.
         run('sfdisk', '--part-attrs', disk, '2', '')
         run('udevadm', 'settle')
-        return parts
+        # Krytis (#1941): the partitions by instance too. /dev/sdb2 is reused
+        # by the next disk plugged in; by-diskseq/<seq>-part2 names only this
+        # disk's and disappears with it, so the enrollment, the move and the
+        # ESP writes can't reach a replacement's partition.
+        links = [f'{disk}-part{n}' for n in (1, 2)]
+        for link, part in zip(links, parts):
+            if os.path.realpath(link) != os.path.realpath(part):
+                raise RuntimeError(f'{link} is not {part}; the disks of this '
+                                   'computer changed.')
+        return links
 
     def _enroll_fido2(self, root, keyfile):
         """Krytis (#1823 step 7): add a FIDO2 token to the root's LUKS header.
