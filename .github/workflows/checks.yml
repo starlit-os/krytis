@@ -131,7 +131,7 @@ jobs:
       - name: Python syntax
         run: |
           rc=0
-          for f in scripts/*.py; do
+          for f in scripts/*.py files/live-iso/*.py files/live-iso/installer/*.py files/live-iso/installer/ui/*.py; do
             [ -f "$f" ] || continue
             python3 -m py_compile "$f" || { echo "::error file=$f::syntax error"; rc=1; }
           done

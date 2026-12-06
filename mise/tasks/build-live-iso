@@ -1,0 +1,161 @@
+#!/usr/bin/env bash
+#MISE description="Build the seed-and-migrate live ISO (#1939) from a published image"
+#USAGE flag "--image <ref>" default="docker://ghcr.io/starlit-os/krytis:sealed" help="The image to put on the ISO: anything skopeo reads (docker://, oci:, containers-storage:). Default: the published, already signed :sealed image"
+#USAGE flag "--origin <ref>" default="ghcr.io/starlit-os/krytis:sealed" help="registry/name:tag the installed system updates from"
+#USAGE flag "--output-dir <dir>" default="output" help="Directory for krytis-live-seed.iso and its .json"
+#USAGE flag "--zstd-level <n>" default="3" help="zstd level for the btrfs seed (1-15). Higher is smaller and slower"
+#USAGE flag "--pull" help="Pull iso/tools.bst's dependencies from krytis's bow cache (mise run bst --pull; BUILDBARN_PULL_TOKEN or fnox)"
+#USAGE flag "--keep-work" help="Keep the work directory (the copied image and the seed tree) after the build"
+#USAGE flag "--allow-unsealed" help="Accept an image without a signed UKI (development builds from an unsealed image). Default: fail unless the image is sealed"
+
+# The second Krytis ISO, next to fisherman's (`mise run build-iso`), until it
+# meets the retirement criteria in docs/design/live-installer.md (#1939).
+#
+# The split (owner decision on #1940, 2026-12-06): BuildStream builds the tools
+# and the installer tree (elements/iso/tools.bst), and this task runs
+# files/live-iso/build.py inside them as a `bst shell` sandbox, against an
+# image published outside BuildStream. That is projectbluefin/dakota's
+# `just iso IMAGE ORIGIN` path (scripts/live_iso.py there). The ISO has to
+# come from the published image: the sealed image's UKI is signed at publish,
+# with keys BuildStream never sees, and build.py fails unless that UKI's
+# signed composefs digest names the seed's boot image.
+#
+# Needs no root. Disk: about three image sizes under
+# <output-dir>/live-iso-work.XXXXXX while it runs (the OCI copy, the seed tree,
+# the ISO), removed at the end unless --keep-work. Each run has its own work
+# directory, so two runs in one checkout don't delete each other's. See
+# docs/skills/live-iso.md.
+
+set -euo pipefail
+
+REPO_ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
+cd "$REPO_ROOT"
+
+IMAGE="${usage_image:-docker://ghcr.io/starlit-os/krytis:sealed}"
+ORIGIN="${usage_origin:-ghcr.io/starlit-os/krytis:sealed}"
+OUTPUT_DIR="${usage_output_dir:-output}"
+ZSTD_LEVEL="${usage_zstd_level:-3}"
+KEEP_WORK="${usage_keep_work:-false}"
+REQUIRE_SEALED_UKI=1
+[ "${usage_allow_unsealed:-false}" = "true" ] && REQUIRE_SEALED_UKI=0
+BST_PULL=()
+[ "${usage_pull:-false}" = "true" ] && BST_PULL=(--pull)
+# The date written into the filesystems, so the same input gives the same ISO.
+# Dakota's value (scripts/live_iso.py there).
+SOURCE_DATE_EPOCH=1321009871
+
+# registry/name:tag, the form bootc records as the image to update from.
+if ! [[ "$ORIGIN" =~ ^[a-z0-9.-]+(/[a-z0-9._-]+)+:[A-Za-z0-9._-]+$ ]]; then
+    echo "ERROR: --origin must be registry/name:tag, not '${ORIGIN}'." >&2
+    exit 1
+fi
+if ! [[ "$ZSTD_LEVEL" =~ ^([1-9]|1[0-5])$ ]]; then
+    echo "ERROR: --zstd-level must be 1-15 (mkfs.btrfs's range), not '${ZSTD_LEVEL}'." >&2
+    exit 1
+fi
+case "$IMAGE" in
+    *://*|oci:*|oci-archive:*|containers-storage:*|docker-archive:*|dir:*) ;;
+    *) IMAGE="docker://${IMAGE}" ;;
+esac
+
+mkdir -p "$OUTPUT_DIR"
+OUTPUT_DIR="$(cd "$OUTPUT_DIR" && pwd)"
+case "$OUTPUT_DIR/" in
+    "$REPO_ROOT"/*) ;;
+    *)
+        # `mise run bst --container` sees only the checkout (as /src).
+        echo "ERROR: --output-dir must be inside the checkout (${REPO_ROOT}), for bst shell's mounts." >&2
+        exit 1
+        ;;
+esac
+WORK="$(mktemp -d "${OUTPUT_DIR}/live-iso-work.XXXXXX")"
+mkdir -p "$WORK/build" "$WORK/out" "$WORK/containers"
+cleanup() {
+    if [ "$KEEP_WORK" != "true" ]; then
+        rm -rf "$WORK"
+    else
+        echo "==> kept ${WORK}"
+    fi
+}
+trap cleanup EXIT
+
+# The path of a work directory as bst shell's sandbox host sees it: the real
+# path natively, /src/... inside the bst2 container.
+CONTAINER="${usage_container:-${BST_CONTAINER:-false}}"
+host_path() {
+    if [ "$CONTAINER" = "true" ]; then
+        echo "/src/${1#"$REPO_ROOT"/}"
+    else
+        echo "$1"
+    fi
+}
+
+echo "==> [1/4] copying ${IMAGE}"
+# The image's signature is checked against the repo's own policy and key, not
+# whatever policy.json the machine has: a runner with a permissive policy would
+# otherwise accept an unsigned ghcr.io/starlit-os/krytis image. The policy is
+# files/container-sigpolicy/policy.json (what the image itself enforces) with
+# the key path pointed at this checkout's cosign.pub, and registries.d is
+# files/container-sigpolicy/krytis.yaml, which tells skopeo where cosign's
+# signatures live.
+POLICY="$WORK/containers/policy.json"
+# A JSON parser, not sed: the checkout path may hold any character.
+python3 -I - files/container-sigpolicy/policy.json "${REPO_ROOT}/cosign.pub" "$POLICY" <<'PY'
+import json, sys
+source, key, target = sys.argv[1:]
+policy = json.load(open(source))
+rules = policy["transports"]["docker"]["ghcr.io/starlit-os/krytis"]
+assert rules and all(rule["type"] == "sigstoreSigned" for rule in rules), rules
+for rule in rules:
+    rule["keyPath"] = key
+json.dump(policy, open(target, "w"), indent=4)
+PY
+mkdir -p "$WORK/containers/registries.d"
+cp files/container-sigpolicy/krytis.yaml "$WORK/containers/registries.d/"
+# --preserve-digests: the installed system records the manifest digest, and it
+# has to be the one the registry serves.
+# --remove-signatures: an oci: layout can't store the cosign attachments that
+# registries.d's use-sigstore-attachments makes skopeo carry along ("Pushing
+# signatures for OCI images is not supported"). The source is still checked
+# against policy.json as it is read; only the copy goes without them.
+skopeo --policy "$POLICY" --registries.d "$WORK/containers/registries.d" \
+    copy --preserve-digests --remove-signatures "$IMAGE" "oci:${WORK}/image:${ORIGIN}"
+
+echo "==> [2/4] building iso/tools.bst"
+mise run bst "${BST_PULL[@]}" build iso/tools.bst
+
+echo "==> [3/4] build.py (seed zstd level ${ZSTD_LEVEL})"
+# The sandbox root is read-only, so every path build.py writes is a mount.
+# ROOT_WORK and TMPDIR on disk too: cfs writes through O_TMPFILE, and the
+# sandbox's /tmp would hold a whole image in RAM.
+# SEED_UNUSED_WARN_ONLY: btrfs-progs 7.1 leaves ~2.3 GiB unused in the seed,
+# over check-seed.py's 2 GiB limit, until #1944 packages 7.3 with Dakota's
+# --shrink patch. Drop it then.
+# REQUIRE_SEALED_UKI: fail unless the image carries its signed UKI, so a
+# signed but unsealed image can't become an ISO that installs a kernel/initrd
+# entry (--allow-unsealed turns it off).
+mise run bst "${BST_PULL[@]}" shell \
+    --mount "$(host_path "$WORK/image")" /image \
+    --mount "$(host_path "$WORK/build")" /build \
+    --mount "$(host_path "$WORK/out")" /out \
+    iso/tools.bst -- \
+    env WORK=/build ROOT_WORK=/build TMPDIR=/build \
+        SOURCE_DATE_EPOCH="$SOURCE_DATE_EPOCH" \
+        SEED_ZSTD_LEVEL="$ZSTD_LEVEL" SEED_UNUSED_WARN_ONLY=1 \
+        REQUIRE_SEALED_UKI="$REQUIRE_SEALED_UKI" \
+        python3 /usr/libexec/dakota-live-iso/build.py /image /out "$ORIGIN"
+
+echo "==> [4/4] output"
+[ -f "$WORK/out/dakota-live.iso" ] || { echo "ERROR: build.py produced no dakota-live.iso" >&2; exit 1; }
+# The lock keeps two runs from interleaving. The old .json goes first and the
+# new one last, so an interrupted run leaves an ISO without a .json, never an
+# ISO beside another build's .json.
+(
+    flock 9
+    rm -f "$OUTPUT_DIR/krytis-live-seed.json"
+    mv -f "$WORK/out/dakota-live.iso" "$OUTPUT_DIR/krytis-live-seed.iso"
+    mv -f "$WORK/out/dakota-live.json" "$OUTPUT_DIR/krytis-live-seed.json"
+) 9>"$OUTPUT_DIR/.build-live-iso.lock"
+du -h --apparent-size "$OUTPUT_DIR/krytis-live-seed.iso"
+cat "$OUTPUT_DIR/krytis-live-seed.json"
+echo "==> build-live-iso done: ${OUTPUT_DIR}/krytis-live-seed.iso"

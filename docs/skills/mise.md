@@ -2291,6 +2291,8 @@ carries no numeric prefix.
 
 ## ISO build task (`mise run build-iso`)
 
+This section is fisherman's ISO. The second, seed-and-migrate ISO (`mise run build-live-iso`, #1939) has its own skill file: [`live-iso.md`](live-iso.md).
+
 `mise/tasks/build-iso` builds the ISO entirely from this repo — no sibling checkout and no `just` recipes. The pipeline was ported from dakota-iso, which is a `just` project (`just container <target>`, `just iso-sd-boot <target>` — see [`dakota-iso.md`](dakota-iso.md)); krytis has no `Justfile`. It runs three steps in order:
 
 1. **`live/iso-tools/Containerfile` → `localhost/iso-tools:latest`** — the Fedora-based toolchain container for the binaries freedesktop-sdk has no component for (see § Tool sourcing below).

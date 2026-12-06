@@ -1,0 +1,93 @@
+name: Build seed-and-migrate live ISO
+
+# The second Krytis ISO (#1939, #1940): projectbluefin/dakota's seed-and-migrate
+# live installer, built from the published, already signed :sealed image by
+# `mise run build-live-iso`. Fisherman's ISO (build-iso.yml) stays the
+# published download until this one meets the retirement criteria in
+# docs/design/live-installer.md.
+#
+# Manual only, and the ISO goes to an Actions artifact, never to R2: the live
+# session has no signed live UKI yet (#1943), so it boots only with Secure
+# Boot off, and no install test covers it yet (#1945). Adding an R2 upload
+# like build-iso.yml's is a separate decision.
+#
+# Same trust shape as build-iso.yml's sealed path: the job pulls :sealed and
+# never re-seals it, so it needs no signing keys. The task checks the image's
+# cosign signature against the repo's own policy and cosign.pub, not the
+# runner's policy.json, and build.py fails unless the image carries a signed
+# UKI that names the seed's composefs image (docs/skills/live-iso.md).
+
+on:
+  workflow_dispatch:
+    inputs:
+      zstd_level:
+        description: 'zstd level for the btrfs seed (1-15; higher is smaller and slower)'
+        type: string
+        default: '3'
+
+permissions: read-all
+
+concurrency:
+  group: krytis-build-live-iso
+  cancel-in-progress: false
+
+# A task run must not install missing [tools]: each job's Setup mise
+# step installs only what it needs (install_args).
+env:
+  MISE_TASK_RUN_AUTO_INSTALL: "false"
+
+jobs:
+  build-live-iso:
+    name: Build seed-and-migrate live ISO (VPS)
+    # krytis-vps: BuildStream and skopeo are already set up there (cache-warm.yml),
+    # and the build needs about three image sizes of disk under output/.
+    runs-on: [self-hosted, linux, x64, krytis-vps]
+    timeout-minutes: 90
+    steps:
+      # The default `clean: true` wipes output/, including a work directory a
+      # killed previous run left behind.
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Setup mise
+        uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
+        with:
+          # renovate: datasource=github-releases depName=jdx/mise
+          version: 2026.12.3
+          experimental: true
+          # docs/skills/ci-runner.md § CI installs only the mise tools a job runs.
+          install_args: python uv
+          # krytis-vps only; see build-iso.yml's step of this name (#1127).
+          cache: false
+
+      - name: Install system dependencies
+        run: mise bootstrap --yes --update --only packages,task
+
+      - name: Install Python dependencies
+        run: uv sync
+
+      - name: Print disk usage before build
+        run: df -h -x fuse || true
+
+      - name: Build ISO
+        env:
+          # mise run bst --pull reads it: iso/tools.bst's dependencies come
+          # from bow instead of being built here.
+          BUILDBARN_PULL_TOKEN: ${{ secrets.BUILDBARN_PULL_TOKEN }}
+          ZSTD_LEVEL: ${{ inputs.zstd_level }}
+        run: mise run build-live-iso --pull --zstd-level "${ZSTD_LEVEL}"
+
+      - name: Print disk usage after build
+        if: always()
+        run: df -h -x fuse || true
+
+      - name: Upload ISO artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: krytis-live-seed-iso-${{ github.run_id }}
+          path: |
+            output/krytis-live-seed.iso
+            output/krytis-live-seed.json
+          # A same-session test artifact, like build-iso.yml's (6.5 GB at
+          # level 3).
+          retention-days: 1
