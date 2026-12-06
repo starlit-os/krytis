@@ -141,7 +141,7 @@ echo "remote-build: log $log"
 heavy_lock_take remote-build
 build_region() {
 # Heavy jobs started without the lock (#1920 for the QEMU match).
-while pgrep -f "$HEAVY_JOB_PATTERN" >/dev/null; do
+while [ -n "$(heavy_job_pids)" ]; do
     echo "remote-build: another krytis build or VM job is running here; waiting 60s"; sleep 60
 done
 
@@ -390,7 +390,7 @@ trap cleanup EXIT
 trap "exit 130" INT
 trap "exit 143" TERM
 # Jobs started without the lock. Same pattern as the remote side (#1920).
-while pgrep -f "$HEAVY_JOB_PATTERN" >/dev/null; do
+while [ -n "$(heavy_job_pids)" ]; do
     echo "remote-build: a krytis build or VM job is running on this machine; waiting 60s before loading"; sleep 60
 done
 

@@ -297,6 +297,48 @@ KRYTIS_HEAVY_LOCK_HELD=1 KRYTIS_REMOTE_HOST=elsewhere bash "$SRC/mise/tasks/remo
 RC=$?
 check "remote-build refuses to build under heavy-lock" '[ "$RC" = 1 ] && grep -q "can deadlock" "$T/rb.err"'
 
+# heavy_job_pids leaves out the shell that asks and its ancestors, even when
+# their command lines match, as remote-build's does on the build host, but
+# still lists another job.
+bash -c "
+    # bst ... build: text that matches the pattern, as the library's did
+    source '$LIB'
+    sub() { echo \$BASHPID >'$T/hj.sub'; heavy_job_pids; }
+    out=\$(sub)
+    echo \"\$out\" | grep -qx -e \$\$ -e \"\$(cat '$T/hj.sub')\" || echo self-clear >'$T/hj.self'
+" </dev/null
+check "heavy_job_pids leaves out its own script" '[ -e "$T/hj.self" ]'
+bash -c "exec -a 'podman build --squash-all -t x .' sleep 30" </dev/null >/dev/null 2>&1 &
+hj=$!
+CLEAN+=("$hj")
+sleep 0.3
+check "heavy_job_pids lists another job" 'bash -c "source \"$LIB\"; heavy_job_pids" | grep -qx "$hj"'
+kill "$hj" 2>/dev/null
+wait "$hj" 2>/dev/null
+
+# Two scripts that carry the library's text, as remote-build's build-host
+# script does, on one machine: the second queues for the lock and must not
+# count as a running job for the first, or neither ever finishes. The
+# pattern here matches only the library's own text, so other jobs on the
+# machine don't interfere.
+cat >"$T/rb-host.sh" <<EOF
+$(cat "$LIB")
+# bst ... build: text that matches the pattern
+heavy_lock_take test 2>/dev/null || exit 1
+n=0
+while [ -n "\$(heavy_job_pids)" ]; do n=\$((n + 1)); [ \$n -gt 30 ] && exit 9; sleep 0.1; done
+sleep 1
+EOF
+KRYTIS_HEAVY_JOB_PATTERN='[m]achine-wide heavy-job lock' bash -c "$(cat "$T/rb-host.sh")" </dev/null &
+r1=$!
+sleep 0.2
+KRYTIS_HEAVY_JOB_PATTERN='[m]achine-wide heavy-job lock' bash -c "$(cat "$T/rb-host.sh")" </dev/null &
+r2=$!
+CLEAN+=("$r1" "$r2")
+wait_exit "$r1"; rc1=$RC
+wait_exit "$r2"; rc2=$RC
+check "two build-host scripts on one machine run one after the other" '[ "$rc1" = 0 ] && [ "$rc2" = 0 ]'
+
 # The heavy-job pattern. Each fake process is a sleep renamed through exec -a,
 # and only its own PID is looked for, since this test is itself a *-test task.
 # shellcheck source=scripts/heavy-lock-lib.sh

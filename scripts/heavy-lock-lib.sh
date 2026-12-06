@@ -13,14 +13,42 @@
 # Tested by mise run heavy-lock-test.
 
 HEAVY_LOCK="${KRYTIS_HEAVY_LOCK:-/var/tmp/krytis-heavy.lock}"
+# A line only this library's text contains, to recognise shells running it.
+HEAVY_LOCK_LIB_MARK='HEAVY_LOCK_LIB_MARK=heavy-lock-lib-v1'
 
 # Heavy jobs started without the lock. QEMU counts only with "krytis" on its
 # command line (every krytis VM task names a krytis disk, socket or work dir),
 # so long-lived VMs that are not krytis jobs, such as materia bluefin-pilot
 # guests, don't hold a waiter forever (#1920). The brackets keep the pattern
-# from matching the shell that runs pgrep.
+# from matching the shell that runs pgrep, but not a script that carries
+# other text on its command line: use heavy_job_pids, not pgrep, to wait.
+# KRYTIS_HEAVY_JOB_PATTERN replaces it, for heavy-lock-test.
 # shellcheck disable=SC2034 # read by the scripts that source this
-HEAVY_JOB_PATTERN='[p]odman build --squash-all|[b]st .*build|[m]ise/tasks/(build|load-image|build-iso|chunkify|generate-disk|boot-test|boot-vm|iso-|[a-z0-9-]+-test)|[q]emu-system.*krytis'
+HEAVY_JOB_PATTERN="${KRYTIS_HEAVY_JOB_PATTERN:-[p]odman build --squash-all|[b]st .*build|[m]ise/tasks/(build|load-image|build-iso|chunkify|generate-disk|boot-test|boot-vm|iso-|[a-z0-9-]+-test)|[q]emu-system.*krytis}"
+
+# The heavy jobs running now. Left out: this shell and its ancestors, and
+# every process carrying this library's text on its command line.
+# remote-build runs the library as `bash -c "<its text>"` on the build host,
+# and in a regex `.` also matches a newline, so that command line matched
+# `[b]st .*build` ("bst" in one comment, "build" in a later line). The build
+# then waited on itself forever, and two remote builds on one host deadlocked:
+# the second, queued for the lock, looked like a running job to the first,
+# which held it. Such a shell is only a wrapper. The work it starts (mise,
+# bst, podman, QEMU) has its own command line and still matches.
+heavy_job_pids() {
+    local self=" " p=$BASHPID q
+    while [ -n "$p" ] && [ "$p" -gt 1 ] 2>/dev/null; do
+        self="$self$p "
+        p=$(sed -n 's/^PPid:[[:space:]]*//p' "/proc/$p/status" 2>/dev/null)
+    done
+    for q in $(pgrep -f "$HEAVY_JOB_PATTERN"); do
+        case "$self" in *" $q "*) continue ;; esac
+        # grep reads all of it: with -q it could exit early, and under the
+        # caller's pipefail tr's SIGPIPE would fail the test on a long line.
+        tr '\0' '\n' <"/proc/$q/cmdline" 2>/dev/null | grep -F "$HEAVY_LOCK_LIB_MARK" >/dev/null && continue
+        echo "$q"
+    done
+}
 
 # Why not plain `flock /var/tmp/krytis-heavy.lock <cmd>`: flock(1) opens the
 # file with O_CREAT, and with fs.protected_regular=1 (the systemd default) the
@@ -72,7 +100,7 @@ heavy_lock_take() {
 # time, since a process found earlier can exec into it later.
 _heavy_pause() {
     [ "$(cat "/proc/$1/comm" 2>/dev/null)" = catatonit ] || return 1
-    tr '\0' '\n' <"/proc/$1/cmdline" 2>/dev/null | grep -qx -- -P
+    tr '\0' '\n' <"/proc/$1/cmdline" 2>/dev/null | grep -x -- -P >/dev/null
 }
 _heavy_tree() {   # every descendant of $1, parents before children
     local p
