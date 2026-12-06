@@ -63,7 +63,7 @@ boot setup** behind a VM test while bootc is asked for a command that does it (#
 | Restart after installing | Yes: boot the live ISO, install, then restart into the installed system | No: the live session becomes the installed system; the next restart is an ordinary one |
 | Live session | A second OS (Fedora/Debian container + Debian dracut) | The Krytis image itself |
 | Install time (VM, 40 GB virtio) | Not measured in #1823 | 2 m 45 s plain, 3.5 min sealed, 4.5 min encrypted |
-| ISO size | 4.84 GB (`krytis-live-sealed.iso`, published 2026-11-01) | 6.5 GB at seed zstd level 3 (Dakota's is 5.09 GB). Not tuned: `SEED_ZSTD_LEVEL` |
+| ISO size | 4.84 GB (`krytis-live-sealed.iso`, published 2026-11-01) | 6.8 GB at seed zstd level 3, 6.5 GB at level 15 (#1940; Dakota's is 5.09 GB). About 2.3 GiB of it is empty seed block groups that btrfs-progs 7.3 removes (#1944); [`live-iso.md`](../skills/live-iso.md) § Seed compression vs ISO size |
 | Payload integrity | OCI layout + `media-input.json`, embedded byte-identically (#371) | Composefs repository in the seed; fs-verity on every object at install, `cfs --require-verity fsck`; the build checks the UKI's signed digest against the seed |
 | Secure Boot | Signed live UKI via shim (#1822), chain + MOK after install | Same chain after install (reuses `krytis-secure-boot`); the live session needs the signed live UKI (decision B) |
 | Encryption | Passphrase; TPM hidden by a udev rule (#1276); FIDO2 enrollment planned, not built (`docs/plans/2026-08-06-fido2-installer-enrollment.md`) | Passphrase, FIDO2 at install, TPM opt-in |
@@ -85,11 +85,14 @@ boot setup** behind a VM test while bootc is asked for a command that does it (#
    the service's methods directly.
 4. **Installer screens:** passphrase, security key, TPM, the account page, keymap and
    timezone; Dakota's `.desktop` is `OnlyShowIn=GNOME`.
-5. **Signed live UKI** with a slim initramfs (decision B) and a BuildStream (or publish
-   step) for the ISO itself; the prototype ran `build.py` in a container.
+5. **Signed live UKI** with a slim initramfs (decision B, #1943). The ISO build itself is
+   settled (owner, 2026-12-06, #1940): BuildStream builds the tools and installer tree
+   (`elements/iso/`), and `mise run build-live-iso` runs `build.py` in `bst shell` against
+   the published `:sealed` image ([`docs/skills/live-iso.md`](../skills/live-iso.md)).
 6. **Tests:** an ISO install test equivalent to `iso-install-test`, including the
    sealed finish (decision C's guard) and FIDO2 unlock on hardware.
-7. **Noctalia's first-run dialog** in the live session, and the polkit rule replaced by
+7. **Noctalia's first-run dialog** in the live session (closed by `iso/installer.bst`
+   since #1940), and the polkit rule replaced by
    the service creating the account itself.
 
 ## Options
