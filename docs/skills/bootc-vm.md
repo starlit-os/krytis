@@ -686,6 +686,56 @@ Gotchas learned the hard way:
 Worth dumping: `systemctl list-jobs`, `systemctl list-units --state=activating`,
 `systemctl --failed`, `findmnt -A`, `journalctl -b -p err`, `ss -tlnp`.
 
+### An interactive root shell on a sealed install with no account yet
+
+When you need to type commands rather than run one probe (#1823 checked `mokutil`,
+`bootctl`, `krytis-secure-boot status` and `bootc upgrade --check` on a freshly installed
+sealed disk), two credentials give a root shell on the serial port, again without
+touching the signed cmdline:
+
+```bash
+printf '[Service]\nExecStart=\nExecStart=-/usr/bin/agetty --autologin root --noclear --keep-baud 115200,57600,38400,9600 %%I $TERM\n' \
+    | base64 -w0 > dropin.b64
+qemu-system-x86_64 ... \
+    -chardev socket,id=ser0,path=ser.sock,server=on,wait=off,logfile=serial.log -serial chardev:ser0 \
+    -smbios type=11,value=io.systemd.credential:getty.ttys.serial=ttyS0 \
+    -smbios "type=11,value=io.systemd.credential.binary:systemd.unit-dropin.serial-getty@ttyS0.service=$(cat dropin.b64)"
+```
+
+**Disposable test VMs only.** Anyone who can open `ser.sock` gets an unauthenticated
+root shell for that boot. Keep the socket in a private scratch directory
+(`install -d -m 0700 /var/tmp/<task>`), never behind `-serial tcp:` or in a shared path,
+and stop the VM and delete the socket when the test is done. Never pass these
+credentials to a machine anyone uses.
+
+- `getty.ttys.serial` makes `systemd-getty-generator` start `serial-getty@ttyS0` even
+  though the UKI's console is `tty0`. The drop-in turns it into a root autologin for
+  that one boot; nothing is written to the disk.
+- **A `home.create.<user>` credential does not give you a user on Krytis.** It's read
+  by `systemd-homed-firstboot.service`, and on a fresh install `krytis-firstboot` owns
+  account creation (`docs/design/first-boot-setup.md`); the login was refused. Use the
+  autologin above for a test boot.
+- The initrd's LUKS passphrase prompt also reaches the serial port, so an encrypted
+  test disk unlocks by writing the passphrase to `ser.sock`.
+
+### `OVMF_VARS_4M.secboot.fd` can be an empty varstore
+
+On melog (CachyOS's edk2 package, checked 2026-12-05) `/usr/share/edk2/ovmf/` has only
+`OVMF_{CODE,VARS}_4M.secboot.fd`, and the "secboot" vars file holds **no keys**:
+`virt-fw-vars -i … --print` lists nothing, so the firmware is in setup mode and Secure
+Boot is off. A test that wants the factory state has to build it:
+
+```bash
+# Microsoft PK/KEK/db, Secure Boot on, Krytis's cert in MokList (as after MokManager)
+virt-fw-vars -i vars.fd -o vars-sb.fd --enroll-microsoft --sb \
+    --add-mok 605dab50-e046-4300-abb6-3dd810dd8b23 krytis-db.cer
+# the same store with Secure Boot off, for an unsigned live boot
+virt-fw-vars -i vars.fd -o vars-off.fd --set-false SecureBootEnable
+```
+
+Deleting `MokNew`/`MokAuth` (`-d MokNew -d MokAuth`) in the same call keeps shim from
+stopping at MokManager for a request the installer queued.
+
 ### When the injected probe unit itself fails: pull the offline journal, don't guess from `serial.log` alone
 
 `serial.log` only has what the probe explicitly `echo`ed to `/dev/ttyS0` (see above) — if
