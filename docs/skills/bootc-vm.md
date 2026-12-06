@@ -702,6 +702,12 @@ qemu-system-x86_64 ... \
     -smbios "type=11,value=io.systemd.credential.binary:systemd.unit-dropin.serial-getty@ttyS0.service=$(cat dropin.b64)"
 ```
 
+**Disposable test VMs only.** Anyone who can open `ser.sock` gets an unauthenticated
+root shell for that boot. Keep the socket in a private scratch directory
+(`install -d -m 0700 /var/tmp/<task>`), never behind `-serial tcp:` or in a shared path,
+and stop the VM and delete the socket when the test is done. Never pass these
+credentials to a machine anyone uses.
+
 - `getty.ttys.serial` makes `systemd-getty-generator` start `serial-getty@ttyS0` even
   though the UKI's console is `tty0`. The drop-in turns it into a root autologin for
   that one boot; nothing is written to the disk.

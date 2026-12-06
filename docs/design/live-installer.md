@@ -1,8 +1,8 @@
 # Live Installer: Dakota's Seed-and-Migrate vs Fisherman
 
 Status: **decided, option B** (owner, 2026-12-06): port seed-and-migrate as a second
-ISO, keep fisherman's published until the new one passes an install test, then retire
-fisherman. Tracked in #1939. Investigation in #1823 (2026-12-05); this document records
+ISO, keep fisherman's published until the new one meets the retirement criteria below,
+then retire fisherman. Tracked in #1939. Investigation in #1823 (2026-12-05); this document records
 what it found and why.
 
 ## Question
@@ -60,7 +60,7 @@ boot setup** behind a VM test while bootc is asked for a command that does it (#
 
 | | Fisherman | Seed-and-migrate (prototype) |
 |---|---|---|
-| Restart to install | Yes: boot the live ISO, install, restart | No: the live session becomes the installed system |
+| Restart after installing | Yes: boot the live ISO, install, then restart into the installed system | No: the live session becomes the installed system; the next restart is an ordinary one |
 | Live session | A second OS (Fedora/Debian container + Debian dracut) | The Krytis image itself |
 | Install time (VM, 40 GB virtio) | Not measured in #1823 | 2 m 45 s plain, 3.5 min sealed, 4.5 min encrypted |
 | ISO size | 4.84 GB (`krytis-live-sealed.iso`, published 2026-11-01) | 6.5 GB at seed zstd level 3 (Dakota's is 5.09 GB). Not tuned: `SEED_ZSTD_LEVEL` |
@@ -99,7 +99,7 @@ boot setup** behind a VM test while bootc is asked for a command that does it (#
   and Krytis follows Dakota's maintained path instead of one Dakota left. Costs the
   most work up front (gaps 1–7) and drops fisherman's tested ISO path.
 - **B. Run both for a while.** Port seed-and-migrate as a second ISO; keep fisherman as
-  the published ISO until the new one passes the same install tests, then retire it.
+  the published ISO until the new one meets the retirement criteria below, then retire it.
   The same work as A plus maintaining two ISO builds during the overlap.
 - **C. Stop.** Keep fisherman; finish its FIDO2 enrollment plan. Least work now, but
   fisherman's main downstream has moved away, and the restart and second OS stay.
@@ -107,8 +107,18 @@ boot setup** behind a VM test while bootc is asked for a command that does it (#
 **Chosen: B, ending in A** (the recommendation, accepted 2026-12-06). The prototype answered every Krytis-specific
 question (greetd, account, sealed UKI, encryption) with a working install, and the
 remaining gaps are known and bounded. Keeping fisherman published until the new ISO
-passes an install test in the same shape as `iso-install-test` avoids a period with
-no tested installer. Gap 1 (the kernel fix) gates making the new ISO the default.
+meets the criteria below avoids a period with no tested installer.
+
+**Retirement criteria** (#1947 retires fisherman when all hold, with the owner's go):
+
+1. The new ISO's install test (#1945) passes for a plain and a passphrase-encrypted
+   install of the sealed image, each booting with Secure Boot enforcing and reporting
+   `bootType: Uki`, no change from `bootc upgrade --check` and no failed units. These
+   are the cases fisherman's `iso-install-test` and `luks-install-test` cover today.
+2. Our kernel carries the btrfs fs-verity fix (#1881, gap 1).
+
+FIDO2 unlock on hardware (#1946) and TPM aren't retirement criteria: fisherman offers
+neither today, so the new ISO already covers more than it.
 
 ## Follow-ups
 
