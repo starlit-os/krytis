@@ -419,6 +419,12 @@ def check_disk(name, ident):
     Install checks the identity when it is called; this checks it again just
     before the wipe, with the kernel's disk sequence number, which changes
     whenever a disk is attached. A disk swapped in between is refused.
+
+    Returns /dev/disk/by-diskseq/<seq>, the path every destructive command
+    gets from here on. The kernel name (/dev/sdb) is reused by the next disk
+    plugged in; this link names only the instance that was checked, and is
+    gone once that disk is, so a later command fails instead of erasing a
+    replacement.
     """
     seq = ident.split('|', 1)[0]
     try:
@@ -429,6 +435,10 @@ def check_disk(name, ident):
     if not seq or now != seq:
         raise RuntimeError('The disks of this computer changed. Choose the disk again.')
     disks.choose(installable_disks(), os.path.basename(name), ident)
+    path = f'/dev/disk/by-diskseq/{seq}'
+    if os.path.realpath(path) != f'/dev/{os.path.basename(name)}':
+        raise RuntimeError('The disks of this computer changed. Choose the disk again.')
+    return path
 
 
 def close_mapping():
@@ -654,9 +664,10 @@ class Installer:
             if self._state != 'idle':
                 raise Refused('An installation is already running.')
             encrypt = bool(options.get('encrypt', True))
+            keys = fido2_devices() if encrypt else []
             settings = {
                 'passphrase': str(options.get('passphrase', '')),
-                'fido2': encrypt and bool(options.get('fido2', bool(fido2_devices()))),
+                'fido2': encrypt and bool(options.get('fido2', bool(keys))),
                 'fido2-pin': str(options.get('fido2-pin', '')),
                 'tpm2': encrypt and bool(options.get('tpm2', False)),
                 'account': account_options(options),
@@ -667,8 +678,14 @@ class Installer:
                 raise Refused('Choose a passphrase of at least 8 characters.')
             if settings['tpm2'] and not has_tpm2():
                 raise Refused(NO_TPM)
-            if settings['fido2'] and not fido2_devices():
+            if settings['fido2'] and not keys:
                 raise Refused('Plug in your security key, or turn off security key unlock.')
+            if settings['fido2'] and len(keys) > 1:
+                # systemd-cryptenroll --fido2-device=auto needs exactly one,
+                # and the disk would already be erased when it found out.
+                raise Refused('Unplug all security keys but the one to use, or '
+                              'turn off security key unlock.')
+            settings['fido2-device'] = keys[0] if settings['fido2'] else ''
             if settings['keymap'] and settings['keymap'] not in keymaps():
                 raise Refused(f'Unknown keymap: {settings["keymap"]}')
             if settings['timezone'] and settings['timezone'] not in timezones():
@@ -774,7 +791,8 @@ class Installer:
             run('swapoff', path)
         os.makedirs(f'{WORK}/repart.d', exist_ok=True)
         close_mapping()
-        check_disk(disk, ident)
+        # Krytis (#1941): from here on the disk is its by-diskseq link.
+        disk = check_disk(disk, ident)
         release_disk(disk)
         quiet('systemctl', 'stop', 'flatpak-preinstall.service')
         with open(f'{WORK}/repart.d/10-esp.conf', 'w') as f:
@@ -853,7 +871,7 @@ class Installer:
                 os.close(fd)
                 env['CREDENTIALS_DIRECTORY'] = creds
             run('systemd-cryptenroll', f'--unlock-key-file={keyfile}',
-                '--fido2-device=auto',
+                f'--fido2-device={self._settings["fido2-device"]}',
                 f'--fido2-with-client-pin={"yes" if pin else "no"}',
                 '--fido2-with-user-presence=yes', root, env=env)
         finally:

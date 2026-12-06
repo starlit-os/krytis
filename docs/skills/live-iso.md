@@ -147,9 +147,21 @@ Krytis changes from #1941:
 - **Keymap and time zone** go through `localectl set-keymap` and `timedatectl set-timezone`
   at the end of the install, so they land in the `/etc` the installed system keeps. They
   are checked against `localectl list-keymaps` and `timedatectl list-timezones` first.
-- **The disk is checked again just before the wipe:** `check_disk()` compares the
-  kernel's disk sequence number (`/sys/block/<name>/diskseq`, the first field of `ident`)
-  and re-runs `disks.choose()`. A disk swapped in after `Install` was called is refused.
+- **The disk is checked again just before the wipe, then named by instance:**
+  `check_disk()` compares the kernel's disk sequence number (`/sys/block/<name>/diskseq`,
+  the first field of `ident`) and re-runs `disks.choose()`. It returns
+  `/dev/disk/by-diskseq/<seq>`, and `wipefs`, `systemd-repart` and `sfdisk` get that link,
+  never `/dev/sdb`. A kernel name is reused by the next disk plugged in; the by-diskseq
+  link names one attached instance and disappears with it, so a disk swapped in between
+  two commands makes the next one fail instead of erasing the replacement (entrapta's
+  review of #1941).
+- **Security keys: exactly one.** `systemd-cryptenroll --fido2-device=auto` fails with
+  more than one key plugged in, and it runs after the disk is erased. `Install` refuses
+  FIDO2 enrollment unless exactly one key is present and passes that key's path
+  explicitly.
+- **The GTK client offers no encryption yet.** The passphrase is the disk's key and the
+  window has no page to ask for it until #1942, so its encryption switch stays off and
+  greyed out while `Installer.options` has no `passphrase`.
 
 To drive it without the UI (tests, debugging), as root in the live session:
 

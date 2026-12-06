@@ -471,6 +471,12 @@ class InstallerApp(Adw.Application):
         self.installer.secure_boot = row.get_active()
         encryption = self._disk_selector.EncryptionRow
         blocker = self.installer.encryption_blocker()
+        # Krytis (#1941): the passphrase is the disk's key, and this window has
+        # no page to ask for it until #1942. Without one the service refuses an
+        # encrypted install, so don't offer it.
+        if not blocker and not self.installer.options.get('passphrase'):
+            blocker = _("Encryption needs a passphrase, which this installer "
+                        "can't ask for yet.")
         if blocker:
             encryption.set_active(False)
             encryption.set_sensitive(False)
