@@ -8,7 +8,12 @@ over D-Bus.
 
 Only an administrator in an active local session, or root, may call it. It
 keeps running after the install, on a system that by then has real
-accounts, and it can erase disks and holds the recovery key.
+accounts, and it can erase disks.
+
+Krytis (#1941): the D-Bus side is GDBus (gi.repository.Gio), because Krytis
+doesn't ship dbus-python. The method and signal names are Dakota's. The
+service also creates the first account, right after the target disk joins
+the filesystem, and encrypts with the user's passphrase (#1823 step 7).
 
 An install has two parts. Preparing the disk can fail without harm and be
 tried again. Once the session starts to move, a failure leaves the live
@@ -21,7 +26,6 @@ import json
 import os
 import pwd
 import re
-import secrets
 import shutil
 import struct
 import subprocess
@@ -30,10 +34,7 @@ import threading
 import time
 import traceback
 
-import dbus
-import dbus.mainloop.glib
-import dbus.service
-from gi.repository import GLib
+from gi.repository import Gio, GLib
 
 import disks
 import origin
@@ -73,12 +74,57 @@ WantedBy=multi-user.target
 """
 
 
-class Denied(dbus.DBusException):
-    _dbus_error_name = 'org.freedesktop.DBus.Error.AccessDenied'
+class Denied(Exception):
+    dbus_name = 'org.freedesktop.DBus.Error.AccessDenied'
 
 
-class Refused(dbus.DBusException):
-    _dbus_error_name = 'org.projectbluefin.Installer.Refused'
+class Refused(Exception):
+    dbus_name = 'org.projectbluefin.Installer.Refused'
+
+
+# Krytis (#1941): the interface Dakota's dbus-python decorators declared, as
+# GDBus introspection data. GetEncryptionOptions is new.
+INTERFACE = f"""
+<node>
+  <interface name="{BUS}">
+    <method name="GetEncryptionBlocker"><arg type="s" direction="out"/></method>
+    <method name="GetEncryptionOptions">
+      <arg name="tpm2" type="b" direction="out"/>
+      <arg name="security_keys" type="as" direction="out"/>
+    </method>
+    <method name="GetDisks"><arg type="a(sssstbs)" direction="out"/></method>
+    <method name="GetSecureBootState">
+      <arg type="b" direction="out"/><arg type="b" direction="out"/>
+    </method>
+    <method name="GetStatus">
+      <arg name="state" type="s" direction="out"/>
+      <arg name="step" type="s" direction="out"/>
+      <arg name="fraction" type="d" direction="out"/>
+      <arg name="key" type="s" direction="out"/>
+      <arg name="mok_queued" type="b" direction="out"/>
+      <arg name="message" type="s" direction="out"/>
+    </method>
+    <method name="Install">
+      <arg name="device" type="s" direction="in"/>
+      <arg name="ident" type="s" direction="in"/>
+      <arg name="options" type="a{{sv}}" direction="in"/>
+    </method>
+    <method name="HandOver"/>
+    <method name="Acknowledge"/>
+    <method name="Restart"/>
+    <signal name="InstallationFinished"/>
+    <signal name="InstallationFailed">
+      <arg name="message" type="s"/><arg name="can_retry" type="b"/>
+    </signal>
+    <signal name="Progress">
+      <arg name="step" type="s"/><arg name="fraction" type="d"/>
+    </signal>
+  </interface>
+</node>
+"""
+# The first account (#1941): what homectl and the user-name rules accept.
+USER_NAME = re.compile(r'[a-z_][a-z0-9_-]{0,30}')
+FIRSTBOOT_MARKER = '/var/lib/krytis/firstboot-done'
 
 
 def log(message):
@@ -135,6 +181,14 @@ def has_tpm2():
             return f.read().strip() == '2'
     except OSError:
         return False
+
+
+def fido2_devices():
+    """The FIDO2 security keys plugged in, as systemd-cryptenroll lists them."""
+    r = quiet('systemd-cryptenroll', '--fido2-device=list')
+    if r.returncode != 0:
+        return []
+    return [l.split()[0] for l in r.stdout.splitlines()[1:] if l.startswith('/dev/')]
 
 
 def live_esp():
@@ -224,14 +278,6 @@ def installable_disks():
     return disks.describe(disks.lsblk(), devices_in_use(), disks.candidates())
 
 
-def new_recovery_key():
-    # The alphabet systemd uses for recovery keys (modhex): the same keys
-    # on every keyboard layout.
-    groups = [''.join(secrets.choice('cbdefghijklnrtuv') for _ in range(8))
-              for _ in range(8)]
-    return '-'.join(groups)
-
-
 def strip_autologin():
     # Krytis (#1823): greetd's live autologin is its [initial_session].
     greetd = '/etc/greetd/config.toml'
@@ -314,6 +360,77 @@ def release_disk(disk):
         raise RuntimeError(f'{", ".join(left)} is still in use')
 
 
+def account_options(options):
+    """Krytis (#1941): the first account from Install's options, checked.
+
+    None when no user name is given: the installed system's first boot then
+    asks for the account (krytis-firstboot), as before.
+    """
+    name = str(options.get('user-name', ''))
+    if not name:
+        return None
+    if not USER_NAME.fullmatch(name):
+        raise Refused('A user name starts with a lowercase letter and has at '
+                      'most 31 lowercase letters, digits, "-" and "_".')
+    try:
+        pwd.getpwnam(name)
+        raise Refused(f'The user name {name} is taken by a system account.')
+    except KeyError:
+        pass
+    password = str(options.get('password', ''))
+    if not password:
+        raise Refused('Choose a password for your account.')
+    real_name = str(options.get('real-name', '')) or name
+    if any(c in real_name for c in ':\n'):
+        raise Refused('A full name cannot contain ":" or a line break.')
+    return {'user-name': name, 'real-name': real_name, 'password': password}
+
+
+def keymaps():
+    return set(quiet('localectl', 'list-keymaps', '--no-pager').stdout.split())
+
+
+def timezones():
+    return set(quiet('timedatectl', 'list-timezones', '--no-pager').stdout.split())
+
+
+def create_account(account):
+    """Krytis (#1941): the first account, as krytis-firstboot makes it.
+
+    The settings are files/systemd-firstboot/firstboot-wizard.sh's. It runs
+    once the target disk is part of the filesystem: --disk-size=35% is of
+    the free space at creation, and on zram plus the seed that would be a
+    tiny home. The password goes to homectl in its environment
+    (NEWPASSWORD, which only root can read), never on the command line.
+    """
+    env = dict(os.environ, NEWPASSWORD=account['password'])
+    run('homectl', 'create', account['user-name'],
+        f'--real-name={account["real-name"]}',
+        '--member-of=wheel',
+        '--auto-resize-mode=off', '--rebalance-weight=off', '--disk-size=35%',
+        '--luks-offline-discard=no', env=env)
+    os.makedirs(os.path.dirname(FIRSTBOOT_MARKER), exist_ok=True)
+    open(FIRSTBOOT_MARKER, 'w').close()
+
+
+def check_disk(name, ident):
+    """Krytis (#1941): the disk about to be erased is still the confirmed one.
+
+    Install checks the identity when it is called; this checks it again just
+    before the wipe, with the kernel's disk sequence number, which changes
+    whenever a disk is attached. A disk swapped in between is refused.
+    """
+    seq = ident.split('|', 1)[0]
+    try:
+        with open(f'/sys/block/{os.path.basename(name)}/diskseq') as f:
+            now = f.read().strip()
+    except OSError:
+        now = ''
+    if not seq or now != seq:
+        raise RuntimeError('The disks of this computer changed. Choose the disk again.')
+    disks.choose(installable_disks(), os.path.basename(name), ident)
+
+
 def close_mapping():
     """Close a LUKS mapping left by an install that did not get to the move."""
     if not os.path.exists(f'/dev/mapper/{MAPPING}'):
@@ -323,28 +440,129 @@ def close_mapping():
     run('/usr/bin/systemd-cryptsetup', 'detach', MAPPING)
 
 
-class Installer(dbus.service.Object):
-    def __init__(self, bus, loop):
-        super().__init__(bus, OBJ)
-        self._bus = bus
+class Installer:
+    def __init__(self, loop):
+        self._conn = None
         self._loop = loop
         self._lock = threading.Lock()
         self._state = 'idle'
         self._step = ''
         self._fraction = 0.0
-        self._key = ''
+        self._key = ''  # Krytis: always empty, the passphrase is the key
         self._mok_queued = False
         self._message = ''  # the error of a failed install, or a warning
+        self._settings = {}  # Install's checked options, for the install thread
         self._restore()
+
+    # -- the bus (Krytis #1941: GDBus) -------------------------------------
+    def register(self, conn):
+        self._conn = conn
+        info = Gio.DBusNodeInfo.new_for_xml(INTERFACE).interfaces[0]
+        conn.register_object(OBJ, info, self._on_call, None, None)
+
+    def _on_call(self, conn, sender, path, interface, method, params, invocation):
+        handlers = {
+            'GetEncryptionBlocker': ('(s)', self.GetEncryptionBlocker),
+            'GetEncryptionOptions': ('(bas)', self.GetEncryptionOptions),
+            'GetDisks': ('(a(sssstbs))', self.GetDisks),
+            'GetSecureBootState': ('(bb)', self.GetSecureBootState),
+            'GetStatus': ('(ssdsbs)', self.GetStatus),
+            'Install': (None, self.Install),
+            'HandOver': (None, self.HandOver),
+            'Acknowledge': (None, self.Acknowledge),
+            'Restart': (None, self.Restart),
+        }
+        signature, handler = handlers[method]
+        try:
+            self._authorize(sender)
+            result = handler(*params.unpack())
+        except (Denied, Refused) as error:
+            invocation.return_dbus_error(error.dbus_name, str(error))
+            return
+        except Exception as error:  # a bug: say so instead of hanging the caller
+            traceback.print_exc()
+            invocation.return_dbus_error('org.freedesktop.DBus.Error.Failed',
+                                         str(error) or type(error).__name__)
+            return
+        if signature is None:
+            invocation.return_value(None)
+            return
+        if not isinstance(result, tuple):  # a single out argument
+            result = (result,)
+        invocation.return_value(GLib.Variant(signature, result))
+
+    def _emit(self, name, signature=None, args=()):
+        value = GLib.Variant(signature, args) if signature else None
+        self._conn.emit_signal(None, OBJ, BUS, name, value)
+        return False
+
+    def _bus_call(self, name, path, interface, method, args, reply):
+        return self._conn.call_sync(
+            name, path, interface, method, args, GLib.VariantType(reply),
+            Gio.DBusCallFlags.NONE, 5000, None).unpack()
+
+    def _property(self, path, interface, prop):
+        return self._bus_call('org.freedesktop.login1', path,
+                              'org.freedesktop.DBus.Properties', 'Get',
+                              GLib.Variant('(ss)', (interface, prop)), '(v)')[0]
+
+    def _caller_session(self, uid, pid):
+        """The logind session the caller runs in, or its user's display session.
+
+        Apps started by a compositor often run as user services outside any
+        session, so GetSessionByPID can fail for a legitimate caller. The
+        user's display session is then the one that must be local and active.
+        """
+        manager = ('org.freedesktop.login1', '/org/freedesktop/login1',
+                   'org.freedesktop.login1.Manager')
+        try:
+            return self._bus_call(*manager, 'GetSessionByPID',
+                                  GLib.Variant('(u)', (pid,)), '(o)')[0]
+        except GLib.Error:
+            pass
+        try:
+            user = self._bus_call(*manager, 'GetUser',
+                                  GLib.Variant('(u)', (uid,)), '(o)')[0]
+            display = self._property(user, 'org.freedesktop.login1.User', 'Display')
+        except GLib.Error:
+            return None
+        return display[1] if display and display[1] != '/' else None
+
+    def _authorize(self, sender):
+        """Root, or an administrator whose session is active and local.
+
+        Krytis (#1941): Dakota checked only that the user had an active
+        session somewhere; this checks the caller's own session.
+        """
+        creds = self._bus_call('org.freedesktop.DBus', '/org/freedesktop/DBus',
+                               'org.freedesktop.DBus', 'GetConnectionCredentials',
+                               GLib.Variant('(s)', (sender,)), '(a{sv})')[0]
+        uid = creds['UnixUserID']
+        if uid == 0:
+            return
+        try:
+            user = pwd.getpwuid(uid)
+            admin = grp.getgrnam(ADMIN_GROUP).gr_gid
+            is_admin = admin in os.getgrouplist(user.pw_name, user.pw_gid)
+        except KeyError:
+            is_admin = False
+        session = self._caller_session(uid, creds.get('ProcessID', 0))
+        local = False
+        if session:
+            try:
+                iface = 'org.freedesktop.login1.Session'
+                local = (self._property(session, iface, 'Active')
+                         and not self._property(session, iface, 'Remote'))
+            except GLib.Error:
+                local = False
+        if not is_admin or not local:
+            log(f'refused a call from uid {uid}')
+            raise Denied('Only an administrator in the active session may '
+                         'use the installer.')
 
     # -- state ------------------------------------------------------------
     def _save(self):
-        """Keep the outcome where a restarted daemon finds it.
-
-        The recovery key is shown at the end of the install, in another
-        session than the one that started it. Without this a daemon crash
-        in between would lose the only copy.
-        """
+        """Keep the outcome where a restarted daemon finds it."""
         os.makedirs(WORK, exist_ok=True)
         fd = os.open(f'{STATE}.new', os.O_WRONLY | os.O_CREAT | os.O_TRUNC,
                      0o600)
@@ -371,95 +589,90 @@ class Installer(dbus.service.Object):
         log(f'restarted; the install is {self._state}')
         self._save()
 
-    def _authorize(self, sender):
-        uid = self._bus.get_unix_user(sender)
-        if uid == 0:
-            return
-        try:
-            user = pwd.getpwuid(uid)
-            admin = grp.getgrnam(ADMIN_GROUP).gr_gid
-            is_admin = admin in os.getgrouplist(user.pw_name, user.pw_gid)
-        except KeyError:
-            is_admin = False
-        state = quiet('loginctl', 'show-user', str(uid),
-                      '--property=State', '--value').stdout.strip()
-        if not is_admin or state != 'active':
-            log(f'refused a call from uid {uid}')
-            raise Denied('Only an administrator in the active session may '
-                         'use the installer.')
-
     # -- signals ----------------------------------------------------------
-    @dbus.service.signal(BUS, signature='')
     def InstallationFinished(self):
-        pass
+        GLib.idle_add(self._emit, 'InstallationFinished')
 
-    @dbus.service.signal(BUS, signature='sb')
     def InstallationFailed(self, message, can_retry):
-        pass
-
-    @dbus.service.signal(BUS, signature='sd')
-    def Progress(self, step, fraction):
-        pass
+        GLib.idle_add(self._emit, 'InstallationFailed', '(sb)', (message, can_retry))
 
     def _progress(self, step, fraction):
         if step != self._step:
             log(step)
         self._step, self._fraction = step, float(fraction)
-        GLib.idle_add(lambda: self.Progress(step, float(fraction)) and False)
+        GLib.idle_add(self._emit, 'Progress', '(sd)', (step, float(fraction)))
 
     # -- methods ----------------------------------------------------------
-    @dbus.service.method(BUS, in_signature='', out_signature='s',
-                         sender_keyword='sender')
-    def GetEncryptionBlocker(self, sender=None):
-        """Why the disk cannot be encrypted on this computer, or ''."""
-        self._authorize(sender)
-        return '' if has_tpm2() else NO_TPM
+    def GetEncryptionBlocker(self):
+        """Why the disk cannot be encrypted on this computer, or ''.
 
-    @dbus.service.method(BUS, in_signature='', out_signature='a(sssstbs)',
-                         sender_keyword='sender')
-    def GetDisks(self, sender=None):
-        self._authorize(sender)
-        return dbus.Array(
-            [(d.name, d.ident, d.model, d.transport, dbus.UInt64(d.size),
-              d.has_data, d.problem) for d in installable_disks()],
-            signature='(sssstbs)')
+        Krytis (#1823 step 7): nothing; a passphrase always works.
+        """
+        return ''
 
-    @dbus.service.method(BUS, in_signature='', out_signature='bb',
-                         sender_keyword='sender')
-    def GetSecureBootState(self, sender=None):
-        self._authorize(sender)
+    def GetEncryptionOptions(self):
+        """Krytis (#1941): whether a TPM 2.0 is there, and the security keys
+        plugged in, for the encryption page to offer."""
+        return has_tpm2(), fido2_devices()
+
+    def GetDisks(self):
+        return [(d.name, d.ident, d.model, d.transport, d.size,
+                 d.has_data, d.problem) for d in installable_disks()]
+
+    def GetSecureBootState(self):
         return secure_boot_enabled(), key_enrolled()
 
-    @dbus.service.method(BUS, in_signature='', out_signature='ssdsbs',
-                         sender_keyword='sender')
-    def GetStatus(self, sender=None):
+    def GetStatus(self):
         """state, step, fraction, recovery key, MOK enrolment queued, message.
 
         The state is idle, preparing, installing, finished or failed. The
-        key is only given out once the install has finished, and is empty
-        for a disk that is not encrypted.
+        key is always empty on Krytis: the user's passphrase is the key.
         """
-        self._authorize(sender)
         key = self._key if self._state == 'finished' else ''
         return (self._state, self._step, self._fraction, key,
                 self._mok_queued, self._message)
 
-    @dbus.service.method(BUS, in_signature='ssa{sv}', out_signature='',
-                         sender_keyword='sender')
-    def Install(self, device, ident, options, sender=None):
+    def Install(self, device, ident, options):
         """Erase the disk `device` and install on it.
 
         `ident` is the identity GetDisks gave for it, so a disk that took
-        over the name since then is not erased in its place. The options
-        are `encrypt` and `secure-boot`, both on unless given as false.
+        over the name since then is not erased in its place.
+
+        Options (Krytis, #1823 step 7 and #1941):
+          encrypt      b  encrypt the disk (default true)
+          passphrase   s  the LUKS passphrase, at least 8 characters
+          fido2        b  enrol the plugged-in security key (default: one is)
+          fido2-pin    s  its PIN, if it has one
+          tpm2         b  also unlock with the TPM (default false)
+          user-name    s  the first account; without it the installed
+          real-name    s    system asks on its first boot instead
+          password     s
+          keymap       s  console and X keymap, such as "de" (optional)
+          timezone     s  such as "Europe/Berlin" (optional)
         """
-        self._authorize(sender)
         with self._lock:
             if self._state != 'idle':
                 raise Refused('An installation is already running.')
             encrypt = bool(options.get('encrypt', True))
-            if encrypt and not has_tpm2():
+            settings = {
+                'passphrase': str(options.get('passphrase', '')),
+                'fido2': encrypt and bool(options.get('fido2', bool(fido2_devices()))),
+                'fido2-pin': str(options.get('fido2-pin', '')),
+                'tpm2': encrypt and bool(options.get('tpm2', False)),
+                'account': account_options(options),
+                'keymap': str(options.get('keymap', '')),
+                'timezone': str(options.get('timezone', '')),
+            }
+            if encrypt and len(settings['passphrase']) < 8:
+                raise Refused('Choose a passphrase of at least 8 characters.')
+            if settings['tpm2'] and not has_tpm2():
                 raise Refused(NO_TPM)
+            if settings['fido2'] and not fido2_devices():
+                raise Refused('Plug in your security key, or turn off security key unlock.')
+            if settings['keymap'] and settings['keymap'] not in keymaps():
+                raise Refused(f'Unknown keymap: {settings["keymap"]}')
+            if settings['timezone'] and settings['timezone'] not in timezones():
+                raise Refused(f'Unknown time zone: {settings["timezone"]}')
             try:
                 disk = disks.choose(installable_disks(), str(device),
                                     str(ident))
@@ -468,45 +681,29 @@ class Installer(dbus.service.Object):
             # An unsigned image carries no key to enrol.
             want_sb = (bool(options.get('secure-boot', True))
                        and os.path.exists(CERT))
+            self._settings = settings
             self._state = 'preparing'
             self._message = ''
-            self._key = new_recovery_key() if encrypt else ''
+            self._key = ''
             self._mok_queued = want_sb and not key_enrolled()
             self._save()
         log(f'installing on {disk.name} ({disk.model}, {disk.size} bytes), '
             f'{"encrypted" if encrypt else "not encrypted"}')
         threading.Thread(target=self._install, daemon=True,
-                         args=(f'/dev/{disk.name}', encrypt, want_sb)).start()
+                         args=(f'/dev/{disk.name}', disk.ident, encrypt,
+                               want_sb)).start()
 
-    @dbus.service.method(BUS, in_signature='', out_signature='',
-                         sender_keyword='sender')
-    def HandOver(self, sender=None):
-        """End the live session so GDM runs initial setup for the real account.
+    def HandOver(self):
+        """Dakota: end the live session so GDM runs initial setup.
 
-        Refused until the session is moving to the disk: an account made
-        before that would be on a system that may never be installed.
+        Krytis: refused. There is no GDM initial setup to hand over to, and
+        this service creates the account itself (#1941), so the live
+        session stays to show the result.
         """
-        self._authorize(sender)
-        # Krytis (#1940): there is no GDM initial setup to hand over to. Ending
-        # the live session would leave greetd with no account and no installer
-        # window for the result. #1941 creates the account in this service
-        # instead; until then the session stays.
         raise Refused('Handing over to account setup is not available on Krytis.')
-        if self._state not in ('installing', 'finished'):
-            raise Refused('The installation has not started.')
-        strip_autologin()
-        # GDM refuses initial setup once any session has started this boot
-        try:
-            os.unlink('/run/gdm/gdm.ran-initial-setup')
-        except FileNotFoundError:
-            pass
-        subprocess.Popen(['loginctl', 'terminate-user', 'live'])
 
-    @dbus.service.method(BUS, in_signature='', out_signature='',
-                         sender_keyword='sender')
-    def Acknowledge(self, sender=None):
-        """The user has seen the result and the recovery key: forget it and stop."""
-        self._authorize(sender)
+    def Acknowledge(self):
+        """The user has seen the result: forget it and stop."""
         if self._state != 'finished':
             raise Refused('The installation has not finished.')
         for path in (AUTOSTART, STATE):
@@ -519,18 +716,15 @@ class Installer(dbus.service.Object):
         # After the reply is on its way.
         GLib.timeout_add(500, self._loop.quit)
 
-    @dbus.service.method(BUS, in_signature='', out_signature='',
-                         sender_keyword='sender')
-    def Restart(self, sender=None):
-        self._authorize(sender)
+    def Restart(self):
         if self._state in ('preparing', 'installing'):
             raise Refused('The installation is still running.')
         subprocess.Popen(['systemctl', 'reboot'])
 
     # -- the install ------------------------------------------------------
-    def _install(self, disk, encrypt, want_sb):
+    def _install(self, disk, ident, encrypt, want_sb):
         try:
-            esp, root, target = self._prepare(disk, encrypt)
+            esp, root, target = self._prepare(disk, ident, encrypt)
         except Exception as e:  # report every failure to the UI
             self._failed(e, can_retry=True)
             return
@@ -546,7 +740,7 @@ class Installer(dbus.service.Object):
         log('finished')
         # The system is installed whether or not this works.
         start_flatpak_preinstall()
-        GLib.idle_add(lambda: self.InstallationFinished() and False)
+        self.InstallationFinished()
 
     def _failed(self, error, can_retry):
         traceback.print_exc()
@@ -564,10 +758,9 @@ class Installer(dbus.service.Object):
         self._step, self._fraction = '', 0.0
         self._save()
         log(f'failed: {message}')
-        GLib.idle_add(
-            lambda: self.InstallationFailed(message, can_retry) and False)
+        self.InstallationFailed(message, can_retry)
 
-    def _prepare(self, disk, encrypt):
+    def _prepare(self, disk, ident, encrypt):
         """Partition the disk, and encrypt and unlock it. Safe to repeat.
 
         Returns the ESP, the root partition and the device the filesystem
@@ -581,50 +774,91 @@ class Installer(dbus.service.Object):
             run('swapoff', path)
         os.makedirs(f'{WORK}/repart.d', exist_ok=True)
         close_mapping()
+        check_disk(disk, ident)
         release_disk(disk)
         quiet('systemctl', 'stop', 'flatpak-preinstall.service')
         with open(f'{WORK}/repart.d/10-esp.conf', 'w') as f:
             f.write('[Partition]\nType=esp\nFormat=vfat\nSizeMinBytes=2G\n'
                     f'SizeMaxBytes=2G\nCopyFiles={live_esp()}:/\n')
+        tpm2 = encrypt and self._settings['tpm2']
+        fido2 = encrypt and self._settings['fido2']
         with open(f'{WORK}/repart.d/50-root.conf', 'w') as f:
-            f.write(disks.root_partition(encrypt))
+            f.write(disks.root_partition(encrypt, tpm2))
         repart = ['systemd-repart', '--dry-run=no', '--empty=force',
                   f'--definitions={WORK}/repart.d', '--no-pager']
-        if encrypt:
-            # With Secure Boot off the policy would change when it is turned
-            # on, so bind to no PCR now and let the reseal unit bind to PCR 7
-            # later.
-            pcrs = '7' if secure_boot_enabled() else ''
-            keyfile = f'{WORK}/key'
-            fd = os.open(keyfile, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-            try:
-                os.write(fd, self._key.encode())
-                os.close(fd)
+        if not encrypt:
+            run(*repart, disk)
+            run('udevadm', 'settle')
+            esp, root = self._partitions(disk)
+            return esp, root, root
+        keyfile = f'{WORK}/key'
+        fd = os.open(keyfile, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        try:
+            # Exactly the passphrase: no newline, or typing it would not match.
+            os.write(fd, self._settings['passphrase'].encode())
+            os.close(fd)
+            if tpm2:
+                # With Secure Boot off the policy would change when it is
+                # turned on, so bind to no PCR now and let the reseal unit
+                # bind to PCR 7 later.
+                pcrs = '7' if secure_boot_enabled() else ''
                 run(*repart, f'--key-file={keyfile}', '--tpm2-device=auto',
                     f'--tpm2-pcrs={pcrs}', disk)
-            finally:
+            else:
+                run(*repart, f'--key-file={keyfile}', disk)
+            run('udevadm', 'settle')
+            esp, root = self._partitions(disk)
+            if fido2:
+                self._progress('Touch your security key', 0.08)
+                self._enroll_fido2(root, keyfile)
+            self._progress('Unlocking the new disk', 0.12)
+            run('/usr/lib/systemd/systemd-cryptsetup', 'attach', MAPPING, root,
+                keyfile, 'headless=1')
+        finally:
+            if os.path.exists(keyfile):
                 os.unlink(keyfile)
-        else:
-            run(*repart, disk)
-        run('udevadm', 'settle')
+        return esp, root, f'/dev/mapper/{MAPPING}'
+
+    def _partitions(self, disk):
+        """The ESP and root partition repart made, with grow-at-boot cleared."""
         parts = run('lsblk', '-ln', '-o', 'PATH', disk).split()[1:]
         if len(parts) != 2:
             raise RuntimeError(f'expected two partitions on {disk}, '
                                f'found {len(parts)}')
-        esp, root = parts
         # systemd-repart flags a root partition to be grown at boot, also
         # with GrowFileSystem=no. The filesystem fills it already, and on
         # an unencrypted root systemd-growfs-root.service would fail on
         # every boot: / is the composefs image, which cannot be grown.
         run('sfdisk', '--part-attrs', disk, '2', '')
         run('udevadm', 'settle')
-        if not encrypt:
-            return esp, root, root
+        return parts
 
-        self._progress('Unlocking the new disk with the security chip', 0.12)
-        run('/usr/bin/systemd-cryptsetup', 'attach', MAPPING, root, '-',
-            'tpm2-device=auto,headless=1')
-        return esp, root, f'/dev/mapper/{MAPPING}'
+    def _enroll_fido2(self, root, keyfile):
+        """Krytis (#1823 step 7): add a FIDO2 token to the root's LUKS header.
+
+        The PIN, if the key has one, goes to systemd-cryptenroll as the
+        cryptenroll.fido2-pin credential, never on the command line
+        (docs/plans/2026-08-06-fido2-installer-enrollment.md). The initrd's
+        krytis-fido2-root-unlock tries the token before the passphrase.
+        """
+        pin = self._settings['fido2-pin']
+        creds = f'{WORK}/creds'
+        os.makedirs(creds, mode=0o700, exist_ok=True)
+        env = dict(os.environ)
+        try:
+            if pin:
+                fd = os.open(f'{creds}/cryptenroll.fido2-pin',
+                             os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o400)
+                os.write(fd, pin.encode())
+                os.close(fd)
+                env['CREDENTIALS_DIRECTORY'] = creds
+            run('systemd-cryptenroll', f'--unlock-key-file={keyfile}',
+                '--fido2-device=auto',
+                f'--fido2-with-client-pin={"yes" if pin else "no"}',
+                '--fido2-with-user-presence=yes', root, env=env)
+        finally:
+            for name in os.listdir(creds):
+                os.unlink(f'{creds}/{name}')
 
     def _finish_sealed(self, e, esp, target, digest, entry, rel, os_id, version):
         """Krytis (#1823 step 6): the ESP of a sealed install.
@@ -690,6 +924,50 @@ class Installer(dbus.service.Object):
                              '&& sudo krytis-secure-boot enroll" once started.')
         os.sync()
 
+    def _create_account(self):
+        """Krytis (#1941): the first account, while the data moves.
+
+        A failure doesn't stop the install: the installed system's first boot
+        asks for the account instead (krytis-firstboot), and the message says
+        so.
+        """
+        account = self._settings.get('account')
+        if not account:
+            return
+        self._progress('Creating your account', 0.16)
+        try:
+            create_account(account)
+            log(f'created account {account["user-name"]}')
+        except Exception as error:
+            log(f'account: {error}')
+            self._message = ("Your account couldn't be created. The computer "
+                             'asks for it on its first start.')
+        finally:
+            account['password'] = ''
+
+    def _apply_locale(self):
+        """Krytis (#1941): the keymap and time zone, written to the /etc the
+        installed system keeps. Optional: without them the image's defaults
+        stay, as krytis-firstboot leaves them when skipped.
+
+        systemd-firstboot writes the files itself, as krytis-firstboot does.
+        localectl and timedatectl don't work here: in the VM test timedated
+        answered "Access denied" to this root service and localed wrote
+        nothing. --force replaces the image's defaults (the factory
+        vconsole.conf, the absolute link to UTC); without a value for the
+        other settings it writes nothing else.
+        """
+        args = []
+        if self._settings.get('keymap'):
+            args.append(f'--keymap={self._settings["keymap"]}')
+        if self._settings.get('timezone'):
+            args.append(f'--timezone={self._settings["timezone"]}')
+        if not args:
+            return
+        r = quiet('systemd-firstboot', '--force', '--welcome=no', *args)
+        if r.returncode != 0:
+            log(f'systemd-firstboot {" ".join(args)}: {(r.stderr or r.stdout).strip()}')
+
     def _move(self, esp, root, target, want_sb):
         self._progress('Moving this session to your disk', 0.15)
         before = fs_devices()
@@ -698,6 +976,7 @@ class Installer(dbus.service.Object):
         seed = [d for d in before if 'zram' not in d]
         for d in zram:
             run('btrfs', 'device', 'remove', d, LIVE_FS)
+        self._create_account()
         for d in seed:
             total = max(before[d], 1)
             p = subprocess.Popen(['btrfs', 'device', 'remove', d, LIVE_FS],
@@ -803,7 +1082,8 @@ class Installer(dbus.service.Object):
         # making the install any less complete.
         open(CLEANUP_MARKER, 'w').close()
         strip_autologin()
-        if target != root and not secure_boot_enabled():
+        self._apply_locale()
+        if target != root and self._settings['tpm2'] and not secure_boot_enabled():
             partuuid = run('lsblk', '-dno', 'PARTUUID', root).strip()
             open('/etc/dakota-tpm-reseal-pending', 'w').close()
             enable_unit('dakota-tpm-reseal.service',
@@ -825,11 +1105,19 @@ class Installer(dbus.service.Object):
         self._progress('Done', 1.0)
 
 
+def main():
+    loop = GLib.MainLoop()
+    installer = Installer(loop)
+
+    def lost(conn, name):
+        log(f'lost the bus name {name}')
+        loop.quit()
+
+    # Register the object before the name is ours, so no call finds it missing.
+    Gio.bus_own_name(Gio.BusType.SYSTEM, BUS, Gio.BusNameOwnerFlags.NONE,
+                     lambda conn, name: installer.register(conn), None, lost)
+    loop.run()
+
+
 if __name__ == '__main__':
-    dbus.mainloop.glib.DBusGMainLoop(set_as_default=True)
-    dbus.mainloop.glib.threads_init()
-    system_bus = dbus.SystemBus()
-    main_loop = GLib.MainLoop()
-    name = dbus.service.BusName(BUS, system_bus)
-    Installer(system_bus, main_loop)
-    main_loop.run()
+    main()

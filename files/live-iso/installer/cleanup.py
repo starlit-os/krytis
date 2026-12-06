@@ -9,6 +9,7 @@ of the live session stays behind.
 from __future__ import annotations
 
 import os
+import pwd
 import shutil
 import subprocess
 import sys
@@ -16,6 +17,14 @@ import sys
 LIST = "/var/opt/dakota-installer/cleanup-paths"
 MARKER = "/etc/dakota-live-cleanup-pending"
 ROOTS = ("/etc/", "/var/")
+
+
+def account_exists(name: str) -> bool:
+    try:
+        pwd.getpwnam(name)
+    except KeyError:
+        return False
+    return True
 
 
 def removable(path: str) -> bool:
@@ -36,9 +45,12 @@ def main() -> int:
     failed = False
     result = subprocess.run(["userdel", "--remove", "live"],
                             capture_output=True, text=True)
-    # 6: the account is already gone.
-    if result.returncode not in (0, 6):
+    if result.returncode != 0:
         print(f"userdel: {result.stderr.strip()}", file=sys.stderr)
+    # Krytis (#1941): what counts is that the account is gone. userdel also
+    # fails (exit 12) after removing it when /home/live isn't the user's,
+    # which is how the seed has it; the paths below remove the directory.
+    if account_exists("live"):
         # Krytis (#1940): the live user has no password and is in wheel, so it
         # must not outlive a failed cleanup. Keep this script, its unit and
         # the marker, and try again on the next boot.

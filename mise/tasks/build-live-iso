@@ -131,6 +131,11 @@ echo "==> [3/4] build.py (seed zstd level ${ZSTD_LEVEL})"
 # SEED_UNUSED_WARN_ONLY: btrfs-progs 7.1 leaves ~2.3 GiB unused in the seed,
 # over check-seed.py's 2 GiB limit, until #1944 packages 7.3 with Dakota's
 # --shrink patch. Drop it then.
+# unshare --map-root-user: bst shell runs as the calling user, not root, and
+# mkfs.btrfs --rootdir records each file's owner. Without the root-mapped
+# namespace the seed's /etc (shadow and sudoers included) belongs to that
+# user's uid on the installed system (#1941). The first `--` is mise's, the
+# second bst's, so bst doesn't read the command's own options.
 # REQUIRE_SEALED_UKI: fail unless the image carries its signed UKI, so a
 # signed but unsealed image can't become an ISO that installs a kernel/initrd
 # entry (--allow-unsealed turns it off).
@@ -138,7 +143,8 @@ mise run bst "${BST_PULL[@]}" shell \
     --mount "$(host_path "$WORK/image")" /image \
     --mount "$(host_path "$WORK/build")" /build \
     --mount "$(host_path "$WORK/out")" /out \
-    iso/tools.bst -- \
+    iso/tools.bst -- -- \
+    unshare --map-root-user \
     env WORK=/build ROOT_WORK=/build TMPDIR=/build \
         SOURCE_DATE_EPOCH="$SOURCE_DATE_EPOCH" \
         SEED_ZSTD_LEVEL="$ZSTD_LEVEL" SEED_UNUSED_WARN_ONLY=1 \

@@ -82,7 +82,9 @@ boot setup** behind a VM test while bootc is asked for a command that does it (#
 2. **btrfs-progs 7.3** with Dakota's `--shrink` patch for the seed build (we have
    7.1; the seed-size check was made a warning in the prototype).
 3. **Installer service on GDBus.** Krytis has no `dbus-python`; the prototype drove
-   the service's methods directly.
+   the service's methods directly. Done in #1941: the service and client use GDBus, the
+   service creates the account and applies the step 7 encryption options
+   ([`docs/skills/live-iso.md`](../skills/live-iso.md) § The installer service).
 4. **Installer screens:** passphrase, security key, TPM, the account page, keymap and
    timezone; Dakota's `.desktop` is `OnlyShowIn=GNOME`.
 5. **Signed live UKI** with a slim initramfs (decision B, #1943). The ISO build itself is
@@ -92,8 +94,8 @@ boot setup** behind a VM test while bootc is asked for a command that does it (#
 6. **Tests:** an ISO install test equivalent to `iso-install-test`, including the
    sealed finish (decision C's guard) and FIDO2 unlock on hardware.
 7. **Noctalia's first-run dialog** in the live session (closed by `iso/installer.bst`
-   since #1940), and the polkit rule replaced by
-   the service creating the account itself.
+   since #1940), and the polkit rule replaced by the service creating the account itself
+   (#1941).
 
 ## Options
 

@@ -65,10 +65,19 @@ Krytis has no `iso/live.bst`, because:
    rejected: cryptographic signature verification failed` before any layer is fetched.
 2. `mise run bst build iso/tools.bst` (`--pull` passes through for bow).
 3. `mise run bst shell --mount <work>/image /image --mount <work>/build /build --mount
-   <work>/out /out iso/tools.bst -- env WORK=/build ROOT_WORK=/build TMPDIR=/build …
-   python3 /usr/libexec/dakota-live-iso/build.py /image /out <origin>`. The sandbox root is
-   read-only, so everything `build.py` writes is one of those mounts. `ROOT_WORK` and
-   `TMPDIR` go to disk too, or the seed tree lands in the sandbox's RAM.
+   <work>/out /out iso/tools.bst -- -- unshare --map-root-user env WORK=/build
+   ROOT_WORK=/build TMPDIR=/build … python3 /usr/libexec/dakota-live-iso/build.py /image /out
+   <origin>`. The sandbox root is read-only, so everything `build.py` writes is one of those
+   mounts. `ROOT_WORK` and `TMPDIR` go to disk too, or the seed tree lands in the sandbox's
+   RAM.
+   **`bst shell` runs as the calling user, not root** (`id` in it prints `uid=1000` on
+   melog), and `mkfs.btrfs --rootdir` records each file's owner. #1940's first ISOs were
+   built that way, and on the installed system 1031 of 1044 entries in `/etc`, `/etc/shadow`
+   and `/etc/sudoers` included, belonged to uid 1000 (found by the #1941 VM test,
+   2026-12-06). `unshare --map-root-user` inside the sandbox makes the build root, as it is
+   in Dakota's BuildStream sandbox, and `build.py` now refuses to run as anyone else. The
+   first `--` is mise's and the second bst's; with one, bst reads the command's own options
+   (`-c`, `--map-root-user`) as its own.
    The task sets `REQUIRE_SEALED_UKI=1`, which makes `build.py` fail if the image has no
    `/boot/EFI/Linux/*.efi`. Without it, a signed but unsealed image would quietly become an
    ISO that installs a kernel/initrd entry. Pass `--allow-unsealed` to build from an
@@ -104,6 +113,59 @@ bigger lever is the ~2.3 GiB of empty block groups that btrfs-progs 7.1's `--shr
 leaves in the seed. Dakota's 7.3 patch removes them (#1944), which should bring the ISO to
 about 4.4 GB at level 3, under fisherman's 4.84 GB. Measure again once #1944 lands.
 
+## The installer service (`files/live-iso/installer/daemon.py`)
+
+Dakota's service (`org.gnome.Installer1` on the system bus, `dakota-installer.service`) with
+Krytis changes from #1941:
+
+- **GDBus, not dbus-python.** Krytis doesn't ship dbus-python, so both the service and the
+  GTK client (`ui/installer.py`) use `gi.repository.Gio`. The interface is in `INTERFACE`;
+  method and signal names are Dakota's. Errors keep their D-Bus names
+  (`org.projectbluefin.Installer.Refused`, `org.freedesktop.DBus.Error.AccessDenied`), and
+  the client strips them with `Gio.DBusError.strip_remote_error`.
+- **Who may call it:** root, or a `wheel` member whose **own** logind session is active and
+  not remote. Dakota checked only that the user had an active session somewhere. The
+  caller's PID comes from `GetConnectionCredentials`; when `GetSessionByPID` finds no session
+  (an app the compositor started as a user service), the user's display session is checked
+  instead. Verified in the VM: `nobody` is refused, and `live` calling from a
+  `systemd-run --uid=live` service, outside any session, is let in.
+- **`Install(device, ident, options)` options:** `encrypt` (default true), `passphrase`
+  (at least 8 characters; it is the LUKS key, there is no recovery key), `fido2` (default:
+  a key is plugged in), `fido2-pin`, `tpm2` (default false), `user-name`, `real-name`,
+  `password`, `keymap`, `timezone`. Everything is checked before the disk is touched.
+  `GetEncryptionOptions()` returns whether there is a TPM 2.0 and the security keys
+  plugged in, for #1942's encryption page.
+- **The account** is created with `homectl create` and krytis-firstboot's settings
+  (`--member-of=wheel --disk-size=35% …`), right after the target disk joins the filesystem
+  and the zram device leaves it, while the seed's data is still moving. `--disk-size=35%`
+  is of the free space then; on zram plus the seed it would be a tiny home (#1823 step 5).
+  The password reaches homectl as `NEWPASSWORD` in its environment, never on the command
+  line. Then `/var/lib/krytis/firstboot-done` stops krytis-firstboot from asking again.
+  Without `user-name`, or when `homectl create` fails, no marker is written and the
+  installed system's first boot asks on the VT as before; a failure doesn't stop the
+  install.
+- **Keymap and time zone** go through `localectl set-keymap` and `timedatectl set-timezone`
+  at the end of the install, so they land in the `/etc` the installed system keeps. They
+  are checked against `localectl list-keymaps` and `timedatectl list-timezones` first.
+- **The disk is checked again just before the wipe:** `check_disk()` compares the
+  kernel's disk sequence number (`/sys/block/<name>/diskseq`, the first field of `ident`)
+  and re-runs `disks.choose()`. A disk swapped in after `Install` was called is refused.
+
+To drive it without the UI (tests, debugging), as root in the live session:
+
+```bash
+C='gdbus call --system -d org.gnome.Installer1 -o /org/gnome/Installer -m org.gnome.Installer1.'
+${C}GetDisks
+${C}Install vda '<ident from GetDisks>' "{'encrypt': <true>, 'passphrase': <'…'>, 'fido2': <false>,
+  'user-name': <'ada'>, 'real-name': <'Ada Lovelace'>, 'password': <'…'>, 'keymap': <'de'>,
+  'timezone': <'Europe/Stockholm'>}"
+${C}GetStatus
+```
+
+A root shell on the live ISO's serial port needs no change to the kernel command line:
+the two SMBIOS credentials in [`bootc-vm.md`](bootc-vm.md) § An interactive root shell on
+a sealed install with no account yet work on the live session too.
+
 ## Known limits (tracked elsewhere)
 
 - **btrfs-progs 7.1.** `tools.bst` uses the image's btrfs-progs
@@ -115,21 +177,17 @@ about 4.4 GB at level 3, under fisherman's 4.84 GB. Measure again once #1944 lan
 - **No signed live UKI.** The live entry boots the image's kernel and initramfs unsigned,
   so the ISO boots only with Secure Boot off. #1943. The ESP is close to the 256 MiB El
   Torito cap (kernel + initramfs ≈ 249 MiB, #1823 step 3).
-- **The installer service needs dbus-python,** which Krytis doesn't ship, so `daemon.py`
-  dies on `import dbus` in the live session. #1941 moves it to GDBus and creates the account
-  in the service; until then the install can only be driven the way the #1823 prototype
-  did (`_prepare()`/`_move()` with a stand-in `dbus` module, branch
-  `proto/1823-live-installer`, `prototypes/1823-live-installer/harness/`).
 - **No hand-over to account setup.** Dakota's installer calls `HandOver()` once the data is
   moving, which ends the live session so GDM's initial setup creates the account. Krytis
-  has no GDM: ending the session would leave greetd with no account and no installer
-  window to show the result. `daemon.py` refuses `HandOver()` and the UI never calls it
-  (`Krytis (#1940)` comments) until #1941 creates the account in the service.
+  has no GDM, and the service creates the account itself (§ The installer service), so
+  `daemon.py` refuses `HandOver()` and the UI never calls it.
 - **The live account must not survive a failed cleanup.** `live` has an empty password and
   is in `wheel`, and it reaches the installed system's `/etc/passwd` through the seed.
   Dakota's `cleanup.py` removed its pending marker even when `userdel` failed, so the
   account stayed forever. On Krytis it returns early and keeps the marker, script and unit,
-  and the next boot tries again (`Krytis (#1940)`, Codacy AI Reviewer on #1953).
-- **Encryption is still Dakota's** (TPM plus a generated recovery key). The passphrase,
-  FIDO2 and opt-in TPM options from #1823 step 7 come with #1941.
+  and the next boot tries again (`Krytis (#1940)`, Codacy AI Reviewer on #1953). What it
+  checks is that the account is gone, not `userdel`'s exit status: `userdel --remove live`
+  removes the account and then exits 12 ("/home/live not owned by live"), because the
+  seed's `/var/home/live` belongs to root. Judged by the exit status, the first boot showed
+  a failed unit and only the second finished (#1941 VM test).
 - **No install test.** #1945.
