@@ -189,6 +189,34 @@ A root shell on the live ISO's serial port needs no change to the kernel command
 the two SMBIOS credentials in [`bootc-vm.md`](bootc-vm.md) § An interactive root shell on
 a sealed install with no account yet work on the live session too.
 
+## The install test (`mise run live-iso-install-test`)
+
+`mise run heavy-lock -- mise run live-iso-install-test` installs from
+`output/krytis-live-seed.iso` in QEMU and boots the result. It's the gate in
+the retirement criteria in `docs/design/live-installer.md`, and the guard for the installer's
+copy of bootc's boot setup (#1934): `--mode plain`, `encrypted` or `both` (the default).
+Each mode is two boots, driven by `scripts/live-iso-install-test.py` over a serial root
+shell (`docs/skills/bootc-vm.md` § An interactive root shell on a sealed install with no
+account yet; the socket is in the 0700 work directory, disposable VMs only):
+
+- **live:** Secure Boot off, because the live kernel isn't signed yet (#1943). The script
+  drives the service with `gdbus` like the screens will (§ The installer service):
+  refusals first (a non-admin caller, a changed disk identity, a short passphrase, FIDO2
+  with no key), then an install with an account, `keymap=de` and
+  `timezone=Europe/Stockholm`. It reads Krytis's db certificate from the live root, which
+  is the same image the disk gets.
+- **installed:** the target disk alone, on the live boot's varstore (so the firmware entry
+  `krytis-secure-boot update` wrote is there), plus Microsoft's keys, Secure Boot on and
+  Krytis's certificate in MokList; the queued `MokNew` is deleted. That is the state after
+  MokManager enrollment. Checks: `mokutil --sb-state`, `krytis-secure-boot status`
+  (through shim, trusted by MOK, sealed), `bootc status` (`bootType: Uki`, the sealed
+  image), `bootc upgrade --check` (`No changes in`), `systemctl --failed` empty, the
+  account and keymap kept, the live user and installer gone, `/etc` owned by root. The
+  encrypted mode answers the initrd's passphrase prompt on the serial port.
+
+`--keep` (or `--work-dir`) keeps the serial logs, varstores and target disks. Needs KVM and
+`virt-fw-vars`, no root.
+
 ## Known limits (tracked elsewhere)
 
 - **btrfs-progs 7.1.** `tools.bst` uses the image's btrfs-progs
@@ -215,4 +243,3 @@ a sealed install with no account yet work on the live session too.
   a failed unit and only the second finished (#1941 VM test). The same goes for the other
   paths: the script removes everything else first, and its own directory, its unit and
   the marker only once that worked, so any failure is retried on the next boot.
-- **No install test.** #1945.
