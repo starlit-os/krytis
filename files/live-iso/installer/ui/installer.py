@@ -10,6 +10,7 @@ import gettext
 import locale
 
 gettext.install('org.gnome.Installer')
+_ = gettext.gettext  # Krytis (#1941): explicit, for linters
 locale.textdomain('org.gnome.Installer')
 
 
@@ -106,7 +107,7 @@ class Installer:
 
     def _signal(self, proxy, sender, name, params):
         args = params.unpack()
-        if name == 'Progress' and self.on_progress:
+        if name == 'Progress' and callable(self.on_progress):
             self.on_progress(*args)
         elif name == 'InstallationFinished':
             self._on_finished()

@@ -522,6 +522,10 @@ class Installer:
         Apps started by a compositor often run as user services outside any
         session, so GetSessionByPID can fail for a legitimate caller. The
         user's display session is then the one that must be local and active.
+
+        That fallback can't tell who started the process: the same user
+        logged in over SSH could start a user service too. So it is refused
+        while the user has any remote session (Codacy AI Reviewer, #1955).
         """
         manager = ('org.freedesktop.login1', '/org/freedesktop/login1',
                    'org.freedesktop.login1.Manager')
@@ -534,6 +538,11 @@ class Installer:
             user = self._bus_call(*manager, 'GetUser',
                                   GLib.Variant('(u)', (uid,)), '(o)')[0]
             display = self._property(user, 'org.freedesktop.login1.User', 'Display')
+            sessions = self._property(user, 'org.freedesktop.login1.User', 'Sessions')
+            if any(self._property(path, 'org.freedesktop.login1.Session', 'Remote')
+                   for _, path in sessions):
+                log(f'uid {uid} has a remote session; not falling back to its display session')
+                return None
         except GLib.Error:
             return None
         return display[1] if display and display[1] != '/' else None
@@ -581,6 +590,12 @@ class Installer:
                        'mok_queued': self._mok_queued,
                        'message': self._message}, f)
         os.replace(f'{STATE}.new', STATE)
+
+    def _warn(self, text):
+        """Krytis (#1941): add a warning to the result instead of replacing
+        an earlier one (an account that couldn't be created, then a Secure
+        Boot step)."""
+        self._message = f'{self._message} {text}'.strip()
 
     def _restore(self):
         try:
@@ -942,11 +957,11 @@ class Installer:
             log(f'krytis-secure-boot enroll: {word}')
             if word in ('queued', 'pending'):
                 status = json.loads(run('krytis-secure-boot', 'status', '--json', '--esp', e))
-                self._message = ('On the next start, choose "Enroll MOK" and type the '
-                                 f'password: {status.get("mok_password", "")}')
+                self._warn('On the next start, choose "Enroll MOK" and type the '
+                           f'password: {status.get("mok_password", "")}')
         except Exception as error:  # the install itself is complete
             log(f'krytis-secure-boot: {error}')
-            self._message = ("Secure Boot setup didn't finish. Turn Secure Boot off "
+            self._warn("Secure Boot setup didn't finish. Turn Secure Boot off "
                              'before restarting, and run "sudo krytis-secure-boot update '
                              '&& sudo krytis-secure-boot enroll" once started.')
         os.sync()
@@ -967,10 +982,10 @@ class Installer:
             log(f'created account {account["user-name"]}')
         except Exception as error:
             log(f'account: {error}')
-            self._message = ("Your account couldn't be created. The computer "
-                             'asks for it on its first start.')
+            self._warn("Your account couldn't be created. The computer "
+                       'asks for it on its first start.')
         finally:
-            account['password'] = ''
+            account.pop('password', None)
 
     def _apply_locale(self):
         """Krytis (#1941): the keymap and time zone, written to the /etc the
@@ -1126,7 +1141,7 @@ class Installer:
                 # The system is installed and boots; only the key is missing.
                 log(f'mokutil --import: {(r.stderr or r.stdout).strip()}')
                 self._mok_queued = False
-                self._message = ("Bluefin's Secure Boot key could not be "
+                self._warn("Bluefin's Secure Boot key could not be "
                                  'queued for enrolment. Run "ujust '
                                  'enroll-secure-boot-key" after the restart.')
         self._progress('Done', 1.0)

@@ -127,7 +127,9 @@ Krytis changes from #1941:
   not remote. Dakota checked only that the user had an active session somewhere. The
   caller's PID comes from `GetConnectionCredentials`; when `GetSessionByPID` finds no session
   (an app the compositor started as a user service), the user's display session is checked
-  instead. Verified in the VM: `nobody` is refused, and `live` calling from a
+  instead, but not while the user has any remote session: that fallback can't tell who
+  started the process, and the same user over SSH could start a user service (Codacy AI
+  Reviewer on #1955). Verified in the VM: `nobody` is refused, and `live` calling from a
   `systemd-run --uid=live` service, outside any session, is let in.
 - **`Install(device, ident, options)` options:** `encrypt` (default true), `passphrase`
   (at least 8 characters; it is the LUKS key, there is no recovery key), `fido2` (default:
@@ -164,7 +166,9 @@ Krytis changes from #1941:
   window has no page to ask for it until #1942, so its encryption switch stays off and
   greyed out while `Installer.options` has no `passphrase`.
 
-To drive it without the UI (tests, debugging), as root in the live session:
+To drive it without the UI (tests, debugging), as root in the live session of a
+disposable test VM. The passphrase and password are command-line arguments here, visible
+in `ps` and the shell history, so use throwaway test values, never real ones:
 
 ```bash
 C='gdbus call --system -d org.gnome.Installer1 -o /org/gnome/Installer -m org.gnome.Installer1.'
@@ -202,5 +206,7 @@ a sealed install with no account yet work on the live session too.
   checks is that the account is gone, not `userdel`'s exit status: `userdel --remove live`
   removes the account and then exits 12 ("/home/live not owned by live"), because the
   seed's `/var/home/live` belongs to root. Judged by the exit status, the first boot showed
-  a failed unit and only the second finished (#1941 VM test).
+  a failed unit and only the second finished (#1941 VM test). The same goes for the other
+  paths: the script removes everything else first, and its own directory, its unit and
+  the marker only once that worked, so any failure is retried on the next boot.
 - **No install test.** #1945.

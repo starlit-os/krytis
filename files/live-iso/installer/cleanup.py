@@ -17,6 +17,9 @@ import sys
 LIST = "/var/opt/dakota-installer/cleanup-paths"
 MARKER = "/etc/dakota-live-cleanup-pending"
 ROOTS = ("/etc/", "/var/")
+# The cleanup itself: this script's directory and its unit (Krytis, #1941).
+OWN = ("/var/opt/dakota-installer", "/etc/systemd/system/dakota-live-cleanup.service",
+       "/etc/systemd/system/multi-user.target.wants/dakota-live-cleanup.service")
 
 
 def account_exists(name: str) -> bool:
@@ -55,11 +58,23 @@ def main() -> int:
         # must not outlive a failed cleanup. Keep this script, its unit and
         # the marker, and try again on the next boot.
         return 1
-    for path in paths:
+    # Krytis (#1941): everything else first. This script, its unit and the
+    # marker go only once that worked, so a failure is retried on the next
+    # boot instead of leaving live-session files behind for good.
+    own = [p for p in paths if p.startswith(OWN)]
+    for path in [p for p in paths if not p.startswith(OWN)]:
         if not removable(path):
             print(f"not removing {path!r}", file=sys.stderr)
             failed = True
             continue
+        try:
+            remove(path)
+        except OSError as error:
+            print(f"{path}: {error}", file=sys.stderr)
+            failed = True
+    if failed:
+        return 1
+    for path in own:
         try:
             remove(path)
         except OSError as error:
