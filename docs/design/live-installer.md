@@ -63,7 +63,7 @@ boot setup** behind a VM test while bootc is asked for a command that does it (#
 | Restart after installing | Yes: boot the live ISO, install, then restart into the installed system | No: the live session becomes the installed system; the next restart is an ordinary one |
 | Live session | A second OS (Fedora/Debian container + Debian dracut) | The Krytis image itself |
 | Install time (VM, 40 GB virtio) | Not measured in #1823 | 2 m 45 s plain, 3.5 min sealed, 4.5 min encrypted |
-| ISO size | 4.84 GB (`krytis-live-sealed.iso`, published 2026-11-01) | 6.8 GB at seed zstd level 3, 6.5 GB at level 15 (#1940; Dakota's is 5.09 GB). About 2.3 GiB of it is empty seed block groups that btrfs-progs 7.3 removes (#1944); [`live-iso.md`](../skills/live-iso.md) § Seed compression vs ISO size |
+| ISO size | 4.84 GB (`krytis-live-sealed.iso`, published 2026-11-01) | 4.65 GB at seed zstd level 3 since #1944, which removed about 2.3 GiB of empty seed block groups (6.8 GB before; Dakota's is 5.09 GB); [`live-iso.md`](../skills/live-iso.md) § Seed compression vs ISO size |
 | Payload integrity | OCI layout + `media-input.json`, embedded byte-identically (#371) | Composefs repository in the seed; fs-verity on every object at install, `cfs --require-verity fsck`; the build checks the UKI's signed digest against the seed |
 | Secure Boot | Signed live UKI via shim (#1822), chain + MOK after install | Same chain after install (reuses `krytis-secure-boot`); the live session needs the signed live UKI (decision B) |
 | Encryption | Passphrase; TPM hidden by a udev rule (#1276); FIDO2 enrollment planned, not built (`docs/plans/2026-08-06-fido2-installer-enrollment.md`) | Passphrase, FIDO2 at install, TPM opt-in |
@@ -79,8 +79,9 @@ boot setup** behind a VM test while bootc is asked for a command that does it (#
    (#1881). The prototype saw no `FILE CORRUPTED` reports, but a compressed seed with
    fs-verity is the case the bug hits. Wait for the fix, or ship the seed uncompressed
    for verity'd files, before relying on it.
-2. **btrfs-progs 7.3** with Dakota's `--shrink` patch for the seed build (we have
-   7.1; the seed-size check was made a warning in the prototype).
+2. **btrfs-progs 7.3** with Dakota's `--shrink` patch for the seed build. Done in
+   #1944: the image's override builds 7.3 with the patch, `check-seed.py` fails again
+   on unused space, and the ISO went from 6.8 to 4.65 GB.
 3. **Installer service on GDBus.** Krytis has no `dbus-python`; the prototype drove
    the service's methods directly. Done in #1941: the service and client use GDBus, the
    service creates the account and applies the step 7 encryption options

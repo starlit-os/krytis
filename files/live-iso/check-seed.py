@@ -11,7 +11,6 @@ removed in front of a used one, is paid for in every download of the ISO.
 """
 from __future__ import annotations
 
-import os
 import subprocess
 import sys
 
@@ -52,10 +51,7 @@ def main(argv: list[str]) -> int:
     problem = unused_problem(fields)
     if problem:
         print(problem, file=sys.stderr)
-        # Krytis prototype (#1823): btrfs-progs 7.1 lacks Dakota's 7.3 --shrink
-        # patch, so the unused space is expected. Warn instead of failing.
-        if os.environ.get("SEED_UNUSED_WARN_ONLY") != "1":
-            return 1
+        return 1
     print(f"seed: {fields['total_bytes']} bytes, {fields['bytes_used']} used")
     return 0
 

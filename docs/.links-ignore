@@ -63,6 +63,7 @@ live/src/dracut/95dakota-isofile/         # dakota-iso's; cited by dakota-iso.md
 elements/gaming/                          # dakota's; docs/design/gaming-variant.md cites it as the tree krytis deliberately did not build
 files/live-iso/                           # projectbluefin/dakota's live ISO build (dakota#1934); cited by docs/design/live-installer.md
 elements/iso/                             # projectbluefin/dakota's ISO elements (dakota#1934); cited by docs/design/live-installer.md
+patches/btrfs-progs/0001-mkfs-remove-empty-block-groups-before-shrinking.patch  # projectbluefin/dakota's; carried as remove-empty-block-groups-before-shrink.patch (#1944)
 docs/build.md                             # dakota-iso's; cited by dakota-iso.md as the prose that failed to keep dakota/src/ in sync
 scripts/build-offline-store.sh            # dakota-iso's, deleted upstream in 7c9d6c6f; cited by dakota-iso.md for the overlay-vs-VFS reason it died
 patches/freedesktop-sdk/                  # gnome-build-meta's patch set; cited by dakota.md § nested-junction ref-consistency

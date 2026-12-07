@@ -128,9 +128,6 @@ echo "==> [3/4] build.py (seed zstd level ${ZSTD_LEVEL})"
 # The sandbox root is read-only, so every path build.py writes is a mount.
 # ROOT_WORK and TMPDIR on disk too: cfs writes through O_TMPFILE, and the
 # sandbox's /tmp would hold a whole image in RAM.
-# SEED_UNUSED_WARN_ONLY: btrfs-progs 7.1 leaves ~2.3 GiB unused in the seed,
-# over check-seed.py's 2 GiB limit, until #1944 packages 7.3 with Dakota's
-# --shrink patch. Drop it then.
 # unshare --map-root-user: bst shell runs as the calling user, not root, and
 # mkfs.btrfs --rootdir records each file's owner. Without the root-mapped
 # namespace the seed's /etc (shadow and sudoers included) belongs to that
@@ -147,7 +144,7 @@ mise run bst "${BST_PULL[@]}" shell \
     unshare --map-root-user \
     env WORK=/build ROOT_WORK=/build TMPDIR=/build \
         SOURCE_DATE_EPOCH="$SOURCE_DATE_EPOCH" \
-        SEED_ZSTD_LEVEL="$ZSTD_LEVEL" SEED_UNUSED_WARN_ONLY=1 \
+        SEED_ZSTD_LEVEL="$ZSTD_LEVEL" \
         REQUIRE_SEALED_UKI="$REQUIRE_SEALED_UKI" \
         python3 /usr/libexec/dakota-live-iso/build.py /image /out "$ORIGIN"
 

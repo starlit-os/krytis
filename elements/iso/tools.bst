@@ -8,10 +8,9 @@
 #   BuildStream from oci/bluefin.bst; Krytis builds it only from the
 #   published image, because the sealed image is signed at publish with
 #   keys BuildStream never sees (owner decision on #1940, 2026-12-06).
-# - btrfs-progs is the image's (elements/overrides/btrfs-progs.bst, 7.1),
-#   not Dakota's iso/btrfs-progs.bst (7.3 plus a --shrink patch). #1944
-#   packages 7.3; until then check-seed.py only warns about unused space
-#   (SEED_UNUSED_WARN_ONLY, set by the task).
+# - btrfs-progs is the image's (elements/overrides/btrfs-progs.bst), which
+#   carries Dakota's --shrink patch, instead of a separate iso/btrfs-progs.bst
+#   (#1944).
 # - core/bootc.bst for bootc's cfs, and runtime-gnu for the shell.
 kind: stack
 
