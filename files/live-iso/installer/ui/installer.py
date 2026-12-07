@@ -4,14 +4,13 @@ import gi
 gi.require_version('Gtk', '4.0')
 gi.require_version('Adw', '1')
 from gi.repository import Gtk, Adw, GObject, Gio, GLib
-import dbus
-import dbus.mainloop.glib
 import sys
 import os
 import gettext
 import locale
 
 gettext.install('org.gnome.Installer')
+_ = gettext.gettext  # Krytis (#1941): explicit, for linters
 locale.textdomain('org.gnome.Installer')
 
 
@@ -36,66 +35,84 @@ HAND_OVER_AFTER_SECONDS = 7
 
 def error_text(error):
     """What a failed call to the daemon says, without the D-Bus error name."""
-    return error.get_dbus_message() or str(error)
+    Gio.DBusError.strip_remote_error(error)
+    return error.message or str(error)
 
 
 class Installer:
-    """The install daemon, which does everything that needs privileges."""
+    """The install daemon, which does everything that needs privileges.
+
+    Krytis (#1941): a Gio.DBusProxy, not dbus-python, which Krytis doesn't
+    ship. A failed call raises GLib.Error.
+    """
 
     def __init__(self, on_finished, on_error, on_stopped):
         self._on_finished = on_finished
         self._on_error = on_error
-        self.system_bus = dbus.SystemBus()
-        # The daemon is restarted if it fails, and comes back under a new
-        # bus address; follow the name.
-        obj = self.system_bus.get_object(BUS, '/org/gnome/Installer', follow_name_owner_changes=True)
-        self._installer = dbus.Interface(obj, dbus_interface=BUS)
-        self._installer.connect_to_signal('InstallationFinished', self._installation_finished)
-        self._installer.connect_to_signal('InstallationFailed', self._installation_failed)
-        self._installer.connect_to_signal('Progress', self._progress)
-        self.system_bus.watch_name_owner(BUS, lambda owner: owner or on_stopped())
-        self.on_progress = None
+        self._on_stopped = on_stopped
+        # The proxy follows the name, so a daemon restarted after a failure
+        # is called under its new address.
+        self._installer = Gio.DBusProxy.new_for_bus_sync(
+            Gio.BusType.SYSTEM, Gio.DBusProxyFlags.DO_NOT_LOAD_PROPERTIES,
+            None, BUS, '/org/gnome/Installer', BUS, None)
+        self._installer.connect('g-signal', self._signal)
+        self._installer.connect('notify::g-name-owner', self._owner_changed)
+        self.on_progress = lambda step, fraction: None  # replaced by the status page
         self.encrypt = True
         self.secure_boot = True
+        self.options = {}  # Krytis: passphrase, account, keymap, ... (Install's docstring)
+
+    def _call(self, method, signature=None, args=()):
+        params = GLib.Variant(signature, args) if signature else None
+        reply = self._installer.call_sync(method, params, Gio.DBusCallFlags.NONE,
+                                          -1, None)
+        return reply.unpack() if reply is not None else ()
 
     def encryption_blocker(self):
-        return str(self._installer.GetEncryptionBlocker())
+        return self._call('GetEncryptionBlocker')[0]
+
+    def encryption_options(self):
+        """Whether there is a TPM 2.0, and the security keys plugged in."""
+        tpm2, keys = self._call('GetEncryptionOptions')
+        return tpm2, keys
 
     def disks(self):
-        return [(str(name), str(ident), str(model), str(transport), int(size), bool(has_data), str(problem))
-                for name, ident, model, transport, size, has_data, problem in self._installer.GetDisks()]
+        return [tuple(disk) for disk in self._call('GetDisks')[0]]
 
     def install(self, name, ident):
-        options = {'encrypt': dbus.Boolean(self.encrypt),
-                   'secure-boot': dbus.Boolean(self.secure_boot)}
-        self._installer.Install(name, ident, dbus.Dictionary(options, signature='sv'))
+        options = {'encrypt': GLib.Variant('b', self.encrypt),
+                   'secure-boot': GLib.Variant('b', self.secure_boot)}
+        for key, value in self.options.items():
+            options[key] = GLib.Variant('b' if isinstance(value, bool) else 's', value)
+        self._call('Install', '(ssa{sv})', (name, ident, options))
 
     def secure_boot_state(self):
-        enabled, enrolled = self._installer.GetSecureBootState()
-        return bool(enabled), bool(enrolled)
+        return self._call('GetSecureBootState')
 
     def restart(self):
-        self._installer.Restart()
+        self._call('Restart')
 
     def status(self):
-        state, step, fraction, key, mok, message = self._installer.GetStatus()
-        return str(state), str(step), float(fraction), str(key), bool(mok), str(message)
+        return self._call('GetStatus')
 
     def hand_over(self):
-        self._installer.HandOver()
+        self._call('HandOver')
 
     def acknowledge(self):
-        self._installer.Acknowledge()
+        self._call('Acknowledge')
 
-    def _progress(self, step, fraction):
-        if self.on_progress:
-            self.on_progress(str(step), float(fraction))
+    def _owner_changed(self, proxy, _pspec):
+        if not proxy.get_name_owner():
+            self._on_stopped()
 
-    def _installation_finished(self):
-        self._on_finished()
-
-    def _installation_failed(self, message, can_retry):
-        self._on_error(str(message), bool(can_retry))
+    def _signal(self, proxy, sender, name, params):
+        args = params.unpack()
+        if name == 'Progress':
+            self.on_progress(*args)
+        elif name == 'InstallationFinished':
+            self._on_finished()
+        elif name == 'InstallationFailed':
+            self._on_error(*args)
 
 
 @Gtk.Template(resource_path="/org/gnome/os/proto-installer/erase-disk.ui")
@@ -179,7 +196,7 @@ class StatusDisplay(Adw.NavigationPage):
     def clicked_keep(self, *args):
         try:
             self._app.installer.acknowledge()
-        except dbus.DBusException as error:
+        except GLib.Error as error:
             self._app.alert(_("The Installer Did Not Answer"), error_text(error))
             return
         self._app.quit()
@@ -188,7 +205,7 @@ class StatusDisplay(Adw.NavigationPage):
     def clicked_restart(self, *args):
         try:
             self._app.installer.restart()
-        except dbus.DBusException as error:
+        except GLib.Error as error:
             self._app.alert(_("The Installer Did Not Answer"), error_text(error))
 
     @Gtk.Template.Callback()
@@ -329,7 +346,7 @@ class InstallerApp(Adw.Application):
     def _after_restart(self):
         try:
             state, step, fraction, key, mok_queued, message = self.installer.status()
-        except dbus.DBusException as error:
+        except GLib.Error as error:
             state, message = 'failed', error_text(error)
         if state == 'finished':
             self._on_finished()
@@ -369,7 +386,7 @@ class InstallerApp(Adw.Application):
     def start_install(self, row):
         try:
             self.installer.install(row.get_device_name(), row.get_ident())
-        except dbus.DBusException as error:
+        except GLib.Error as error:
             self._load_disks()
             self.alert(_("Installation Could Not Start"), error_text(error))
             return
@@ -406,7 +423,7 @@ class InstallerApp(Adw.Application):
         self._install_button.set_can_target(False)
         try:
             disks = self.installer.disks()
-        except dbus.DBusException as error:
+        except GLib.Error as error:
             self.alert(_("The Disks Could Not Be Read"), error_text(error))
             return
         for disk in disks:
@@ -426,7 +443,7 @@ class InstallerApp(Adw.Application):
         try:
             self.installer = Installer(self._on_finished, self._on_error, self._on_stopped)
             state, step, fraction, key, mok, message = self.installer.status()
-        except dbus.DBusException:
+        except GLib.Error:
             # No install daemon (an installed system), or this user may not
             # use it.
             self.quit()
@@ -455,6 +472,12 @@ class InstallerApp(Adw.Application):
         self.installer.secure_boot = row.get_active()
         encryption = self._disk_selector.EncryptionRow
         blocker = self.installer.encryption_blocker()
+        # Krytis (#1941): the passphrase is the disk's key, and this window has
+        # no page to ask for it until #1942. Without one the service refuses an
+        # encrypted install, so don't offer it.
+        if not blocker and not self.installer.options.get('passphrase'):
+            blocker = _("Encryption needs a passphrase, which this installer "
+                        "can't ask for yet.")
         if blocker:
             encryption.set_active(False)
             encryption.set_sensitive(False)
@@ -479,7 +502,6 @@ class InstallerApp(Adw.Application):
         self.win.present()
 
 if __name__ == '__main__':
-    dbus.mainloop.glib.DBusGMainLoop(set_as_default=True)
     mainloop = GLib.MainLoop()
     app = InstallerApp(mainloop, application_id="org.gnome.Installer")
     app.run(sys.argv)

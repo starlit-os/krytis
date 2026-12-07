@@ -20,15 +20,18 @@ LSBLK_COLUMNS = "NAME,TYPE,SIZE,RO,MODEL,SERIAL,WWN,TRAN,PTTYPE,FSTYPE"
 REPART = "/usr/bin/systemd-repart"
 
 
-def root_partition(encrypt: bool) -> str:
+def root_partition(encrypt: bool, tpm2: bool = False) -> str:
     """The systemd-repart definition of the root partition.
 
-    Encrypted, it opens with the recovery key (the key file) and with the
-    TPM. Either way the initramfs finds it by its partition type, so the
-    loader entry names no root device.
+    Krytis (#1823 step 7): encrypted, it opens with the user's passphrase
+    (the key file), and with the TPM only when asked for. Either way the
+    initramfs finds it by its partition type, so the loader entry names no
+    root device.
     """
     definition = "[Partition]\nType=root\nLabel=root\nFormat=btrfs\n"
-    return definition + ("Encrypt=key-file+tpm2\n" if encrypt else "")
+    if not encrypt:
+        return definition
+    return definition + ("Encrypt=key-file+tpm2\n" if tpm2 else "Encrypt=key-file\n")
 
 
 class Refused(Exception):
@@ -126,7 +129,7 @@ def describe(tree: list[dict], in_use: set[str], partitionable: dict[str, int]) 
         elif name not in partitionable:
             continue
         elif size < MIN_BYTES:
-            problem = "This disk is too small. Bluefin needs at least 10 GB."
+            problem = "This disk is too small. It needs at least 10 GB."  # Krytis (#1941)
         model = (device.get("model") or "").strip()
         unique = device.get("wwn") or device.get("serial") or ""
         disks.append(Disk(

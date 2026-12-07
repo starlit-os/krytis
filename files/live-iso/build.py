@@ -364,6 +364,13 @@ def live_session(etc: Path, var: Path, tree: Path) -> None:
 # -- the build -----------------------------------------------------------
 
 def build(image: Path, out: Path, reference: str) -> None:
+    # Krytis (#1941): mkfs.btrfs --rootdir records each file's owner, so the
+    # build must run as root, as it does in a BuildStream sandbox. `bst shell`
+    # runs as the calling user; `mise run build-live-iso` adds a root-mapped
+    # user namespace. Built as uid 1000, the installed /etc belonged to uid 1000.
+    if os.geteuid() != 0:
+        raise BuildFailed("build.py must run as root (or in `unshare --map-root-user`): "
+                          "the seed records file owners")
     work = Path(os.environ.get("WORK", "/build"))
     # The composefs importer writes objects through O_TMPFILE, which the
     # BuildStream sandbox's FUSE root does not support and its tmpfs /tmp
