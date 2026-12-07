@@ -146,9 +146,15 @@ Krytis changes from #1941:
   Without `user-name`, or when `homectl create` fails, no marker is written and the
   installed system's first boot asks on the VT as before; a failure doesn't stop the
   install.
-- **Keymap and time zone** go through `localectl set-keymap` and `timedatectl set-timezone`
-  at the end of the install, so they land in the `/etc` the installed system keeps. They
-  are checked against `localectl list-keymaps` and `timedatectl list-timezones` first.
+- **Keymap and time zone** are written with `systemd-firstboot --force --keymap=…
+  --timezone=…` at the end of the install, so they land in the `/etc` the installed system
+  keeps: `KEYMAP=` and `XKBLAYOUT=` in `/etc/vconsole.conf`, and `/etc/localtime`. They are
+  checked against `localectl list-keymaps` and `timedatectl list-timezones` first.
+  `localectl set-keymap` and `timedatectl set-timezone` don't work from the service: in the
+  VM test timedated answered "Access denied" to it and localed wrote nothing. This is what
+  krytis-firstboot does too. Krytis's Umbriel config sets no keyboard layout of its own,
+  and whether Umbriel takes `XKBLAYOUT` from `vconsole.conf` isn't checked yet; that
+  question is the same for a keymap chosen in krytis-firstboot.
 - **The disk is checked again just before the wipe, then named by instance:**
   `check_disk()` compares the kernel's disk sequence number (`/sys/block/<name>/diskseq`,
   the first field of `ident`) and re-runs `disks.choose()`. It returns

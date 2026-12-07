@@ -57,7 +57,7 @@ class Installer:
             None, BUS, '/org/gnome/Installer', BUS, None)
         self._installer.connect('g-signal', self._signal)
         self._installer.connect('notify::g-name-owner', self._owner_changed)
-        self.on_progress = None
+        self.on_progress = lambda step, fraction: None  # replaced by the status page
         self.encrypt = True
         self.secure_boot = True
         self.options = {}  # Krytis: passphrase, account, keymap, ... (Install's docstring)
@@ -107,7 +107,7 @@ class Installer:
 
     def _signal(self, proxy, sender, name, params):
         args = params.unpack()
-        if name == 'Progress' and callable(self.on_progress):
+        if name == 'Progress':
             self.on_progress(*args)
         elif name == 'InstallationFinished':
             self._on_finished()
