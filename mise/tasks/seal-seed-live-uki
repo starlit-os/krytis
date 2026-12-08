@@ -94,6 +94,8 @@ podman cp "${CTR}:/boot/EFI/Linux/krytis.efi" "${WORK}/krytis.efi" 2>/dev/null |
 UNAME=$(python3 scripts/live-uki-id.py section "${WORK}/krytis.efi" .uname | tr -d '[:space:]')
 [[ "${UNAME}" =~ ^[0-9][A-Za-z0-9._+-]*$ ]] || { echo "==> ERROR: unexpected .uname '${UNAME}'" >&2; exit 1; }
 podman cp "${CTR}:/usr/lib/os-release" "${WORK}/image-os-release"
+# The certificate the image's systemd-boot trusts, for the --attach check below.
+podman cp "${CTR}:/usr/lib/krytis/secure-boot/krytis-db.cer" "${WORK}/image-db.cer" 2>/dev/null || true
 mkdir -p "${WORK}/root/usr/lib/bootc" "${WORK}/modules/kernel/drivers/block" "${WORK}/modules/kernel/lib"
 podman cp "${CTR}:/usr/lib/bootc/kargs.d" "${WORK}/root/usr/lib/bootc/kargs.d"
 podman cp "${CTR}:/usr/lib/modules/${UNAME}/vmlinuz" "${WORK}/vmlinuz"
@@ -191,6 +193,19 @@ PY
 echo "==> ${OUT}/krytis-seed-live.efi (${SIZE} bytes), for ${PAYLOAD_CONFIG}"
 
 if [[ "${ATTACH}" -eq 1 ]]; then
+    # Only publish a UKI the image itself will accept: signed with the db
+    # certificate the image carries, which build.py checks it against (Codacy on
+    # #1997). A test key fails here, before anything reaches the registry.
+    [[ -f "${WORK}/image-db.cer" ]] || {
+        echo "==> ERROR: ${IMAGE_REF} has no /usr/lib/krytis/secure-boot/krytis-db.cer to check against" >&2
+        exit 1
+    }
+    want=$(openssl x509 -inform DER -in "${WORK}/image-db.cer" -noout -fingerprint -sha256)
+    got=$(openssl x509 -in "${KEY_DIR}/db.crt" -noout -fingerprint -sha256)
+    if [[ "${want}" != "${got}" ]]; then
+        echo "==> ERROR: signed with ${KEY_DIR}/db.crt (${got}), but ${IMAGE_REF} trusts ${want}; not attaching." >&2
+        exit 1
+    fi
     # shellcheck disable=SC1090
     source "${DIGEST_FILE}"
     : "${image_digest:?${DIGEST_FILE} has no image_digest=}"

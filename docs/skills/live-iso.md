@@ -155,6 +155,9 @@ no `root=LABEL=dakota-live`, no `dakota.live` and no live hook.
   another config digest than the input layout's (the original one: `fix-layout.py` may
   rewrite the config). The work directory is a 0700 `mktemp` inside `--output-dir`, which must be in the
   checkout so `bst shell` can mount it in container mode.
+- **`--attach` refuses a foreign signature:** it only publishes a UKI signed with the
+  certificate the image itself carries (`krytis-db.cer`), so a test key can't reach the
+  registry and `--live-uki auto` never picks a UKI the ISO build would reject.
 - **Where it's signed:** `publish.yml`, right after `seal-live-uki`, with the same db key,
   attached to the `:sealed` manifest as an `application/vnd.starlit.krytis.seed-live-uki.v1`
   referrer annotated with the image's config digest. The live initramfs is named for its
