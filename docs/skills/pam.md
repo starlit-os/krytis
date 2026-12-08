@@ -1245,7 +1245,9 @@ current behaviour: the seed's `live` account has an empty password and is in `wh
 dakota-iso had to switch its live image back to plain `nullok` after dakota's change
 (dakota-iso `40fafc2f`). So adopting `nullresetok` here needs a live-only override at the
 same time, tracked on #479. Until then, `nullok` is also what would let a `live` account
-that survived a failed cleanup log in on an installed system. — because kmscon logs in over a pty
+that survived a failed cleanup log in on an installed system.
+
+## `pam_securetty.so` blocks root login on the kmscon VTs — because kmscon logs in over a pty
 
 fdsdk's `/etc/pam.d/login` (from `components/shadow.bst`, `files/fakecap-manifest.tsv:535`) opens with `auth required pam_securetty.so`. That module denies **root** on any terminal not named in `/etc/securetty`, and krytis inherits both halves from fdsdk — the module at `/usr/lib/x86_64-linux-gnu/security/pam_securetty.so` (`components/linux-pam-base.bst`, manifest `:167494`) and the list at `/etc/securetty` (`components/linux-pam.bst`, manifest `:598`). Verified on a live krytis box (`ID="krytis"`): `grep -l pam_securetty /etc/pam.d/* /usr/lib/pam.d/*` returns exactly `/etc/pam.d/login`, and `/etc/securetty` is six lines, `tty1`–`tty6`.
 

@@ -640,11 +640,15 @@ A check that means something drops caches, reads every verity'd file in 4 KiB bl
 waits, then counts. On an installed system, as root:
 
 ```bash
+cursor=$(journalctl -k -n 0 --show-cursor | sed -n 's/^-- cursor: //p')   # before the scan
 echo 3 > /proc/sys/vm/drop_caches
 find /sysroot/composefs/objects -type f -exec dd of=/dev/null bs=4k status=none if={} \;
-sleep 6; journalctl -k --since '-2min' | grep -c 'FILE CORRUPTED'   # must print 0
-bootc internals fsck                                               # must be clean
+sleep 6; journalctl -k --after-cursor "$cursor" | grep -c 'FILE CORRUPTED'   # must print 0
+bootc internals fsck                                                         # must be clean
 ```
+
+Count from a cursor taken before the scan, not from a fixed `--since` window: reading
+every object takes minutes, so errors from early in the scan would fall outside it.
 
 `../dakota-iso/scripts/btrfs-verity-probe.sh` (with its `fsverity.py`, for images
 without an `fsverity` binary) does the write-and-read half inside any booted guest, and

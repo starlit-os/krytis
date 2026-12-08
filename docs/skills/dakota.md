@@ -96,11 +96,13 @@ When a project junctions both `gnome-build-meta.bst` and `freedesktop-sdk.bst` d
 ```bash
 curl -fsSL "https://gitlab.gnome.org/GNOME/gnome-build-meta/-/raw/<gbm-sha>/elements/freedesktop-sdk.bst" | grep -m1 ref:
 grep -m1 ref: elements/freedesktop-sdk.bst   # must match
-curl -fsSL "https://gitlab.gnome.org/GNOME/gnome-build-meta/-/raw/<gbm-sha>/elements/freedesktop-sdk.bst" | grep -c 'kind: patch'   # must print 0
+gbm_fdsdk=$(curl -fsSL "https://gitlab.gnome.org/GNOME/gnome-build-meta/-/raw/<gbm-sha>/elements/freedesktop-sdk.bst") \
+  && grep -c 'kind: patch' <<<"$gbm_fdsdk"   # must print 0
 ```
 
-The third line checks that gnome-build-meta still builds an unpatched fdsdk. If it ever
-patches its junction, krytis would have to carry the same patches to keep its keys on
+The last command checks that gnome-build-meta still builds an unpatched fdsdk. It counts
+only after a successful download, so a failed fetch prints nothing instead of a false
+`0`. If it ever patches its junction, krytis would have to carry the same patches to keep its keys on
 gbm.gnome.org's cache (§ Automating the nested-junction ref-consistency check, step 3).
 
 Krytis DOES junction `gnome-build-meta` today (`elements/gnome-build-meta.bst`, tracking branch `gnome-51`). This check applies now. It was first run on 2026-07-21 against the then-current `gnome-50`/fdsdk-25.08.14 pair and found no drift; the 26.08 bump it flagged as the next thing to re-check landed in #305 (closed). **Re-run on 2026-10-14, it found drift:** krytis pinned `freedesktop-sdk-26.08.2-0-g32c5fea…` while its gbm ref `51.0-10-g1808f094…` expected `freedesktop-sdk-26.08.1-0-gb02b59ff…` (the curl above at that sha). dakota sat on the same gbm ref with 26.08.1, because it derives the pin. **Re-run on 2026-10-31 for the #1211/#1222 bump, it agrees:** gbm `51.1-36-g8a89846…` expects `freedesktop-sdk-26.08.4-0-g114ae909…`, which is what krytis pins. Re-run the two-line comparison before merging any future junction bump — `track-core-junctions` (§ Automating the nested-junction ref-consistency check, below) makes the two refs land together but does not make them agree, and the 2026-10-14 drift is exactly that gap.
