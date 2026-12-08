@@ -24,6 +24,9 @@ depends:
   - freedesktop-sdk.bst:components/mtools.bst
   # sbverify: build.py checks the signed live UKI's signature (#1943).
   - freedesktop-sdk.bst:components/sbsigntools-maybe.bst
+  # ukify and the EFI stub: mise run seal-seed-live-uki assembles and signs the
+  # live UKI here, never with the payload image's own tools (#1943).
+  - freedesktop-sdk.bst:components/systemd-ukify.bst
   - freedesktop-sdk.bst:components/util-linux.bst
   - gnome-build-meta.bst:core-deps/dconf.bst
   - core/bootc.bst

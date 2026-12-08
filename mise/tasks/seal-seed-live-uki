@@ -89,7 +89,11 @@ podman cp "${CTR}:/boot/EFI/Linux/krytis.efi" "${WORK}/krytis.efi" 2>/dev/null |
     echo "==> ERROR: ${IMAGE} has no /boot/EFI/Linux/krytis.efi, so it isn't a sealed build." >&2
     exit 1
 }
-UNAME=$(podman run --rm "${IMAGE}" sh -c 'ls /usr/lib/modules | sort -V | tail -1')
+# Data only from here on: nothing from the payload image is executed (Codacy on
+# #1997). The kernel version is the sealed UKI's own .uname section.
+UNAME=$(python3 scripts/live-uki-id.py section "${WORK}/krytis.efi" .uname | tr -d '[:space:]')
+[[ "${UNAME}" =~ ^[0-9][A-Za-z0-9._+-]*$ ]] || { echo "==> ERROR: unexpected .uname '${UNAME}'" >&2; exit 1; }
+podman cp "${CTR}:/usr/lib/os-release" "${WORK}/image-os-release"
 mkdir -p "${WORK}/root/usr/lib/bootc" "${WORK}/modules/kernel/drivers/block" "${WORK}/modules/kernel/lib"
 podman cp "${CTR}:/usr/lib/bootc/kargs.d" "${WORK}/root/usr/lib/bootc/kargs.d"
 podman cp "${CTR}:/usr/lib/modules/${UNAME}/vmlinuz" "${WORK}/vmlinuz"
@@ -133,52 +137,33 @@ printf 'payload_config=%s\nimage_id=%s\nuname=%s\ninitramfs_sha256=%s\n' \
     > "${WORK}/krytis.txt"
 cp "${INITRD}" "${WORK}/initramfs.img"
 cp "${KEY_DIR}/db.crt" "${WORK}/db.crt"
-mkdir -p "${WORK}/assemble"
 
 echo "==> [4/5] Building and signing krytis-seed-live.efi..."
-# The key never meets the payload image's code (Codacy on #1997). Both signatures
-# are made by systemd-sbsign in `bst shell iso/tools.bst`, built from this checkout;
-# the payload image's container only assembles the UKI, with no key mounted:
-#   1. tools:  sign the kernel (systemd-stub loads .linux through shim's verifier)
-#   2. image:  ukify build, unsigned, around the signed kernel
-#   3. tools:  sign the UKI
+# Assembled and signed in `bst shell iso/tools.bst`, built from this checkout: ukify,
+# the EFI stub and systemd-sbsign all come from there, and the payload image only
+# supplied files (Codacy on #1997). The key is never visible to the image's code.
 # SOURCE_DATE_EPOCH = db.crt's notBefore, as seal-live-uki does, so the same
 # inputs give the same bytes.
 EPOCH=$(python3 -c 'import ssl, sys; print(int(ssl.cert_time_to_seconds(sys.argv[1])))' \
     "$(openssl x509 -in "${KEY_DIR}/db.crt" -noout -startdate | cut -d= -f2)")
+sed 's/^PRETTY_NAME="\{0,1\}\([^"]*\)"\{0,1\}$/PRETTY_NAME="\1 Live"/' \
+    "${WORK}/image-os-release" > "${WORK}/os-release"
 install -d -m 0700 "${WORK}/keys"
 install -m 0600 "${KEY_DIR}/db.key" "${KEY_DIR}/db.crt" "${WORK}/keys/"
-sbsign_in_tools() {
-    mise run bst shell \
-        --mount "$(host_path "${WORK}")" /work \
-        iso/tools.bst -- -- \
-        env SOURCE_DATE_EPOCH="${EPOCH}" /usr/lib/systemd/systemd-sbsign sign \
-            --private-key /work/keys/db.key --certificate /work/keys/db.crt \
-            "/work/$1" --output "/work/$2"
-}
-sbsign_in_tools vmlinuz vmlinuz.signed
-podman run --rm \
-    -e SOURCE_DATE_EPOCH="${EPOCH}" -e UNAME="${UNAME}" \
-    -v "${WORK}/vmlinuz.signed:/in/vmlinuz:ro" \
-    -v "${WORK}/initramfs.img:/in/initramfs.img:ro" \
-    -v "${WORK}/live.cpio:/in/live.cpio:ro" \
-    -v "${WORK}/cmdline:/in/cmdline:ro" \
-    -v "${WORK}/krytis.txt:/in/krytis.txt:ro" \
-    -v "${WORK}/assemble:/out" \
-    "${IMAGE}" sh -euc '
-        sed "s/^PRETTY_NAME=\"\{0,1\}\([^\"]*\)\"\{0,1\}$/PRETTY_NAME=\"\1 Live\"/" \
-            /usr/lib/os-release > /tmp/os-release
-        ukify build \
-            --linux /in/vmlinuz \
-            --initrd /in/initramfs.img \
-            --initrd /in/live.cpio \
-            --uname "${UNAME}" \
-            --cmdline @/in/cmdline \
-            --os-release @/tmp/os-release \
-            --section .krytis:@/in/krytis.txt \
-            --output /out/unsigned.efi'
-mv "${WORK}/assemble/unsigned.efi" "${WORK}/unsigned.efi"
-sbsign_in_tools unsigned.efi krytis-seed-live.efi
+mise run bst shell --mount "$(host_path "${WORK}")" /work iso/tools.bst -- -- \
+    env SOURCE_DATE_EPOCH="${EPOCH}" ukify build \
+        --linux /work/vmlinuz \
+        --initrd /work/initramfs.img \
+        --initrd /work/live.cpio \
+        --uname "${UNAME}" \
+        --cmdline @/work/cmdline \
+        --os-release @/work/os-release \
+        --section .krytis:@/work/krytis.txt \
+        --secureboot-private-key /work/keys/db.key \
+        --secureboot-certificate /work/keys/db.crt \
+        --signtool systemd-sbsign \
+        --sign-kernel \
+        --output /work/krytis-seed-live.efi
 rm -rf "${WORK}/keys"
 
 echo "==> [5/5] Checking it..."

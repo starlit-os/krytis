@@ -147,10 +147,13 @@ no `root=LABEL=dakota-live`, no `dakota.live` and no live hook.
   built against (`vmlinuz-<uname>.sha256`), and the signing task refuses an image whose
   kernel has another hash, even with the same version string. The task resolves the
   image to its immutable ID once and uses that for every podman step.
-- **The key never meets the payload image's code:** the payload image's container only
-  assembles the UKI, unsigned, with no key mounted; the kernel and then the UKI are signed
-  by `systemd-sbsign` in `bst shell iso/tools.bst`, built from the checkout (Codacy on
-  #1997). The work directory is a 0700 `mktemp` inside `--output-dir`, which must be in the
+- **The payload image's code never runs:** it only supplies files (`podman cp`: kernel,
+  zram modules, kargs, `os-release`, the sealed UKI, whose `.uname` gives the kernel
+  version). `ukify`, the EFI stub and `systemd-sbsign` all come from `bst shell
+  iso/tools.bst`, built from the checkout, which assembles and signs the UKI with the key
+  (Codacy on #1997). `build.py` also refuses a UKI whose signed `.krytis` section names
+  another config digest than the input layout's (the original one: `fix-layout.py` may
+  rewrite the config). The work directory is a 0700 `mktemp` inside `--output-dir`, which must be in the
   checkout so `bst shell` can mount it in container mode.
 - **Where it's signed:** `publish.yml`, right after `seal-live-uki`, with the same db key,
   attached to the `:sealed` manifest as an `application/vnd.starlit.krytis.seed-live-uki.v1`

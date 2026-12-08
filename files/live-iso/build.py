@@ -423,6 +423,9 @@ def build(image: Path, out: Path, reference: str) -> None:
         directory.mkdir(parents=True, exist_ok=True)
 
     step("image layout")
+    # The layout as given: fix-layout.py may rewrite the config, and a signed live
+    # UKI names the original's config digest (#1943).
+    source_image = image
     tool("fix-layout.py", image, work / "image")
     image = work / "image"
     if not reference:
@@ -549,6 +552,16 @@ def build(image: Path, out: Path, reference: str) -> None:
                           stdout=subprocess.DEVNULL, stderr=subprocess.STDOUT).returncode != 0:
             raise BuildFailed(f"{live_uki} isn't signed by {cert}")
         sections = pe_sections(Path(live_uki).read_bytes())
+        # The UKI was signed for this very image: its .krytis section names the
+        # image's config digest (Codacy on #1997), as the referrer lookup did.
+        signed_for = dict(line.split("=", 1) for line in
+                          sections.get(".krytis", b"").decode().splitlines() if "=" in line)
+        index = json.loads((source_image / "index.json").read_text())
+        image_manifest = json.loads((source_image / "blobs/sha256" /
+                                     index["manifests"][0]["digest"].split(":", 1)[1]).read_text())
+        if signed_for.get("payload_config") != image_manifest["config"]["digest"]:
+            raise BuildFailed(f"{live_uki} was signed for {signed_for.get('payload_config')}, "
+                              f"not this image's {image_manifest['config']['digest']}")
         # The whole signed command line must be the one this seed's unsigned entry
         # would get: same root, masks, kargs and boot image (Codacy on #1997).
         cmdline = " ".join(sections.get(".cmdline", b"").decode().split())
