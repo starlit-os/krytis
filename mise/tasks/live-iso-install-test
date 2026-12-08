@@ -2,7 +2,7 @@
 #MISE description="Install from the seed-and-migrate live ISO in QEMU and boot the result with Secure Boot enforcing (#1945)"
 #USAGE flag "--iso <path>" default="output/krytis-live-seed.iso" help="The ISO from mise run build-live-iso"
 #USAGE flag "--mode <mode>" default="both" help="plain, encrypted (passphrase LUKS) or both, one after the other"
-#USAGE flag "--work-dir <dir>" help="Scratch directory (0700). Default: a new /var/tmp/krytis-live-iso-test.XXXXXX"
+#USAGE flag "--work-dir <dir>" help="Parent for this run's private run.XXXXXX directory, which is then kept. Default: a new /var/tmp/krytis-live-iso-test.XXXXXX, removed after the run"
 #USAGE flag "--keep" help="Keep the work directory (target disks, varstores, serial logs) after the run"
 
 # The install test for the seed-and-migrate live ISO (#1939), and the gate that the
@@ -54,19 +54,24 @@ done
 OVMF_CODE=$(ovmf_code_secboot)
 OVMF_VARS=$(ovmf_vars_pristine)
 
+# Each run gets its own new 0700 directory (it holds the VMs' root-shell socket), so a
+# run never truncates or deletes anything it didn't create. With --work-dir it goes
+# under that directory and is kept, as with --keep.
 if [ -n "${usage_work_dir:-}" ]; then
-    WORK="$usage_work_dir"
-    install -d -m 0700 "$WORK"
+    install -d -m 0700 "$usage_work_dir"
+    WORK="$(mktemp -d "$usage_work_dir/run.XXXXXX")"
+    KEEP=true
 else
-    WORK="$(mktemp -d /var/tmp/krytis-live-iso-test.XXXXXX)"  # mktemp makes it 0700
+    WORK="$(mktemp -d /var/tmp/krytis-live-iso-test.XXXXXX)"
 fi
 cleanup() {
     if [ "$KEEP" = true ]; then
         echo "==> kept $WORK"
     else
-        rm -f -- "$WORK"/*.raw "$WORK"/*.fd "$WORK"/*.sock "$WORK"/*.cer "$WORK"/qemu.pid
-        rm -f -- "$WORK"/serial-*.log
-        rmdir -- "$WORK" 2>/dev/null || true
+        # Only what scripts/live-iso-install-test.py writes, then the directory.
+        rm -f -- "$WORK"/target.raw "$WORK"/vars.fd "$WORK"/vars-live.fd "$WORK"/ser.sock \
+            "$WORK"/mon.sock "$WORK"/krytis-db.cer "$WORK"/qemu.pid "$WORK"/serial-*.log
+        rmdir -- "$WORK" 2>/dev/null || echo "==> $WORK not empty, left in place"
     fi
 }
 trap cleanup EXIT

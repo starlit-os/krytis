@@ -201,20 +201,27 @@ account yet; the socket is in the 0700 work directory, disposable VMs only):
 
 - **live:** Secure Boot off, because the live kernel isn't signed yet (#1943). The script
   drives the service with `gdbus` like the screens will (§ The installer service):
-  refusals first (a non-admin caller, a changed disk identity, a short passphrase, FIDO2
-  with no key), then an install with an account, `keymap=de` and
+  refusals first (a non-admin caller, including a non-admin `Install` with a valid disk
+  identity, after which the disk must still have no partitions; a changed disk identity;
+  a short passphrase; FIDO2 with no key), then an install with an account, `keymap=de` and
   `timezone=Europe/Stockholm`. It reads Krytis's db certificate from the live root, which
-  is the same image the disk gets.
+  is the same image the disk gets, and checks that the installer's MOK request
+  (`mokutil --list-new`) is exactly that certificate.
 - **installed:** the target disk alone, on the live boot's varstore (so the firmware entry
   `krytis-secure-boot update` wrote is there), plus Microsoft's keys, Secure Boot on and
-  Krytis's certificate in MokList; the queued `MokNew` is deleted. That is the state after
+  Krytis's certificate in MokList; the queued `MokNew` is deleted, and the installed
+  system must report no MOK request left. That is the state after
   MokManager enrollment. Checks: `mokutil --sb-state`, `krytis-secure-boot status`
   (through shim, trusted by MOK, sealed), `bootc status` (`bootType: Uki`, the sealed
   image), `bootc upgrade --check` (`No changes in`), `systemctl --failed` empty, the
   account and keymap kept, the live user and installer gone, `/etc` owned by root. The
   encrypted mode answers the initrd's passphrase prompt on the serial port.
 
-`--keep` (or `--work-dir`) keeps the serial logs, varstores and target disks. Needs KVM and
+Each run works in a new 0700 directory and touches nothing it didn't create; `--keep`, or
+`--work-dir <dir>` (which puts the run in `<dir>/run.XXXXXX`), keeps the serial logs,
+varstores and target disks. The passphrase and account password are generated per run
+and never printed: commands that carry them go through `Serial.secret()`, which logs a
+label instead (CodeQL `py/clear-text-logging-sensitive-data` on #1962). Needs KVM and
 `virt-fw-vars`, no root.
 
 ## Known limits (tracked elsewhere)
