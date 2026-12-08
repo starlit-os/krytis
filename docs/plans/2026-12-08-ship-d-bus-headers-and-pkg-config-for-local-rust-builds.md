@@ -1,0 +1,284 @@
+# Ship D-Bus headers and pkg-config for local Rust builds
+
+**Issue:** #1833 · **Status (2026-12-08): option 1 approved, including the Breakage Gate.
+Steps 0–6 are done and pushed on `1833-ship-d-bus-headers-and-pkg-config-for-local-rust-builds`.
+Step 7 (build, probe, `boot-test`, acceptance) and the PR wait for the coordinator's heavy
+run.** Effort S.
+
+## Problem
+
+`cargo build` of Axel fails on krytis at `libdbus-sys` (Axel → `keyring` →
+`dbus-secret-service` → `dbus` → `libdbus-sys`). Its build script needs `pkg-config` to
+find `dbus-1.pc`, and on the host:
+
+- `pkg-config` and `pkgconf` are missing entirely.
+- `/usr/include/dbus-1.0/`, `dbus-1.pc` and the `libdbus-1.so` symlink are missing.
+  `libdbus-1.so.3` is present.
+
+The issue is done when `cargo build --offline` in Axel at upstream `ee7c38f` gets past
+`libdbus-sys`. That commit is present in `~/Projects/axel`.
+
+## What the image does today (verified 2026-12-08, origin/main `fe1a9376`)
+
+- **How devel files are kept out.** `elements/oci/krytis/runtime.bst` is a `kind: compose`
+  over `stack.bst` with `exclude: [devel, debug, static-blocklist]`. Those are split
+  domains each junction element defines in its `public: bst: split-rules`. A compose can
+  only drop domains for all elements at once, never for one element, so "un-exclude dbus's
+  devel" can't be done in `runtime.bst`. The same limit is documented in
+  `docs/skills/bst.md` § Dropping junction-owned files: delete them in `image.bst`.
+- **There is already a devel exception, and it is the gcc precedent.**
+  `elements/oci/krytis/filesystem.bst` composes `runtime.bst` plus
+  `freedesktop-sdk.bst:components/gcc.bst` and excludes only `debug`, `extra` and
+  `static-blocklist`, **not** `devel`. So gcc and the devel split of gcc's whole runtime
+  closure ship. That is why `/usr/include` (167 entries, including `zlib.h` and `zstd.h`),
+  nine `.pc` files (`zlib.pc`, `libelf.pc`, `libzstd.pc`, …) and eight `.a` files
+  (`libc.a`, `libstdc++.a`, …) are on the host today. It is also why "gcc and cc are
+  present", as the issue says.
+- **There are two different inventories. Keep them apart.**
+  - **The in-image `/usr/manifest.json`.** `oci/krytis/manifest.bst` (`kind:
+    collect_manifest`) collects from `stack.bst` only. So an element reached only through
+    `filesystem.bst` is missing from it. On melog it has no `components/gcc.bst` and no
+    `pkg-config.bst` module. It does have `components/libdbus.bst` and the dbus elements,
+    because their runtime libraries come in through the stack.
+  - **The SPDX SBOM that Grype scans.** `mise/tasks/sbom` (L61) runs `buildstream-sbom
+    --deps all` over `oci/krytis/image.bst`. That graph reaches `filesystem.bst` and
+    therefore gcc. `mise/tasks/vuln-scan` (L42) generates and scans that SBOM. So gcc's
+    gap is in the shipped manifest only. Treat Grype as covering it unless a generated
+    `krytis.spdx.json` shows otherwise.
+- **The docs mis-state it.** `docs/skills/bst.md` (the `filesystem.bst` snippet, about
+  line 911) says gcc "is a `build-depends` (not `depends`) since it's not shipped in the
+  runtime image". gcc **is** in the shipped image (`/usr/bin/gcc`). It is missing only from
+  `runtime.bst`'s output and from the in-image `/usr/manifest.json`, not from the SPDX
+  SBOM.
+- **Junction elements** (`mise run bst show`, all `cached`, so no toolchain rebuild):
+  - `freedesktop-sdk.bst:components/pkg-config.bst` is pkgconf. `/usr/bin/pkgconf`,
+    the `pkg-config → pkgconf` symlink and `libpkgconf.so.8` are in its **runtime** domain.
+    Only headers, `libpkgconf.pc`, `pkg.m4` and the `libpkgconf.so` symlink are devel.
+  - `freedesktop-sdk.bst:components/libdbus.bst` is the client library. Its **devel**
+    domain holds `/usr/include/dbus-1.0/**`, `%{libdir}/pkgconfig/dbus-1.pc`,
+    `%{libdir}/cmake/DBus1/*`, the `libdbus-1.so` symlink and
+    `%{libdir}/dbus-1.0/include` (`dbus-arch-deps.h`, which `dbus-1.pc`'s `Cflags`
+    needs). `components/dbus.bst` is the daemon; it isn't needed.
+  - libdbus's runtime closure beyond gcc's adds expat, libcap, libgcrypt, libgpg-error,
+    lz4, zstd and `gnome-build-meta.bst:core-deps/systemd-libs.bst`.
+- **Size estimate** (`bst artifact list-contents --long`, uncompressed):
+  - pkgconf runtime: 0.30 MiB (`pkgconf`, `bomtool`, `pccritic`, `spdxtool`, `libpkgconf.so.8`).
+  - libdbus devel alone: 22 files, 0.13 MiB.
+  - libdbus devel plus its closure's devel (expat, libcap, libgcrypt, libgpg-error, lz4,
+    systemd-libs): about 0.9 MiB.
+
+  Either way it is under 1.5 MiB, against a multi-GiB image.
+- **Dev container or toolbox story.** `toolbox` and `distrobox` ship
+  (`stacks/base-system.bst`), and `image.bst` labels the image
+  `com.github.containers.toolbox: true`. No doc, element or task describes a development
+  container, and nothing builds an image with devel files. `toolbox list` on melog shows no
+  containers. `docs/skills/mise.md`'s "build-tools container" is a podman image for ISO
+  assembly, not a dev environment. A toolbox made from the krytis image has the same
+  missing headers as the host.
+
+## Options
+
+### Option 1: a narrow devel exception in the host image (recommended)
+
+1. Add `freedesktop-sdk.bst:components/pkg-config.bst` to `stacks/dev-tools.bst`. Its
+   binary is in the runtime domain, so `runtime.bst`'s exclusion leaves it alone, and being
+   in the stack also puts it in the in-image `/usr/manifest.json`.
+2. Add `elements/dev/libdbus-devel.bst`, a `kind: filter` over
+   `freedesktop-sdk.bst:components/libdbus.bst` with `include: [devel]` and no
+   `runtime-depends`. List it in `filesystem.bst`'s `build-depends`, next to gcc. That
+   ships only libdbus's own devel split (0.13 MiB), not the devel of its closure.
+   `overrides/gvfs-daemon.bst` is the in-tree `kind: filter` precedent.
+
+`runtime.bst` doesn't change, and nothing else's devel split ships. Variant 1b skips the
+filter and lists `libdbus.bst` in `filesystem.bst` directly, exactly like gcc. That is
+simpler, but it also ships the devel of seven more elements (about 0.9 MiB, including
+`libsystemd.pc` and the sd-bus headers, which `libsystemd-sys` would also use). It is less
+narrow than the issue asks.
+
+### Option 2: a dev container or toolbox image
+
+Build a second OCI image, e.g. `oci/krytis-dev/`, as a compose over `stack.bst` plus an
+SDK set (gcc, pkg-config, libdbus and other devel) with `devel` *not* excluded. Publish it
+next to `:latest` and document `toolbox create --image ghcr.io/starlit-os/krytis-dev`.
+
+The cost is much larger than the problem:
+- a new image in `publish.yml`, with its own cosign signing and promotion (Security Gate);
+- CI minutes and registry storage for every publish;
+- a second set of image gates;
+- a new doc and skill.
+
+It changes the workflow too. Axel threads run in host Rex terminals with mise-managed Rust
+in `$HOME`, so every agent would have to remember `toolbox run -c krytis-dev cargo …`, and
+the failure this issue reports would come back whenever one forgets.
+
+A cheaper variant, 2b, would document `org.freedesktop.Sdk` as a Flatpak shell, since
+fdsdk's own SDK has pkgconf and the dbus headers. Not verified: only
+`org.freedesktop.Platform` is installed on melog. It has the same workflow cost.
+
+### Recommendation: option 1, with the filter
+
+- **It follows the precedent.** The image already ships a C toolchain and the devel files
+  of gcc's closure through `filesystem.bst`. One more filtered element there is the same
+  decision, not a new policy.
+- **It is narrow.** It adds about 0.45 MiB and two elements, with no new pipeline.
+- **It fixes the reported workflow where it happens**, in host shells and Axel threads.
+- **pkg-config goes through the stack**, so pkgconf shows up in the in-image
+  `/usr/manifest.json` as well as in the SPDX SBOM that Grype scans. gcc and the libdbus
+  filter appear only in the SPDX SBOM, because it walks `image.bst --deps all`.
+
+Option 2 would be the better fit if the image's policy became "no compilers on the host".
+That would mean removing gcc as well, which is a separate decision.
+
+## Steps (option 1)
+
+- [x] **0. Owner decision (Design Gate and Breakage Gate):** option 1 (filter), option 1b
+  (libdbus directly) or option 2. Option 1 changes OCI assembly (`filesystem.bst`'s
+  inputs), so the owner's approval must cover the Breakage Gate as well as the Design Gate.
+  Record both on #1833. The steps below assume option 1.
+  Result (2026-12-08): the owner chose option 1 (the filter), and the approval covers the
+  Breakage Gate.
+- [x] **1. Add pkgconf to the stack.** In `elements/stacks/dev-tools.bst`, add
+  `freedesktop-sdk.bst:components/pkg-config.bst` under a new "Local native builds (#1833)"
+  heading. Its comment should say that `*-sys` crates and Meson/CMake probes need it, and
+  that only the runtime domain ships. Check that it adds no overlap:
+  `mise run bst show --deps run stacks/dev-tools.bst` must still load, and the build's
+  `overlaps` fatal-warning is the real check.
+- [x] **2. Add `elements/dev/libdbus-devel.bst`:**
+
+  ```yaml
+  kind: filter
+  # libdbus's devel split (headers, dbus-1.pc, libdbus-1.so, dbus-arch-deps.h) for local
+  # builds of libdbus-sys and other D-Bus clients (#1833). runtime.bst excludes the devel
+  # domain image-wide, so this ships through filesystem.bst the same way gcc does. The
+  # runtime library itself comes from the stack, so no runtime-depends here.
+  build-depends:
+  - freedesktop-sdk.bst:components/libdbus.bst
+  config:
+    include:
+    - devel
+  ```
+
+  Check the filter twice: its graph, then the artifact it actually produces.
+  - **Graph:** `mise run bst show --deps run dev/libdbus-devel.bst` shows no runtime
+    closure. Also confirm that `include-orphans` is off by default. If it's on, set it
+    false.
+  - **Contents:** after `mise run bst build dev/libdbus-devel.bst`, which only filters a
+    cached artifact, run `mise run bst artifact list-contents dev/libdbus-devel.bst`. It
+    must hold exactly libdbus's devel files:
+    - `usr/include/dbus-1.0/dbus/*.h`
+    - `usr/lib/x86_64-linux-gnu/dbus-1.0/include/dbus/dbus-arch-deps.h`
+    - `usr/lib/x86_64-linux-gnu/pkgconfig/dbus-1.pc`
+    - the `usr/lib/x86_64-linux-gnu/libdbus-1.so` symlink
+    - `usr/lib/x86_64-linux-gnu/cmake/DBus1/*`
+
+    It must hold no runtime `.so.3*`, docs or license files from other domains.
+  Result (2026-12-08): the element is written, with `include-orphans: false` set
+  explicitly. The graph check passed: `bst show --deps run dev/libdbus-devel.bst` lists
+  only the filter itself. Planned contents: the cached `libdbus.bst` artifact's files were
+  matched against its `devel:` split rules, without building. That gives 22 files,
+  128 KiB: the 17 headers under `usr/include/dbus-1.0/dbus/`,
+  `usr/lib/x86_64-linux-gnu/dbus-1.0/include/dbus/dbus-arch-deps.h`, `pkgconfig/dbus-1.pc`,
+  `cmake/DBus1/DBus1Config{,Version}.cmake` and the `libdbus-1.so -> libdbus-1.so.3`
+  symlink, with no runtime `.so.3*`. Checking the built filter artifact's contents is
+  left for step 7's build.
+- [x] **3. Wire it into `elements/oci/krytis/filesystem.bst`** `build-depends`, after
+  gcc, with a one-line comment pointing at #1833 and the new skill section.
+- [x] **4. Inventory and gates.** `mise run image-inventory --write`, then fill in the
+  description cell of the new `dev/libdbus-devel.bst` row. No updater is needed: the
+  filter has no source of its own and follows the junction pin, so `update-path-check`
+  needs no change. `mise run patch-inventory-check` should be unaffected (no patch).
+  Result (2026-12-08): `image-inventory --check` passed (121 rows; the new row is under
+  `oci/krytis/filesystem.bst`). `update-path-check` passed with no change.
+- [x] **5. Compile probe** (keep it standalone, not in the build gate chain). Add
+  `mise run devel-exceptions-check [--image]`, which runs in the image with
+  `podman run --rm --entrypoint bash "$IMAGE"`, like `swap-audit`. It must:
+  - check `pkg-config --modversion dbus-1` and `pkg-config --cflags --libs dbus-1`;
+  - check that these exist in the image:
+    - `/usr/include/dbus-1.0/dbus/dbus.h`
+    - `/usr/lib/x86_64-linux-gnu/dbus-1.0/include/dbus/dbus-arch-deps.h`
+    - `/usr/lib/x86_64-linux-gnu/pkgconfig/dbus-1.pc`
+    - the `/usr/lib/x86_64-linux-gnu/libdbus-1.so` linker symlink (`test -L`, and that it
+      resolves);
+  - build a 5-line C program that calls `dbus_get_version()`, with the source before the
+    libraries:
+    `cc $(pkg-config --cflags dbus-1) probe.c -o probe $(pkg-config --libs dbus-1)`.
+    With `-Wl,--as-needed`, a source placed after `-ldbus-1` can link without really
+    resolving the symbol;
+  - **run `./probe` and require exit 0** and a printed version, not just a successful
+    compile.
+  Result (2026-12-08): `mise/tasks/devel-exceptions-check`. `bash -n` and shellcheck 0.11.0
+  are clean. It has not run against an image yet (step 7).
+- [x] **6. Docs and skills (same commit as steps 1–3):**
+  - `docs/skills/bst.md` § OCI Assembly Pipeline: correct the gcc sentence. gcc ships in
+    the image through `filesystem.bst`. It is outside `runtime.bst` and the in-image
+    `/usr/manifest.json` (which `manifest.bst` collects from `stack.bst`), but inside the
+    SPDX SBOM that `mise run sbom` and `vuln-scan` build from `image.bst --deps all`. Add a
+    short subsection, "Shipping one element's devel split", covering:
+    - that `runtime.bst` can't un-exclude per element;
+    - the filter-into-`filesystem.bst` pattern, and checking the filter's artifact
+      contents as well as its graph;
+    - that a runtime-domain tool (pkgconf) belongs in a stack instead, so it also appears
+      in `/usr/manifest.json`;
+    - the list of current exceptions (gcc's closure, libdbus).
+  - `docs/SKILL.md`: a Task → Skill row, "Ship headers or `.pc` files for local builds (a
+    devel exception)" → that section.
+  - Grep `docs/` and the open issues for "devel" claims that become false, such as "no
+    headers on the host" (`gh issue list --state open --search 'devel in:body'`).
+- [ ] **7. Verify** (a heavy job: take `heavy-lock`, check load first, and tag the image):
+  - First run `mise run toolchain-cache-check --pull`. It confirms that fdsdk's toolchain
+    is cached, so the build won't compile it (Toolchain Gate). If it fails, stop and ask.
+  - `mise run heavy-lock -- sh -c 'mise run build --pull && podman tag localhost/krytis:latest localhost/krytis:gh1833'`,
+    or `mise run remote-build --tag localhost/krytis:gh1833` from a laptop. All gates must
+    pass, and no `overlaps` warning may appear.
+  - `mise run devel-exceptions-check --image localhost/krytis:gh1833`. The tagged image
+    must have the header, `dbus-arch-deps.h`, `dbus-1.pc` and the `libdbus-1.so` linker
+    symlink, and the compiled probe must run.
+  - `mise run heavy-lock -- mise run boot-test --image localhost/krytis:gh1833` (root, in a
+    Rex pane under Axel)
+  - Size: `podman image inspect --format '{{.Size}}'` for `gh1833` against the
+    `origin/main` image. Expect a delta under 1 MiB.
+  - Acceptance, after the owner upgrades a machine: in `~/Projects/axel` at `ee7c38f`, in
+    a scratch worktree, run
+    `CARGO_TARGET_DIR=$(mktemp -d /var/tmp/gh1833-target.XXXXXX) cargo build --offline`.
+    A fresh target directory means a cached `libdbus-sys` build script result can't hide
+    the result. It must get past `libdbus-sys`. Paste the tail on #1833, then delete the
+    target directory.
+- [ ] **8. PR.** Body says `Closes #1833`, lists the size delta and the gate results, and
+  notes the Design Gate decision. Watch CI and Codacy to green (3-round cap). The owner
+  merges.
+- [ ] **9. Archive:** `git mv` this plan into `docs/plans/done/` in the same PR.
+
+## If the owner picks option 2 instead
+
+Replace steps 1–5 with:
+- an `oci/krytis-dev/` image (compose over `stack.bst` + gcc + pkg-config + libdbus, with
+  `devel` kept);
+- `publish.yml` and `sign`/`promote` changes (Security Gate);
+- a new decision doc under `docs/design/` (e.g. `dev-container`);
+- a `docs/skills/` entry for `toolbox create --image …`;
+- an Axel `AXEL.md` note telling agents to build Rust inside it.
+
+Effort grows to M or L.
+
+## Risks
+
+- **pkg-config's arrival changes other builds.** Some `*-sys` crates and Meson/CMake
+  projects now find `pkg-config` and try it before falling back to a vendored build. A crate
+  whose `.pc` isn't shipped still falls back as before. A crate that finds a `.pc` from
+  gcc's closure (zlib, zstd, libelf) now links the system copy. That is the intended
+  behaviour, but say so in the PR.
+- **Filter semantics.** If `kind: filter` turns out to pass the parent's runtime
+  dependencies through, to need `include-orphans: false`, or to carry files outside the
+  devel domain, the step 2 graph and contents checks catch it. The filter remains the
+  right mechanism, so fix its config rather than falling back to 1b.
+- **Headers can drift from the library.** Both come from the same fdsdk junction pin and
+  the same `libdbus.bst`, so they move together.
+- **The exception list grows.** Each future request ("ship X-devel") is one filter line.
+  The skill section should say the bar: a host-side workflow that fails without it.
+
+## Decisions needed (owner)
+
+1. Option 1 (filter, recommended), 1b (libdbus directly) or 2. Because option 1 changes
+   OCI assembly, the approval must also cover the Breakage Gate.
+2. The compile probe stays a standalone task (recommended). Wiring it into `mise run
+   build`'s gate chain would also mean updating AGENTS.md § Verification.

@@ -1,0 +1,97 @@
+#!/usr/bin/env bash
+#MISE description="Check the image's devel exceptions: pkg-config finds dbus-1 and a C probe against it compiles, links and runs (#1833)"
+#USAGE flag "--image <tag>" default="localhost/krytis:latest" help="Image to check"
+
+# Why this exists: #1833. oci/krytis/runtime.bst excludes the devel domain for
+# every element, so headers and .pc files reach the host image only through
+# oci/krytis/filesystem.bst: gcc's closure and dev/libdbus-devel.bst. pkgconf
+# comes from stacks/dev-tools.bst. A junction bump or a compose change can drop
+# any of them without failing the build, and `cargo build` of Axel
+# (libdbus-sys) is what breaks then. This probe runs in the built image:
+#
+#   files   dbus.h, dbus-arch-deps.h, dbus-1.pc and the libdbus-1.so linker
+#           symlink exist, and the symlink resolves
+#   pc      pkg-config --modversion / --cflags / --libs dbus-1 succeed
+#   probe   a C program calling dbus_get_version() compiles and links, with
+#           the source before $(pkg-config --libs dbus-1) so the library
+#           really resolves the symbol, and the program runs and exits 0
+#
+# Light: one `podman run`, no VM. Standalone, not part of `mise run build`'s
+# gate chain. See docs/skills/bst.md § Shipping one element's devel split.
+
+set -uo pipefail
+
+cd "$(git rev-parse --show-toplevel)" || exit 1
+
+IMAGE="${usage_image:-localhost/krytis:latest}"
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --image) IMAGE="$2"; shift 2 ;;
+        *) shift ;;
+    esac
+done
+
+if ! podman image exists "$IMAGE"; then
+    echo "==> FAILED: no such image '$IMAGE' — run 'mise run build' first." >&2
+    exit 1
+fi
+
+echo "==> Checking devel exceptions inside $IMAGE..."
+
+# shellcheck disable=SC2016 # expanded inside the container
+podman run --rm --entrypoint bash "$IMAGE" -c '
+set -uo pipefail
+status=0
+fail() { echo "    FAIL: $*" >&2; status=1; }
+ok() { echo "    ok: $*"; }
+
+L=/usr/lib/x86_64-linux-gnu
+for f in /usr/include/dbus-1.0/dbus/dbus.h \
+         "$L/dbus-1.0/include/dbus/dbus-arch-deps.h" \
+         "$L/pkgconfig/dbus-1.pc"; do
+    if [ -f "$f" ]; then ok "files: $f"; else fail "files: $f missing"; fi
+done
+if [ -L "$L/libdbus-1.so" ] && [ -e "$L/libdbus-1.so" ]; then
+    ok "files: $L/libdbus-1.so -> $(readlink "$L/libdbus-1.so")"
+else
+    fail "files: $L/libdbus-1.so linker symlink missing or dangling"
+fi
+
+if ! command -v pkg-config >/dev/null; then
+    fail "pc: no pkg-config in the image"
+    exit 1
+fi
+if ver="$(pkg-config --modversion dbus-1)"; then ok "pc: dbus-1 $ver"; else fail "pc: pkg-config --modversion dbus-1"; fi
+if cflags="$(pkg-config --cflags dbus-1)"; then ok "pc: cflags $cflags"; else fail "pc: pkg-config --cflags dbus-1"; fi
+if libs="$(pkg-config --libs dbus-1)"; then ok "pc: libs $libs"; else fail "pc: pkg-config --libs dbus-1"; fi
+
+d="$(mktemp -d)"
+cat >"$d/probe.c" <<EOF
+#include <stdio.h>
+#include <dbus/dbus.h>
+int main(void) {
+    int major, minor, micro;
+    dbus_get_version(&major, &minor, &micro);
+    printf("libdbus %d.%d.%d\n", major, minor, micro);
+    return major > 0 ? 0 : 1;
+}
+EOF
+# Word splitting of $cflags and $libs is intended.
+# shellcheck disable=SC2086
+if cc $cflags "$d/probe.c" -o "$d/probe" $libs; then
+    ok "probe: compiled and linked"
+    if out="$("$d/probe")"; then ok "probe: ran, $out"; else fail "probe: exited non-zero"; fi
+else
+    fail "probe: cc failed"
+fi
+rm -rf "$d"
+exit "$status"
+'
+status=$?
+
+if [ "$status" -eq 0 ]; then
+    echo "==> devel-exceptions-check PASSED"
+else
+    echo "==> devel-exceptions-check FAILED" >&2
+fi
+exit "$status"
