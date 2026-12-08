@@ -956,6 +956,7 @@ class Installer:
             word = run('krytis-secure-boot', 'enroll', '--if-needed', '--esp', e).strip()
             log(f'krytis-secure-boot enroll: {word}')
             if word in ('queued', 'pending'):
+                self._mok_queued = True  # the screens show the note (#1942)
                 status = json.loads(run('krytis-secure-boot', 'status', '--json', '--esp', e))
                 self._warn('On the next start, choose "Enroll MOK" and type the '
                            f'password: {status.get("mok_password", "")}')

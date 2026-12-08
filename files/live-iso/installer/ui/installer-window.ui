@@ -11,7 +11,7 @@
           <object class="AdwHeaderBar" id="Header">
             <property name="title-widget">
               <object class="AdwWindowTitle">
-                <property name="title" translatable="yes">Install Bluefin</property>
+                <property name="title" translatable="yes">Install Krytis</property>
               </object>
             </property>
           </object>

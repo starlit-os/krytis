@@ -2,7 +2,7 @@
 <interface>
   <requires lib="gtk" version="4.12"/>
   <template class="InstallButton" parent="GtkButton">
-    <property name="label" translatable="yes">Install</property>
+    <property name="label" translatable="yes">Continue</property>
     <signal name="clicked" handler="doInstall"/>
     <style>
       <class name="suggested-action"/>

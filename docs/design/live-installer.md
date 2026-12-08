@@ -87,7 +87,8 @@ boot setup** behind a VM test while bootc is asked for a command that does it (#
    service creates the account and applies the step 7 encryption options
    ([`docs/skills/live-iso.md`](../skills/live-iso.md) § The installer service).
 4. **Installer screens:** passphrase, security key, TPM, the account page, keymap and
-   timezone; Dakota's `.desktop` is `OnlyShowIn=GNOME`.
+   timezone. Done in #1942 ([`live-iso.md`](../skills/live-iso.md) § The installer
+   screens), including the launcher under Umbriel.
 5. **Signed live UKI** with a slim initramfs (decision B, #1943). The ISO build itself is
    settled (owner, 2026-12-06, #1940): BuildStream builds the tools and installer tree
    (`elements/iso/`), and `mise run build-live-iso` runs `build.py` in `bst shell` against
