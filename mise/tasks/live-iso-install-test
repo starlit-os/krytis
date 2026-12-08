@@ -3,6 +3,8 @@
 #USAGE flag "--iso <path>" default="output/krytis-live-seed.iso" help="The ISO from mise run build-live-iso"
 #USAGE flag "--mode <mode>" default="both" help="plain, encrypted (passphrase LUKS) or both, one after the other"
 #USAGE flag "--work-dir <dir>" help="Parent for this run's private run.XXXXXX directory, which is then kept. Default: a new /var/tmp/krytis-live-iso-test.XXXXXX, removed after the run"
+#USAGE flag "--live-secure-boot" help="Boot the live ISO with Secure Boot on (Microsoft keys, Krytis's db certificate in MokList), as an ISO with a signed live UKI needs (#1943)"
+#USAGE flag "--extra-mok <cert>" help="With --live-secure-boot, also put this DER certificate in MokList: the throwaway key a test live UKI was signed with"
 #USAGE flag "--keep" help="Keep the work directory (target disks, varstores, serial logs) after the run"
 
 # The install test for the seed-and-migrate live ISO (#1939), and the gate that the
@@ -83,6 +85,10 @@ echo "==> work dir: $WORK"
 rc=0
 for mode in "${MODES[@]}"; do
     args=(--iso "$ISO" --work "$WORK" --code "$OVMF_CODE" --vars "$OVMF_VARS")
+    if [ "${usage_live_secure_boot:-false}" = true ]; then
+        args+=(--live-secure-boot --krytis-cert files/secure-boot/krytis-db.cer)
+        [ -n "${usage_extra_mok:-}" ] && args+=(--extra-mok "$(realpath "${usage_extra_mok}")")
+    fi
     [ "$mode" = encrypted ] && args+=(--encrypt)
     python3 -I scripts/live-iso-install-test.py "${args[@]}" || rc=1
     # Keep each mode's serial logs apart when the work dir is kept.

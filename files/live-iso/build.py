@@ -86,7 +86,12 @@ IMAGE_PATHS = [
     "/usr/lib/modules/*/kernel/lib/842/842_decompress.ko*",
     "/usr/lib/systemd/boot/efi/systemd-boot*.efi*", "/usr/lib/bootc/kargs.d",
     "/usr/lib/os-release",
+    # Krytis (#1943): shim and MokManager, for an ISO that boots a signed live UKI.
+    "/usr/lib/krytis/secure-boot",
 ]
+# Krytis (#1943): where a signed live UKI goes on the ISO's ESP. systemd-boot finds
+# it there by itself (a Type #2 entry); the installer deletes it from the target.
+LIVE_UKI_PATH = "EFI/Linux/krytis-live.efi"
 REFERENCE = re.compile(r"[^/]+/.+:.+")
 # A system account (below 1000) with SystemAccount=true in AccountsService:
 # GDM then still offers initial setup when the live user logs out.
@@ -202,22 +207,51 @@ def os_release(path: Path) -> dict[str, str]:
     return values
 
 
-def loader_entry(name: str, version: str, bootdir: str, image_id: str, arguments: list[str]) -> str:
-    """The one boot entry of the ISO.
+def live_options(image_id: str, arguments: list[str]) -> str:
+    """The live session's kernel command line: the loader entry's options, and the
+    signed live UKI's .cmdline (#1943, files/live-iso/live-uki-parts.py).
 
     The composefs digest is optional ("?"): the seed has no fs-verity, the
     installer turns it on.
     """
     masks = "".join(f" systemd.mask={unit}" for unit in LIVE_MASKS)
+    return (f"root=LABEL=dakota-live rootfstype=btrfs ro dakota.live{masks}"
+            f" systemd.firstboot=no {' '.join(arguments)} composefs.digest=?v1-sha512-12:{image_id}")
+
+
+def loader_entry(name: str, version: str, bootdir: str, image_id: str, arguments: list[str]) -> str:
+    """The one boot entry of the ISO, when it has no signed live UKI."""
     return (
         f"title {name} Live\n"
         f"version {version}\n"
         f"linux /{bootdir}/vmlinuz\n"
         f"initrd /{bootdir}/initrd\n"
         f"initrd /{bootdir}/live.cpio\n"
-        f"options root=LABEL=dakota-live rootfstype=btrfs ro dakota.live{masks}"
-        f" systemd.firstboot=no {' '.join(arguments)} composefs.digest=?v1-sha512-12:{image_id}\n"
+        f"options {live_options(image_id, arguments)}\n"
     )
+
+
+def live_hook(kernel: Path, work: Path, out: Path) -> None:
+    """The extra initramfs that makes the live root writable: Dakota's sprout hook
+    and zram with its compressor modules, from the kernel's module tree `kernel`.
+    On an optical disc the partitions appear through systemd's own
+    systemd-loop@.service, so that is all it has to do."""
+    hook = work / "hook"
+    units = hook / "usr/lib/systemd/system"
+    wants = units / "initrd-root-fs.target.wants"
+    (hook / "usr/lib/dakota-live").mkdir(parents=True, exist_ok=True)
+    wants.mkdir(parents=True, exist_ok=True)
+    shutil.copy(TOOLS / "initrd/sprout", hook / "usr/lib/dakota-live")
+    for module in sorted((kernel / "kernel/drivers/block/zram").glob("zram.ko*")):
+        shutil.copy(module, hook / "usr/lib/dakota-live")
+    # Krytis (#1823): zram's dependencies, loaded first by sprout.
+    for pattern in ("kernel/lib/lz4/lz4hc_compress.ko*", "kernel/lib/842/842_*compress.ko*"):
+        for module in sorted(kernel.glob(pattern)):
+            shutil.copy(module, hook / "usr/lib/dakota-live" / ("dep-" + module.name))
+    for unit in sorted((TOOLS / "initrd").glob("*.service")):
+        shutil.copy(unit, units)
+    (wants / "dakota-live-sprout.service").symlink_to("../dakota-live-sprout.service")
+    tool("mkcpio.py", hook, out)
 
 
 def esp_megabytes(content_kb: int) -> int:
@@ -482,57 +516,59 @@ def build(image: Path, out: Path, reference: str) -> None:
     if machine not in EFI_NAMES:
         raise BuildFailed(f"no boot loader name known for {machine}")
     efi, boot_name = EFI_NAMES[machine]
-    bootdir = f"EFI/Linux/bootc_composefs-{image_id}"
-    for directory in (esp / "EFI/BOOT", esp / bootdir, esp / "loader/entries"):
-        directory.mkdir(parents=True, exist_ok=True)
+    live_uki = os.environ.get("LIVE_UKI", "")
     loader = extracted / f"usr/lib/systemd/boot/efi/systemd-boot{efi}.efi"
-    signed_loader = loader.with_name(loader.name + ".signed")
-    secure_boot = extracted / "usr/lib/dakota/secure-boot"
-    if (secure_boot / f"shim{efi}.efi").exists() and signed_loader.exists():
-        # Shim starts the loader under the name it was built with.
+    if live_uki:
+        # Krytis (#1943): shim -> Krytis-signed systemd-boot -> the signed live UKI,
+        # as the fisherman sealed ISO boots. The sealed image's systemd-boot is
+        # signed in place; shim starts it as grub<arch>.efi.
+        secure_boot = extracted / "usr/lib/krytis/secure-boot"
+        if not (secure_boot / f"shim{efi}.efi").exists():
+            raise BuildFailed("LIVE_UKI is set, but the image has no shim in /usr/lib/krytis/secure-boot")
+        sections = pe_sections(Path(live_uki).read_bytes())
+        cmdline = sections.get(".cmdline", b"").decode().split()
+        if (f"composefs.digest=?v1-sha512-12:{image_id}" not in cmdline
+                or "dakota.live" not in cmdline):
+            raise BuildFailed(f"{live_uki} isn't the live UKI for this seed: {' '.join(cmdline)}")
+        (esp / "EFI/BOOT").mkdir(parents=True, exist_ok=True)
+        (esp / LIVE_UKI_PATH).parent.mkdir(parents=True, exist_ok=True)
         shutil.copy(secure_boot / f"shim{efi}.efi", esp / "EFI/BOOT" / boot_name)
         shutil.copy(secure_boot / f"mm{efi}.efi", esp / "EFI/BOOT" / f"mm{efi}.efi")
-        shutil.copy(signed_loader, esp / "EFI/BOOT" / f"grub{efi}.efi")
-        shutil.copy(secure_boot / "dakota-secure-boot.der", esp / "Enroll Dakota Secure Boot key.cer")
+        shutil.copy(loader, esp / "EFI/BOOT" / f"grub{efi}.efi")
+        shutil.copy(live_uki, esp / LIVE_UKI_PATH)
+        (esp / "loader").mkdir(parents=True, exist_ok=True)
     else:
-        shutil.copy(loader, esp / "EFI/BOOT" / boot_name)
-    shutil.copy(vmlinuz, esp / bootdir / "vmlinuz")
-    shutil.copy(initrd, esp / bootdir / "initrd")
-
-    # The extra initramfs that makes the live root writable. On an optical
-    # disc the partitions appear through systemd's own systemd-loop@.service,
-    # so that is all it has to do.
-    hook = work / "hook"
-    units = hook / "usr/lib/systemd/system"
-    wants = units / "initrd-root-fs.target.wants"
-    (hook / "usr/lib/dakota-live").mkdir(parents=True, exist_ok=True)
-    wants.mkdir(parents=True, exist_ok=True)
-    shutil.copy(TOOLS / "initrd/sprout", hook / "usr/lib/dakota-live")
-    for module in sorted((kernel / "kernel/drivers/block/zram").glob("zram.ko*")):
-        shutil.copy(module, hook / "usr/lib/dakota-live")
-    # Krytis (#1823): zram's dependencies, loaded first by sprout.
-    for pattern in ("kernel/lib/lz4/lz4hc_compress.ko*", "kernel/lib/842/842_*compress.ko*"):
-        for module in sorted(kernel.glob(pattern)):
-            shutil.copy(module, hook / "usr/lib/dakota-live" / ("dep-" + module.name))
-    for unit in sorted((TOOLS / "initrd").glob("*.service")):
-        shutil.copy(unit, units)
-    (wants / "dakota-live-sprout.service").symlink_to("../dakota-live-sprout.service")
-    tool("mkcpio.py", hook, esp / bootdir / "live.cpio")
-
-    release = os_release(extracted / "usr/lib/os-release")
-    (esp / "loader/entries/dakota-live.conf").write_text(loader_entry(
-        release.get("NAME", "Krytis"), release.get("VERSION_ID", "0"), bootdir, image_id,
-        kernel_arguments(extracted / "usr/lib/bootc/kargs.d", machine)))
+        bootdir = f"EFI/Linux/bootc_composefs-{image_id}"
+        for directory in (esp / "EFI/BOOT", esp / bootdir, esp / "loader/entries"):
+            directory.mkdir(parents=True, exist_ok=True)
+        signed_loader = loader.with_name(loader.name + ".signed")
+        secure_boot = extracted / "usr/lib/dakota/secure-boot"
+        if (secure_boot / f"shim{efi}.efi").exists() and signed_loader.exists():
+            # Shim starts the loader under the name it was built with.
+            shutil.copy(secure_boot / f"shim{efi}.efi", esp / "EFI/BOOT" / boot_name)
+            shutil.copy(secure_boot / f"mm{efi}.efi", esp / "EFI/BOOT" / f"mm{efi}.efi")
+            shutil.copy(signed_loader, esp / "EFI/BOOT" / f"grub{efi}.efi")
+            shutil.copy(secure_boot / "dakota-secure-boot.der", esp / "Enroll Dakota Secure Boot key.cer")
+        else:
+            shutil.copy(loader, esp / "EFI/BOOT" / boot_name)
+        shutil.copy(vmlinuz, esp / bootdir / "vmlinuz")
+        shutil.copy(initrd, esp / bootdir / "initrd")
+        live_hook(kernel, work, esp / bootdir / "live.cpio")
+        release = os_release(extracted / "usr/lib/os-release")
+        (esp / "loader/entries/dakota-live.conf").write_text(loader_entry(
+            release.get("NAME", "Krytis"), release.get("VERSION_ID", "0"), bootdir, image_id,
+            kernel_arguments(extracted / "usr/lib/bootc/kargs.d", machine)))
     (esp / "loader/loader.conf").write_text("timeout 3\n")
     set_times(esp, epoch)
 
     step("disk image")
     esp_mb = esp_megabytes(apparent_kb(esp))
     if esp_mb > ESP_MAX_MB:
-        initrd_mb = -(-(esp / bootdir / "initrd").stat().st_size // 1024**2)
+        largest = max((p for p in esp.rglob("*") if p.is_file()), key=lambda p: p.stat().st_size)
         raise BuildFailed(
             f"The boot files need a {esp_mb} MiB ESP, more than the {ESP_MAX_MB} MiB that boots "
-            f"from optical media. The initramfs is the large part: {initrd_mb} MiB.")
+            f"from optical media. The largest is {largest.relative_to(esp)}: "
+            f"{-(-largest.stat().st_size // 1024**2)} MiB.")
     definitions = work / "repart.d"
     definitions.mkdir(parents=True, exist_ok=True)
     (definitions / "10-esp.conf").write_text(

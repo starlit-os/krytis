@@ -1,0 +1,181 @@
+#!/usr/bin/env bash
+#MISE description="Build and sign the seed-and-migrate live ISO's live UKI for one sealed image; --attach publishes it as an OCI referrer of that image's digest (#1943)"
+#USAGE flag "--image <ref>" default="localhost/krytis:sealed" help="The sealed image (podman store) the live ISO is built from. Its kernel, module tree, kargs and sealed UKI are used"
+#USAGE flag "--output-dir <dir>" default="output" help="Where krytis-seed-live.efi and krytis-seed-live.json go"
+#USAGE flag "--key-dir <dir>" help="db.key and db.crt to sign with. Default: files/boot-keys (mise run pull-keys). A throwaway pair is for tests only; its certificate must then be trusted (MokList) where the ISO boots"
+#USAGE flag "--attach" help="Attach krytis-seed-live.efi to ghcr.io/starlit-os/krytis@<digest> as an OCI referrer (publish.yml)"
+#USAGE flag "--digest-file <path>" default="krytis-sealed-digests.env" help="With --attach: the file 'mise run push --sealed' wrote; image_digest= names the manifest to attach to"
+
+# The seed-and-migrate live ISO (#1939) boots shim -> Krytis-signed systemd-boot ->
+# this UKI, so its kernel, initramfs and command line must be one signed file
+# (owner decisions on #1823 step 6 and #1943, 2026-12-09). Like seal-live-uki for
+# the fisherman ISO, it is signed once at publish, with the db key, and attached to
+# the sealed image's manifest; `mise run build-live-iso` finds it by the image's
+# config digest, so ISO assembly needs no key.
+#
+# What goes in:
+#   kernel     the sealed image's /usr/lib/modules/<version>/vmlinuz
+#   initrd     iso/live-initramfs.bst: the image's initramfs without the NVIDIA and
+#              nouveau drivers (~129 of ~243 MB), named for its kernel version,
+#              which must equal the image's
+#   initrd     Dakota's live.cpio hook (sprout + zram), from the image's modules
+#   cmdline    build.py's live_options() for the image's boot image ID, which is
+#              read from the sealed UKI's own signed .cmdline
+# All three come from files/live-iso/build.py's functions (live-uki-parts.py), so
+# the signed UKI boots what the unsigned live entry boots. See docs/skills/live-iso.md
+# § The signed live UKI.
+
+set -euo pipefail
+
+REPO_ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
+cd "${REPO_ROOT}"
+
+IMAGE="${usage_image:-localhost/krytis:sealed}"
+OUT="${usage_output_dir:-output}"
+KEY_DIR="${usage_key_dir:-}"
+ATTACH=0
+[[ "${usage_attach:-}" == "true" ]] && ATTACH=1
+DIGEST_FILE="${usage_digest_file:-krytis-sealed-digests.env}"
+REGISTRY="ghcr.io/starlit-os/krytis"
+ARTIFACT_TYPE="application/vnd.starlit.krytis.seed-live-uki.v1"
+# The El Torito ESP is 256 MiB and also holds shim, MokManager and systemd-boot.
+MAX_BYTES=$((240 * 1024 * 1024))
+
+if [[ -z "${KEY_DIR}" ]]; then
+    [[ -f files/boot-keys/db.key ]] || mise run pull-keys
+    # shellcheck source=mise/lib/boot-keys.sh
+    source "$(dirname "${BASH_SOURCE[0]}")/../lib/boot-keys.sh"
+    require_key_pairs files/boot-keys
+    KEY_DIR=files/boot-keys
+fi
+for f in db.key db.crt; do
+    [[ -f "${KEY_DIR}/${f}" ]] || { echo "==> ERROR: ${KEY_DIR}/${f} not found" >&2; exit 1; }
+done
+KEY_DIR="$(realpath "${KEY_DIR}")"
+
+podman image exists "${IMAGE}" || { echo "==> ERROR: ${IMAGE} not found locally" >&2; exit 1; }
+PAYLOAD_CONFIG="sha256:$(podman image inspect --format '{{.Id}}' "${IMAGE}")"
+mkdir -p "${OUT}"
+OUT="$(realpath "${OUT}")"
+WORK="$(mktemp -d -p /var/tmp krytis-seed-live-uki-XXXXXX)"
+CTR=""
+cleanup() {
+    [[ -n "${CTR}" ]] && podman rm -f "${CTR}" >/dev/null 2>&1
+    rm -rf "${WORK}"
+}
+trap cleanup EXIT
+
+echo "==> [1/5] Reading ${IMAGE} (${PAYLOAD_CONFIG})..."
+CTR=$(podman create "${IMAGE}" true)
+podman cp "${CTR}:/boot/EFI/Linux/krytis.efi" "${WORK}/krytis.efi" 2>/dev/null || {
+    echo "==> ERROR: ${IMAGE} has no /boot/EFI/Linux/krytis.efi, so it isn't a sealed build." >&2
+    exit 1
+}
+UNAME=$(podman run --rm "${IMAGE}" sh -c 'ls /usr/lib/modules | sort -V | tail -1')
+mkdir -p "${WORK}/root/usr/lib/bootc" "${WORK}/modules/kernel/drivers/block" "${WORK}/modules/kernel/lib"
+podman cp "${CTR}:/usr/lib/bootc/kargs.d" "${WORK}/root/usr/lib/bootc/kargs.d"
+podman cp "${CTR}:/usr/lib/modules/${UNAME}/vmlinuz" "${WORK}/vmlinuz"
+podman cp "${CTR}:/usr/lib/modules/${UNAME}/kernel/drivers/block/zram" "${WORK}/modules/kernel/drivers/block/zram"
+for dir in lz4 842; do
+    podman cp "${CTR}:/usr/lib/modules/${UNAME}/kernel/lib/${dir}" "${WORK}/modules/kernel/lib/${dir}" 2>/dev/null || true
+done
+podman rm -f "${CTR}" >/dev/null
+CTR=""
+IMAGE_ID=$(python3 scripts/live-uki-id.py section "${WORK}/krytis.efi" .cmdline |
+    grep -oE 'composefs\.digest=v1-sha512-12:[0-9a-f]+' | head -1 | cut -d: -f2)
+[[ -n "${IMAGE_ID}" ]] || { echo "==> ERROR: the sealed UKI's .cmdline names no composefs.digest" >&2; exit 1; }
+echo "    kernel ${UNAME}, boot image ${IMAGE_ID:0:16}..."
+
+echo "==> [2/5] The live initramfs (iso/live-initramfs.bst)..."
+mise run bst --pull build iso/live-initramfs.bst
+mise run bst artifact checkout iso/live-initramfs.bst --directory "${WORK}/live-initramfs"
+INITRD="${WORK}/live-initramfs/usr/lib/krytis-live/initramfs-${UNAME}.img"
+if [[ ! -f "${INITRD}" ]]; then
+    echo "==> ERROR: iso/live-initramfs.bst has no initramfs for ${UNAME}:" >&2
+    ls "${WORK}/live-initramfs/usr/lib/krytis-live/" >&2
+    echo "    ${IMAGE} and this checkout have different kernels; build the image from this checkout." >&2
+    exit 1
+fi
+
+echo "==> [3/5] The live hook and command line (files/live-iso/build.py)..."
+python3 files/live-iso/live-uki-parts.py hook "${WORK}/modules" "${WORK}/live.cpio"
+python3 files/live-iso/live-uki-parts.py cmdline "${WORK}/root" "${IMAGE_ID}" > "${WORK}/cmdline"
+cat "${WORK}/cmdline"
+printf 'payload_config=%s\nimage_id=%s\nuname=%s\ninitramfs_sha256=%s\n' \
+    "${PAYLOAD_CONFIG}" "${IMAGE_ID}" "${UNAME}" "$(sha256sum "${INITRD}" | cut -d' ' -f1)" \
+    > "${WORK}/krytis.txt"
+cp "${INITRD}" "${WORK}/initramfs.img"
+
+echo "==> [4/5] Building and signing krytis-seed-live.efi..."
+# SOURCE_DATE_EPOCH = db.crt's notBefore, as seal-live-uki does, so the same
+# inputs give the same bytes.
+EPOCH=$(python3 -c 'import ssl, sys; print(int(ssl.cert_time_to_seconds(sys.argv[1])))' \
+    "$(openssl x509 -in "${KEY_DIR}/db.crt" -noout -startdate | cut -d= -f2)")
+podman run --rm \
+    -e SOURCE_DATE_EPOCH="${EPOCH}" -e UNAME="${UNAME}" \
+    -v "${WORK}:/work" -v "${KEY_DIR}:/keys:ro" \
+    "${IMAGE}" sh -euc '
+        sed "s/^PRETTY_NAME=\"\{0,1\}\([^\"]*\)\"\{0,1\}$/PRETTY_NAME=\"\1 Live\"/" \
+            /usr/lib/os-release > /work/os-release
+        ukify build \
+            --linux /work/vmlinuz \
+            --initrd /work/initramfs.img \
+            --initrd /work/live.cpio \
+            --uname "${UNAME}" \
+            --cmdline @/work/cmdline \
+            --os-release @/work/os-release \
+            --section .krytis:@/work/krytis.txt \
+            --secureboot-private-key /keys/db.key \
+            --secureboot-certificate /keys/db.crt \
+            --signtool systemd-sbsign \
+            --sign-kernel \
+            --output /work/krytis-seed-live.efi'
+
+echo "==> [5/5] Checking it..."
+podman run --rm -v "${WORK}:/work" -v "${KEY_DIR}/db.crt:/run/db.crt:ro" "${IMAGE}" \
+    sbverify --cert /run/db.crt /work/krytis-seed-live.efi
+CMDLINE=$(python3 scripts/live-uki-id.py section "${WORK}/krytis-seed-live.efi" .cmdline)
+if ! grep -qF " composefs.digest=?v1-sha512-12:${IMAGE_ID} " <<< " ${CMDLINE} "; then
+    echo "==> ERROR: .cmdline doesn't name the boot image: ${CMDLINE}" >&2
+    exit 1
+fi
+SIZE=$(stat -c %s "${WORK}/krytis-seed-live.efi")
+if (( SIZE > MAX_BYTES )); then
+    echo "==> ERROR: krytis-seed-live.efi is ${SIZE} bytes, over ${MAX_BYTES}: it can't share the 256 MiB El Torito ESP." >&2
+    exit 1
+fi
+cp "${WORK}/krytis-seed-live.efi" "${OUT}/krytis-seed-live.efi"
+python3 - "${WORK}/krytis.txt" "${IMAGE}" "${SIZE}" > "${OUT}/krytis-seed-live.json" <<'PY'
+import json, sys
+section, image, size = sys.argv[1:]
+values = dict(line.split("=", 1) for line in open(section).read().splitlines() if "=" in line)
+values.update({"image": image, "size": int(size)})
+json.dump(values, sys.stdout, indent=2, sort_keys=True)
+print()
+PY
+echo "==> ${OUT}/krytis-seed-live.efi (${SIZE} bytes), for ${PAYLOAD_CONFIG}"
+
+if [[ "${ATTACH}" -eq 1 ]]; then
+    # shellcheck disable=SC1090
+    source "${DIGEST_FILE}"
+    : "${image_digest:?${DIGEST_FILE} has no image_digest=}"
+    # The manifest must be the one this image was pushed as: its config is our image ID.
+    pushed_config=$(oras manifest fetch --format go-template --template '{{.content.config.digest}}' \
+        "${REGISTRY}@${image_digest}")
+    if [[ "${pushed_config}" != "${PAYLOAD_CONFIG}" ]]; then
+        echo "==> ERROR: ${REGISTRY}@${image_digest} has config ${pushed_config}, not ${IMAGE}'s ${PAYLOAD_CONFIG}" >&2
+        exit 1
+    fi
+    TOKEN="${GITHUB_TOKEN:-$(gh auth token)}"
+    echo "${TOKEN}" | oras login ghcr.io --username "${GITHUB_ACTOR:-token}" --password-stdin
+    echo "==> Attaching the live UKI to ${REGISTRY}@${image_digest}..."
+    UKI_DIGEST=$(cd "${OUT}" && oras attach \
+        --artifact-type "${ARTIFACT_TYPE}" \
+        --annotation "dev.starlit.krytis.seed-live-uki.payload-config=${PAYLOAD_CONFIG}" \
+        --annotation "dev.starlit.krytis.seed-live-uki.image-id=${IMAGE_ID}" \
+        --format go-template --template '{{.digest}}' \
+        "${REGISTRY}@${image_digest}" \
+        krytis-seed-live.efi:application/vnd.starlit.krytis.seed-live-uki.efi)
+    echo "seed_live_uki_digest=${UKI_DIGEST}" >> "${DIGEST_FILE}"
+    echo "==> Attached: ${REGISTRY}@${UKI_DIGEST}"
+fi
