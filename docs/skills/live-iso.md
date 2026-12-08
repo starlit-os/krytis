@@ -166,9 +166,21 @@ Krytis changes from #1941:
   checked against `localectl list-keymaps` and `timedatectl list-timezones` first.
   `localectl set-keymap` and `timedatectl set-timezone` don't work from the service: in the
   VM test timedated answered "Access denied" to it and localed wrote nothing. This is what
-  krytis-firstboot does too. Krytis's Umbriel config sets no keyboard layout of its own,
-  and whether Umbriel takes `XKBLAYOUT` from `vconsole.conf` isn't checked yet; that
-  question is the same for a keymap chosen in krytis-firstboot.
+  krytis-firstboot does too. That reaches the graphical side as well (#1957): with no
+  layout in Krytis's Umbriel config, Umbriel uses localed's `X11Layout`
+  (`src/input/system_keymap.cpp` in noctalia-dev/umbriel), which localed reads from
+  `XKBLAYOUT` in `vconsole.conf`; and with no `[keyboard]` in `greeter.toml`,
+  noctalia-greeter's compositor reads `XKBLAYOUT` from `/etc/vconsole.conf` itself. Both
+  hold for a keymap chosen in krytis-firstboot. `live-iso-install-test` checks both on
+  the installed system: `localectl status` shows `X11 Layout: de`; a headless Umbriel
+  (`WLR_BACKENDS=headless WLR_LIBINPUT_NO_DEVICES=1`, its own `XDG_RUNTIME_DIR`, under
+  `timeout`) logs `using the systemd-localed keymap: layout='de'` at its default level;
+  and the greeter logs `keyboard: loaded system XKB config from /etc/vconsole.conf (…
+  layout=de …)`. That greeter line only appears at `WLR_LOG=info` (the compositor's
+  default is errors only), so the test restarts greetd once with it added to the
+  greeter's command line, checks the restart, and reads the journal from a cursor taken
+  before it, for up to 60 s. Don't add a layout to
+  `greeter.toml` or `files/umbriel/input.toml`: it would override the user's choice.
 - **The disk is checked again just before the wipe, then named by instance:**
   `check_disk()` compares the kernel's disk sequence number (`/sys/block/<name>/diskseq`,
   the first field of `ident`) and re-runs `disks.choose()`. It returns
