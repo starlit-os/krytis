@@ -364,17 +364,21 @@ Opening the PR is not the end of the task. Keep watching it until every check pa
 every review comment is handled. Then report it ready to merge. If you hit the cap first,
 stop and report.
 
-- **What to watch:** every CI check, and the review comments. Codacy's static analysis and
-  its AI Reviewer usually post a few minutes after each push, so wait for them too, rather
-  than reporting green the moment CI passes.
+- **What to watch:** every CI check, and the review comments. Codacy's static analysis
+  re-runs a few minutes after each push, so wait for it too, rather than reporting green
+  the moment CI passes. Its AI Reviewer reviews on its own only once, when the PR opens.
+- **Re-request the AI Reviewer** with `mise run codacy-review <pr>` after a round that
+  fixed a `HIGH RISK` finding (or anything higher), then handle what the new pass finds.
+  Findings of MEDIUM and below don't call for a new pass. Details:
+  `docs/skills/codacy.md` § Re-requesting the AI Reviewer.
 - **What "handled" means:** fix a valid comment, or reply saying why you declined it, then
   resolve the thread. Follow the PR Comment Policy below for your own comments.
 - **How to wait:** use `gh pr checks <n> --watch` or a background wait that tells you when
   it finishes (`gh event listen --resource <pr-url> …`, or the agent harness's own monitor). Don't
   re-run sleep-and-poll loops.
-- **The cap: three rounds of fixes.** One round is a pushed commit that responds to
-  failing checks or comments. After the third round, if anything is still red or new
-  comments keep arriving, stop. Report what is still open and what you tried. Stop early,
+- **The cap: five rounds of fixes.** One round is a pushed commit that responds to
+  failing checks or comments, plus the AI Reviewer pass it triggers, if any. After the
+  fifth round, if anything is still red or new comments keep arriving, stop. Report what is still open and what you tried. Stop early,
   without spending a round, when a failure isn't caused by the PR: a runner or GitHub
   outage, a flaky test that fails the same way on `main`, or a reviewer that needs a
   human to re-request it. Say which one it was.

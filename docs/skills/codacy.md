@@ -35,8 +35,10 @@ analysis. On #1916 (2026-12-05), its second pass found three more HIGH and MEDIU
 the fixes for its first pass. A fix pushed without a re-review is only checked by the
 person who wrote it.
 
-**Rule:** request another pass only after fixing a `HIGH RISK` comment, and at most twice per
-PR:
+**Rule:** request another pass whenever the previous pass raised a `HIGH RISK` comment (or
+a label above HIGH, if the reviewer ever uses one; across 80 PRs up to 2026-12-08 it has
+only used HIGH, MEDIUM and LOW) and you pushed a fix for it. At most **five** re-requested
+passes per PR:
 
 ```bash
 mise run codacy-review <pr>
@@ -47,7 +49,7 @@ mise run codacy-review <pr>
   resolve it.
 - **`MEDIUM RISK` and below:** fix it or reply, then resolve the thread. That alone doesn't
   call for another pass.
-- **After two re-requested passes,** stop asking. Triage what's left: fix what is real and
+- **After five re-requested passes,** stop asking. Triage what's left: fix what is real and
   cheap, reply with evidence where the reviewer is wrong or the case is already guarded, and
   file a follow-up issue for anything structural. Link the issue in the reply. Then resolve
   the threads and merge on the usual gates. A real bug that breaks something or loses data
@@ -61,8 +63,8 @@ eight passes and was split, and the lock it split out (#1925) took five more. So
 were wrong (a symlink check it called missing was already there and tested) or were
 already guarded (a retag the ID check catches). The real gaps left by pass five went to
 #1929 and #1930. The cap does give up some coverage: on #1925 a deadlock between two machines
-only came up in pass four. Ask the owner before going past two passes, for example on a PR
-that changes locking or concurrency.
+only came up in pass four. The owner raised the cap from two passes to five on
+2026-12-08. Ask the owner before going past five.
 
 The task calls `triggerPullRequestAiReview` (`POST /api/v3/analysis/organizations/gh/starlit-os/repositories/krytis/pull-requests/<n>/ai-reviewer/trigger`)
 through the CLI's own bundled API client and auth: `CODACY_API_TOKEN`, or the token from
