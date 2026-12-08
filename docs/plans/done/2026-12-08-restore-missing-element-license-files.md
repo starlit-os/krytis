@@ -54,10 +54,10 @@ The cargo2 crates aren't harvested in practice: `greetd` (cargo2 + `%{install-ex
 
 Heavy steps. Check load and other threads first (`AXEL.md` § Builds and VM runs share the machine with other threads), then run under the lock.
 
-- [ ] **Toolchain preflight:** `mise run toolchain-cache-check --pull`. `core/sudo-rs.bst` overrides `components/sudo.bst`, so its new key reaches every fdsdk/gnome-build-meta element that depends on that. `bst show` can't prove the cache will serve an artifact; only this check asks bow's storage (`docs/skills/mise.md` § Standard build workflow). If it lists any toolchain element, **stop and ask the owner (Toolchain Gate)**.
-- [ ] Build with `--pull`: `mise run heavy-lock -- bash -c 'mise run build --pull 2>&1 | tee /var/tmp/1976-build.log; [ "${PIPESTATUS[0]}" = 0 ] && podman tag localhost/krytis:latest localhost/krytis:gh1976'`. From the laptop, use `mise run remote-build --tag localhost/krytis:gh1976`. All image gates must pass.
-- [ ] **Image provenance:** the build log's `==> Updated include/image-version.yml: <sdk>.<version> @ <commit>` must match the tag's `/usr/lib/os-release`: `podman run --rm --entrypoint sh localhost/krytis:gh1976 -c '. /usr/lib/os-release; echo "$IMAGE_VERSION $KRYTIS_COMMIT"'`. If they differ, another build replaced `latest` before the tag. Re-run under the lock.
-- [ ] **Content assertions** (exit non-zero on any failure, not an `ls` that can pass on an empty tree). Save the script below as `/var/tmp/1976-content-check.sh` and run `podman run --rm --network none -v /var/tmp/1976-content-check.sh:/check.sh:ro,Z --entrypoint sh localhost/krytis:gh1976 /check.sh`. Expect exit 0. On the pre-fix image from 2026-12-07 (`26.08.202612071420`, `5209b1ad`), only the four license lines failed, which shows the other assertions hold today:
+- [x] **Toolchain preflight** (run by the coordinator before the build, 2026-12-08: passed, 67/67 toolchain elements in the local cache): `mise run toolchain-cache-check --pull`. `core/sudo-rs.bst` overrides `components/sudo.bst`, so its new key reaches every fdsdk/gnome-build-meta element that depends on that. `bst show` can't prove the cache will serve an artifact; only this check asks bow's storage (`docs/skills/mise.md` § Standard build workflow). If it lists any toolchain element, **stop and ask the owner (Toolchain Gate)**.
+- [x] Build with `--pull` (run by the coordinator, 2026-12-08; log `/var/tmp/gh1976-build.log`, tag `localhost/krytis:gh1976`, ID `dcfa3f6d56e6`; every gate passed, see Results): `mise run heavy-lock -- bash -c 'mise run build --pull 2>&1 | tee /var/tmp/1976-build.log; [ "${PIPESTATUS[0]}" = 0 ] && podman tag localhost/krytis:latest localhost/krytis:gh1976'`. From the laptop, use `mise run remote-build --tag localhost/krytis:gh1976`. All image gates must pass.
+- [x] **Image provenance:** the build log's `==> Updated include/image-version.yml: <sdk>.<version> @ <commit>` must match the tag's `/usr/lib/os-release`: `podman run --rm --entrypoint sh localhost/krytis:gh1976 -c '. /usr/lib/os-release; echo "$IMAGE_VERSION $KRYTIS_COMMIT"'`. If they differ, another build replaced `latest` before the tag. Re-run under the lock.
+- [x] **Content assertions** (exit non-zero on any failure, not an `ls` that can pass on an empty tree). Save the script below as `/var/tmp/1976-content-check.sh` and run `podman run --rm --network none -v /var/tmp/1976-content-check.sh:/check.sh:ro,Z --entrypoint sh localhost/krytis:gh1976 /check.sh`. Expect exit 0. On the pre-fix image from 2026-12-07 (`26.08.202612071420`, `5209b1ad`), only the four license lines failed, which shows the other assertions hold today:
 
   ```sh
   set -u
@@ -77,20 +77,49 @@ Heavy steps. Check load and other threads first (`AXEL.md` § Builds and VM runs
   exit $st
   ```
 
-- [ ] `mise run heavy-lock -- mise run boot-test --image localhost/krytis:gh1976` in a Rex pane (`AXEL.md` § Root steps run in a Rex pane). Tell the owner the pane is waiting for the PIN.
+- [x] `mise run heavy-lock -- mise run boot-test --image localhost/krytis:gh1976` (run by the coordinator, 2026-12-08; log `/var/tmp/gh1976-boot-test.log`; PASSED 5/5, see Results) in a Rex pane (`AXEL.md` § Root steps run in a Rex pane). Tell the owner the pane is waiting for the PIN.
 
 ### 4. Docs and skill updates (same commit as the element edits)
 
 - [x] `docs/skills/bst.md` § Overriding `install-commands` on a buildsystem element: replace the dated "three elements … Found with `grep -rl …`" inventory with the lasting detection method. Parse the YAML, or read `bst show`'s `%{config}`. Don't grep: a comment that mentions `install-extra` hides the element, which is how `desktop/ananicy-cpp.bst` was missed. Link #1981 for the manual elements and the planned check.
 - [x] `mise run docs-links`.
-- [ ] `gh issue list --state open --search 'install-extra in:body'` before the PR. On 2026-12-08 it matched #1976 and the new #1981.
+- [x] `gh issue list --state open --search 'install-extra in:body'` before the PR. On 2026-12-08 it matched #1976 and the new #1981. Re-run before the PR: the only relevant hits are still #1976 and #1981; the other matches are GitHub's fuzzy search, not about the harvest.
 
 ### 5. PR (after the build and boot-test)
 
 - [x] Commit: `fix(elements): restore license harvest on plain install-commands lists`, with `Closes #1976` and the `Assisted-by:`/`Co-Authored-By:` trailers. The skill and comment edits are in the same commit.
-- [ ] PR body: the four elements, why `ananicy-cpp` was missed, a link to #1981, the gate and boot-test evidence, and the content-check output.
+- [x] PR body (opened right after the archive commit): the four elements, why `ananicy-cpp` was missed, a link to #1981, the gate and boot-test evidence, and the content-check output.
 - [ ] Watch CI and Codacy until green (AGENTS.md § After opening a PR). Merge is the owner's.
-- [ ] Archive: `git mv docs/plans/2026-12-08-restore-missing-element-license-files.md docs/plans/done/` in the PR before merge, with the results filled in.
+- [x] Archive: `git mv docs/plans/2026-12-08-restore-missing-element-license-files.md docs/plans/done/` in the PR before merge, with the results filled in.
+
+## Results (2026-12-08)
+
+**Build.** The coordinator ran it. `mise run toolchain-cache-check --pull` passed first (67/67 toolchain elements in the local cache), and `mise run build --pull` ran under `heavy-lock`. Image `localhost/krytis:gh1976`, ID `dcfa3f6d56e6cea723b73522632f53eb0cf04d5402e743a731441f1886205fbd`, created 2026-12-08 19:19 UTC. `/var/tmp/gh1976-build.log` shows the gates in order: `Lint passed` (14 checks), `umbriel-config-validate PASSED`, `cracklib-dict-check PASSED`, `portal-routing-check passed`, `sigpolicy-check PASSED` and `swap-audit PASSED`.
+
+**Provenance: match.** All three name the same build:
+
+| Source | Value |
+| --- | --- |
+| Build log, line 3 | `==> Updated include/image-version.yml: 26.08.202612081922 @ cdd42b3c259c` |
+| The tag's `/usr/lib/os-release` | `IMAGE_VERSION=26.08.202612081922`, `KRYTIS_COMMIT=cdd42b3c259cb5eb926ec5a019a0b46845f0c924` |
+| Branch HEAD | `cdd42b3c259cb5eb926ec5a019a0b46845f0c924` |
+
+**Content assertions: all pass, exit 0.** Run on the image ID above, so a retag can't change what was checked:
+
+| Assertion | Result |
+| --- | --- |
+| `sudo-rs` license tree | pass: 3 files (`COPYRIGHT`, `LICENSE-APACHE`, `LICENSE-MIT`), 20K |
+| `uutils-coreutils` license tree | pass: 115 files: the top-level `LICENSE` plus one per in-tree crate (`src/uu/<util>/`, `src/uucore*`, `tests/uutests`), 460K |
+| `xdg-utils` license tree | pass: 1 file (`LICENSE`), 4K |
+| `ananicy-cpp` license tree | pass: 2 files (`LICENSE`, `ananicy-rules-src/LICENSE`), 72K |
+| `/usr/bin/sudo` mode 4755 | pass |
+| `/etc/sudoers` and `/etc/pam.d/sudo` present | pass |
+| `/usr/bin/ls` resolves to `uutils-coreutils` | pass |
+| `/usr/bin/cp` does not resolve to `uutils-coreutils` (stays GNU) | pass |
+| `/usr/bin/xdg-open` executable | pass |
+| `ananicy-cpp.service` has both `Environment=` lines | pass |
+
+**Boot-test: PASSED, 5/5.** The coordinator ran `mise run heavy-lock -- mise run boot-test --image localhost/krytis:gh1976` on 2026-12-08 (log `/var/tmp/gh1976-boot-test.log`). It installed the image by its config digest `dcfa3f6d56e6…` onto a btrfs root and booted it headless. Every health assertion passed: Bazaar's host-etc override, the global Flatpak override, tailscaled and seatd disabled, sysupdate timers masked, no clock reset, no installer leftovers, `compress=zstd:1`, zswap over `/var/swap/swapfile` with hibernation off, and the first-boot wizard at its keymap prompt. System state was `degraded` solely from `krytis-boot-probe.service`, the test's own diagnostics unit, which the task accepts.
 
 ## Risks
 

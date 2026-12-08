@@ -279,8 +279,9 @@ config:
 ```
 
 **Finding the elements that miss it: parse, don't grep.** Load each element's YAML,
-and flag a buildsystem-kind element whose `config: install-commands` is a plain list
-(not a `(>):` mapping) without `%{install-extra}`. Also flag a `kind: manual` element
+and flag a buildsystem-kind element whose `config: install-commands` replaces the
+default list without `%{install-extra}`: a plain list, or a `(=):` override mapping. Only
+`(>):` and `(<):` keep the default list, and the harvest with it. Also flag a `kind: manual` element
 with a non-`local` source that lacks it. Or read the expanded command list with
 `bst show --format '%{config}'` as above. A text grep for `install-extra` is not
 enough, because it also matches comments. The 2026-12-08 grep found three elements,
