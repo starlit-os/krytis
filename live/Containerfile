@@ -100,12 +100,22 @@ COPY --from=ref /usr/lib/modules /usr/lib/modules
 COPY --from=initramfs-native /tmp/dracut-status /tmp/
 COPY --from=initramfs-native /tmp/initramfs.img /tmp/native-initramfs/
 
+# --omit "shutdown" (#1806): dracut's shutdown module is the return to the
+# initramfs at poweroff/reboot (/run/initramfs/shutdown). A live medium gains
+# nothing from it, and upstream dakota-iso 8ff32cc0 omits it from every ISO
+# because it hangs on a read-only live root. Here it was also only half there:
+# this stage has Debian's systemd but not systemd-sysv, so dracut-install could
+# not find poweroff/reboot/halt (the FAILED line in every build-iso log), while
+# /shutdown still went in. That script ends in `$ACTION -f -n`, which would
+# have dropped to an rd.shell emergency shell instead of powering off.
+# See docs/skills/krytis-live-config.md § Live media want `dracut --omit shutdown`.
 RUN set -ex; \
     if grep -q debian /tmp/dracut-status 2>/dev/null; then \
         kernel=$(ls /usr/lib/modules | sort -V | tail -1); \
         echo "Cross-building initramfs (Debian dracut) for kernel ${kernel}"; \
         DRACUT_NO_XATTR=1 dracut -v --force --zstd --reproducible --no-hostonly \
             --add "dmsquash-live" \
+            --omit "shutdown" \
             --add-drivers "squashfs overlay loop iso9660 sr_mod cdrom" \
             /tmp/initramfs.img "${kernel}"; \
     else \
