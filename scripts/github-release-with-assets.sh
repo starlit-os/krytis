@@ -15,15 +15,25 @@
 #
 # Usage:
 #   github-release-with-assets.sh [--current VER] [--strip-suffix SUFFIX] \
-#       <owner/repo> <asset>...
+#       [--tag-prefix PREFIX] <owner/repo> <asset>...
 #
 # <asset> is an exact asset name, with these placeholders filled in per
 # release:
 #   {tag}  the release's tag_name
 #   {ver}  the tag minus a leading "v" and minus SUFFIX (--strip-suffix),
-#          e.g. libsodium's "1.0.20-RELEASE" -> "1.0.20"
+#          e.g. libsodium's "1.0.20-RELEASE" -> "1.0.20". With --tag-prefix,
+#          the tag minus PREFIX instead of minus "v".
 #
-# Releases are read newest first (the last 30); drafts and prereleases are
+# --tag-prefix is for a repo that publishes several release streams under
+# per-family tags, such as notofonts/symbols (`NotoSansSymbols2-v2.008` next
+# to `NotoSansSymbols-v2.003`). Releases whose tag doesn't start with PREFIX
+# are ignored entirely: they can't be chosen and can't match --current, even
+# when their version number equals it. Because the other families' releases
+# can crowd the newest 30, prefix mode pages through the repo's releases
+# until it finds a qualifying release or the --current one, or the releases
+# run out (#1950).
+#
+# Without --tag-prefix, releases are read newest first (the last 30); drafts and prereleases are
 # ignored, as `releases/latest` ignores them. The walk stops at the first
 # release that has every asset. It also stops at the release whose {ver}
 # equals --current, and prints that release's tag: a newer release that lacks
@@ -36,16 +46,19 @@
 # indistinguishable from "no new release" (#640).
 #
 # Exit status: 0 with the tag on stdout; 1 if no release among the last 30
-# qualifies and none matches --current.
+# (with --tag-prefix: among all of the repo's releases) qualifies and none
+# matches --current.
 
 set -euo pipefail
 
 CURRENT=""
 SUFFIX=""
+PREFIX=""
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --current) CURRENT="$2"; shift 2 ;;
     --strip-suffix) SUFFIX="$2"; shift 2 ;;
+    --tag-prefix) PREFIX="$2"; shift 2 ;;
     --) shift; break ;;
     -*) echo "github-release-with-assets: unknown option $1" >&2; exit 2 ;;
     *) break ;;
@@ -53,7 +66,7 @@ while [ "$#" -gt 0 ]; do
 done
 
 if [ "$#" -lt 2 ]; then
-  echo "usage: $0 [--current VER] [--strip-suffix SUFFIX] <owner/repo> <asset>..." >&2
+  echo "usage: $0 [--current VER] [--strip-suffix SUFFIX] [--tag-prefix PREFIX] <owner/repo> <asset>..." >&2
   exit 2
 fi
 
@@ -61,13 +74,16 @@ REPO="$1"
 shift
 TEMPLATES_JSON=$(jq -cn '$ARGS.positional' --args "$@")
 
-# One row per published release, newest first: tag, ver, and which of the
-# expanded asset names it lacks.
-ROWS=$(gh api "repos/${REPO}/releases?per_page=30" | jq -c \
-  --arg suffix "$SUFFIX" --argjson templates "$TEMPLATES_JSON" '
+# rows <releases-json>: one row per published release (in PREFIX's family, if
+# set), newest first: tag, ver, and which of the expanded asset names it lacks.
+rows() {
+  jq -c --arg suffix "$SUFFIX" --arg prefix "$PREFIX" \
+    --argjson templates "$TEMPLATES_JSON" '
   .[] | select((.draft or .prerelease) | not)
+  | select($prefix == "" or (.tag_name | startswith($prefix)))
   | .tag_name as $tag
-  | ($tag | ltrimstr("v") | if $suffix == "" then . else rtrimstr($suffix) end) as $ver
+  | ($tag | if $prefix == "" then ltrimstr("v") else ltrimstr($prefix) end
+          | if $suffix == "" then . else rtrimstr($suffix) end) as $ver
   | [.assets[].name] as $have
   | {
       tag: $tag,
@@ -76,21 +92,46 @@ ROWS=$(gh api "repos/${REPO}/releases?per_page=30" | jq -c \
                  | split("{tag}") | join($tag)
                  | split("{ver}") | join($ver)
                  | select(. as $n | $have | index($n) | not) ]
-    }')
+    }' <<<"$1"
+}
 
 CHOSEN=""
 SKIPPED=()
-while IFS= read -r row; do
-  [ -n "$row" ] || continue
-  tag=$(jq -r '.tag' <<<"$row")
-  ver=$(jq -r '.ver' <<<"$row")
-  missing=$(jq -r '.missing | join(", ")' <<<"$row")
-  if [ -z "$missing" ] || { [ -n "$CURRENT" ] && [ "$ver" = "$CURRENT" ]; }; then
-    CHOSEN="$tag"
-    break
-  fi
-  SKIPPED+=("${tag} (missing: ${missing})")
-done <<<"$ROWS"
+# walk <rows>: set CHOSEN at the first row that has every asset or is the
+# --current release; record every row passed over in SKIPPED.
+walk() {
+  local row tag ver missing
+  while IFS= read -r row; do
+    [ -n "$row" ] || continue
+    tag=$(jq -r '.tag' <<<"$row")
+    ver=$(jq -r '.ver' <<<"$row")
+    missing=$(jq -r '.missing | join(", ")' <<<"$row")
+    if [ -z "$missing" ] || { [ -n "$CURRENT" ] && [ "$ver" = "$CURRENT" ]; }; then
+      CHOSEN="$tag"
+      return 0
+    fi
+    SKIPPED+=("${tag} (missing: ${missing})")
+  done <<<"$1"
+}
+
+if [ -z "$PREFIX" ]; then
+  # Unchanged single read of the newest 30. Assignments, not nested $(),
+  # so a failed gh or jq still stops the script under set -e.
+  json=$(gh api "repos/${REPO}/releases?per_page=30")
+  r=$(rows "$json")
+  walk "$r"
+  SCOPE="among the last 30"
+else
+  page=1
+  while [ -z "$CHOSEN" ]; do
+    json=$(gh api "repos/${REPO}/releases?per_page=100&page=${page}")
+    [ "$(jq 'length' <<<"$json")" -gt 0 ] || break
+    r=$(rows "$json")
+    walk "$r"
+    page=$((page + 1))
+  done
+  SCOPE="tagged ${PREFIX}*"
+fi
 
 if [ "${#SKIPPED[@]}" -gt 0 ]; then
   for s in "${SKIPPED[@]}"; do
@@ -102,7 +143,7 @@ if [ "${#SKIPPED[@]}" -gt 0 ]; then
 fi
 
 if [ -z "$CHOSEN" ]; then
-  echo "github-release-with-assets: ${REPO}: no release among the last 30 carries: $*" >&2
+  echo "github-release-with-assets: ${REPO}: no release ${SCOPE} carries: $*" >&2
   exit 1
 fi
 

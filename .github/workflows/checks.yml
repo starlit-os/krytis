@@ -110,6 +110,11 @@ jobs:
         # scripts/tracking-{cooldown,merge,pr}.sh and commit-tracking-update.sh
         # against local git repos and a stubbed gh (#1904). No network.
         run: mise run tracking-scripts-test
+      - name: Release-asset helper tests
+        # scripts/github-release-with-assets.sh against fixture release lists and
+        # a stubbed gh: plain mode, --current, --strip-suffix and --tag-prefix
+        # paging past sibling families (#1950). No network.
+        run: mise run github-release-assets-test
       - name: Heavy-job lock tests
         # mise/tasks/heavy-lock and scripts/heavy-lock-lib.sh against a lock file
         # in a temp dir (#1923): queueing, nesting, stopping a job's whole tree

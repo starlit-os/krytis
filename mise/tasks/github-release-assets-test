@@ -1,0 +1,126 @@
+#!/usr/bin/env bash
+#MISE description="Test scripts/github-release-with-assets.sh against fixture release lists and a stubbed gh"
+
+# Runs scripts/github-release-with-assets.sh with a stub gh first on PATH. The
+# stub answers `gh api repos/<repo>/releases?…` from <case>/<page>.json (page
+# 1 when the URL has no page=) and `[]` past the last file, and logs every
+# call to <case>/gh.log. Covers the plain mode (one read of the newest 30,
+# --current, --strip-suffix) and --tag-prefix (#1950): sibling families are
+# ignored even at the same version as --current, a newer family release
+# without its asset is skipped, and pages are read until a match or the end.
+# No network.
+
+# Conditions passed to check() are single-quoted on purpose: eval expands them.
+# shellcheck disable=SC2016
+set -uo pipefail
+
+SRC=$(git rev-parse --show-toplevel)
+HELPER="$SRC/scripts/github-release-with-assets.sh"
+ROOT=$(mktemp -d)
+trap 'rm -rf "$ROOT"' EXIT
+PASS=0
+FAIL=0
+
+mkdir -p "$ROOT/bin"
+cat >"$ROOT/bin/gh" <<'EOF'
+#!/usr/bin/env bash
+printf 'gh %s\n' "$*" >>"$H/gh.log"
+[ "$1" = api ] || { echo "stub gh: unhandled: $*" >&2; exit 99; }
+case "$2" in
+  repos/*/releases\?*) ;;
+  *) echo "stub gh: unhandled: $*" >&2; exit 99 ;;
+esac
+page=$(grep -oP '[?&]page=\K[0-9]+' <<<"$2" || echo 1)
+if [ -f "$H/$page.json" ]; then cat "$H/$page.json"; else echo '[]'; fi
+EOF
+chmod +x "$ROOT/bin/gh"
+export PATH="$ROOT/bin:$PATH"
+unset GITHUB_STEP_SUMMARY
+
+ok() { echo "  ok    $*"; PASS=$((PASS + 1)); }
+bad() { echo "  FAIL  $*"; FAIL=$((FAIL + 1)); }
+check() {
+  local what="$1"
+  shift
+  if eval "$*"; then ok "$what"; else bad "$what"; fi
+}
+
+# rel <tag> [asset...]: one release object.
+rel() {
+  local tag="$1"
+  shift
+  jq -cn --arg tag "$tag" '{tag_name: $tag, draft: false, prerelease: false,
+    assets: [$ARGS.positional[] | {name: .}]}' --args "$@"
+}
+# page <case> <n> <release-json>...: write page n of a case's release list.
+page() {
+  local c="$1" n="$2"
+  shift 2
+  mkdir -p "$ROOT/$c"
+  printf '%s\n' "$@" | jq -s . >"$ROOT/$c/$n.json"
+}
+# run <case> <helper args...>: run the helper; stdout to out, stderr to err,
+# exit status to rc.
+run() {
+  export H="$ROOT/$1"
+  shift
+  mkdir -p "$H"
+  : >"$H/gh.log"
+  bash "$HELPER" "$@" >"$H/out" 2>"$H/err"
+  echo $? >"$H/rc"
+}
+out() { cat "$ROOT/$1/out"; }
+rc() { cat "$ROOT/$1/rc"; }
+
+echo "==> plain mode (no --tag-prefix)"
+page plain 1 "$(rel v1.3)" "$(rel v1.2 thing-1.2.tar.gz)"
+run plain o/r 'thing-{ver}.tar.gz'
+check "skips a newer release without the asset" '[ "$(out plain)" = v1.2 ] && grep -q "skipping v1.3" "$ROOT/plain/err"'
+check "reads only the newest 30, unpaged" 'grep -qxF "gh api repos/o/r/releases?per_page=30" "$ROOT/plain/gh.log" && [ "$(wc -l <"$ROOT/plain/gh.log")" -eq 1 ]'
+page plain2 1 "$(rel v1.3)" "$(rel v1.2 thing-1.2.tar.gz)"
+run plain2 --current 1.3 o/r 'thing-{ver}.tar.gz'
+check "--current stops at the current release" '[ "$(out plain2)" = v1.3 ]'
+
+page suffix 1 "$(rel 1.0.21-RELEASE libsodium-1.0.21.tar.gz)"
+run suffix --strip-suffix -RELEASE o/r 'libsodium-{ver}.tar.gz'
+check "--strip-suffix fills {ver} without the suffix" '[ "$(out suffix)" = 1.0.21-RELEASE ]'
+
+sibs=()
+for i in $(seq 1 30); do sibs+=("$(rel "NotoSansSymbols-v1.$i" "NotoSansSymbols-v1.$i.zip")"); done
+page plainpage 1 "${sibs[@]}"
+page plainpage 2 "$(rel NotoSansSymbols2-v2.008 NotoSansSymbols2-v2.008.zip)"
+run plainpage o/r NotoSansSymbols2-v2.008.zip
+check "plain mode still gives up after the first 30" '[ "$(rc plainpage)" = 1 ] && grep -q "no release among the last 30" "$ROOT/plainpage/err"'
+
+echo "==> --tag-prefix"
+page sibling 1 "$(rel NotoSansSymbols-v2.008 NotoSansSymbols-v2.008.zip)" "$(rel NotoSansSymbols2-v2.008)"
+run sibling --current 2.008 --tag-prefix NotoSansSymbols2-v o/r '{tag}.zip'
+check "newer sibling family at the same version as --current is ignored" '[ "$(out sibling)" = NotoSansSymbols2-v2.008 ] && ! grep -q "NotoSansSymbols-v" "$ROOT/sibling/err"'
+
+page sibnocur 1 "$(rel NotoSansSymbols-v2.009 NotoSansSymbols-v2.009.zip)" "$(rel NotoSansSymbols2-v2.008 NotoSansSymbols2-v2.008.zip)"
+run sibnocur --tag-prefix NotoSansSymbols2-v o/r '{tag}.zip'
+check "a sibling whose asset matches {tag}.zip is never chosen" '[ "$(out sibnocur)" = NotoSansSymbols2-v2.008 ]'
+
+page noasset 1 "$(rel NotoSansSymbols2-v2.009)" "$(rel NotoSansSymbols2-v2.008 NotoSansSymbols2-v2.008.zip)"
+run noasset --current 2.008 --tag-prefix NotoSansSymbols2-v o/r 'NotoSansSymbols2-v{ver}.zip'
+check "newer family release without its asset is skipped and reported" '[ "$(out noasset)" = NotoSansSymbols2-v2.008 ] && grep -q "skipping NotoSansSymbols2-v2.009 (missing: NotoSansSymbols2-v2.009.zip)" "$ROOT/noasset/err"'
+
+page newer 1 "$(rel NotoSansSymbols2-v2.009 NotoSansSymbols2-v2.009.zip)" "$(rel NotoSansSymbols2-v2.008 NotoSansSymbols2-v2.008.zip)"
+run newer --current 2.008 --tag-prefix NotoSansSymbols2-v o/r 'NotoSansSymbols2-v{ver}.zip'
+check "a newer family release with its asset wins over --current" '[ "$(out newer)" = NotoSansSymbols2-v2.009 ]'
+check "stops paging once it has a match" '! grep -q "page=2" "$ROOT/newer/gh.log"'
+
+sibs=()
+for i in $(seq 1 100); do sibs+=("$(rel "NotoSansSymbols-v1.$i" "NotoSansSymbols-v1.$i.zip")"); done
+page paged 1 "${sibs[@]}"
+page paged 2 "$(rel NotoSansSymbols2-v2.008 NotoSansSymbols2-v2.008.zip)"
+run paged --tag-prefix NotoSansSymbols2-v o/r 'NotoSansSymbols2-v{ver}.zip'
+check "pages past a full page of sibling releases" '[ "$(out paged)" = NotoSansSymbols2-v2.008 ] && grep -q "releases?per_page=100&page=2" "$ROOT/paged/gh.log"'
+
+page runout 1 "${sibs[@]}"
+run runout --tag-prefix NotoSansSymbols2-v o/r 'NotoSansSymbols2-v{ver}.zip'
+check "runs out of releases: exit 1 with a prefix-scoped message" '[ "$(rc runout)" = 1 ] && [ -z "$(out runout)" ] && grep -q "no release tagged NotoSansSymbols2-v\*" "$ROOT/runout/err" && grep -q "page=2" "$ROOT/runout/gh.log" && ! grep -q "page=3" "$ROOT/runout/gh.log"'
+
+echo
+echo "github-release-assets-test: $PASS passed, $FAIL failed"
+[ "$FAIL" -eq 0 ]
