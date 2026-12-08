@@ -1,0 +1,117 @@
+#!/usr/bin/env bash
+#MISE description="Fail if two D-Bus activation files on one bus declare the same Name= (#1858)"
+#USAGE flag "--image <tag>" default="localhost/krytis:latest" help="Image to check (must already be built/loaded)"
+
+# Why this exists: #1858. Two activation files that declare one bus name
+# install side by side under different file names, so nothing collides at
+# build time, and the bus then activates either of them. #1649 shipped
+# Luciole's and Nautilus's org.freedesktop.FileManager1 activators together and
+# "Show in Folder" silently went to Luciole; #1857 removes Nautilus's file at
+# compose time (config/file-manager-default.bst). The next package to claim a
+# name already in the image would bring the problem back without a warning.
+#
+# What it reads: the directories the shipped bus configs search, inside the
+# image. Both /usr/share/dbus-1/session.conf and system.conf use only
+# <standard_session_servicedirs/> / <standard_system_servicedirs/>, and nothing
+# under /etc/dbus-1 adds a <servicedir>, so in the image that is
+#   session bus  /usr/share/dbus-1/services
+#   system bus   /usr/share/dbus-1/system-services
+# (/usr/local is a symlink into /var, and /lib/dbus-1/system-services does not
+# exist). Flatpak's exported activators under /var/lib/flatpak/exports and
+# ~/.local/share/flatpak/exports are runtime state, outside the image, and so
+# outside this gate.
+#
+# Fails on:
+#   duplicate   one Name= declared by two or more files on the same bus; the
+#               output names every file behind it. The same name on the
+#               session and the system bus is not a conflict and passes.
+#   scan error  the image is missing, the container or the scan fails, a
+#               searched directory is missing or yields no Name=, or the
+#               scan's record count does not match its end marker. A scan that
+#               fails must never read as "no duplicates".
+#
+# The fix for a duplicate is to ship exactly one file: delete the losing one in
+# the element's install-commands, or with an integration-command `rm` for a
+# junction element. See docs/skills/desktop.md § Two activation files for one
+# D-Bus name.
+
+set -uo pipefail
+
+IMAGE="${usage_image:-localhost/krytis:latest}"
+# mise passes the flag both as usage_image and in "$@"; a raw call
+# (./mise/tasks/dbus-activation-check --image <tag>) has only "$@".
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --image) IMAGE="${2:?--image needs a value}"; shift 2 ;;
+        --image=*) IMAGE="${1#--image=}"; shift ;;
+        *) echo "==> dbus-activation-check: unknown argument '$1'" >&2; exit 2 ;;
+    esac
+done
+
+FAILED="==> dbus-activation-check FAILED (see docs/skills/desktop.md § Two activation files for one D-Bus name, #1858)"
+
+if ! podman image exists "$IMAGE"; then
+    echo "==> FAILED: no such image '$IMAGE' — run 'mise run build' first." >&2
+    exit 1
+fi
+image_id=$(podman image inspect --format '{{.Id}}' "$IMAGE") || { echo "$FAILED" >&2; exit 1; }
+echo "==> Checking D-Bus activation names in $IMAGE (${image_id:0:12})..."
+
+# Prints one "<bus><TAB><name><TAB><file>" record per activation file that has
+# a Name= in its [D-BUS Service] group, then "@@END <records>". Any error exits
+# non-zero before the marker.
+# shellcheck disable=SC2016 # expanded inside the container
+scan='
+set -eu
+total=0
+for spec in session:/usr/share/dbus-1/services system:/usr/share/dbus-1/system-services; do
+    bus=${spec%%:*}
+    dir=${spec#*:}
+    [ -d "$dir" ] || { echo "no directory $dir" >&2; exit 3; }
+    count=0
+    for f in "$dir"/*.service; do
+        [ -e "$f" ] || continue
+        name=$(sed -n "/^\[D-BUS Service\]/,/^\[/ s/^Name[[:space:]]*=[[:space:]]*//p" "$f")
+        name=${name%%[[:space:]]*}
+        [ -n "$name" ] || continue
+        printf "%s\t%s\t%s\n" "$bus" "$name" "$f"
+        count=$((count + 1))
+    done
+    [ "$count" -gt 0 ] || { echo "no activation file with a Name= in $dir" >&2; exit 4; }
+    total=$((total + count))
+done
+echo "@@END $total"
+'
+
+out=$(podman run --rm --network none --entrypoint sh "$IMAGE" -c "$scan")
+rc=$?
+if [ "$rc" -ne 0 ]; then
+    echo "    FAIL: the scan inside the image exited $rc; no result to compare" >&2
+    echo "$FAILED" >&2
+    exit 1
+fi
+
+marker=$(printf '%s\n' "$out" | tail -n 1)
+records=$(printf '%s\n' "$out" | sed '$d')
+expected=${marker#@@END }
+got=$(printf '%s\n' "$records" | grep -c $'\t' || true)
+if [ "${marker%% *}" != "@@END" ] || [ "$expected" != "$got" ]; then
+    echo "    FAIL: incomplete scan output (marker '$marker', $got records)" >&2
+    echo "$FAILED" >&2
+    exit 1
+fi
+
+for bus in session system; do
+    echo "    $bus bus: $(printf '%s\n' "$records" | grep -c "^$bus"$'\t') activation files"
+done
+
+dupes=$(printf '%s\n' "$records" | awk -F'\t' '
+    { key = $1 "\t" $2; n[key]++; files[key] = files[key] "\n        " $3 }
+    END { for (k in n) if (n[k] > 1) { split(k, p, "\t"); printf "    FAIL: %d files declare %s on the %s bus:%s\n", n[k], p[2], p[1], files[k] } }')
+
+if [ -n "$dupes" ]; then
+    printf '%s\n' "$dupes" >&2
+    echo "$FAILED" >&2
+    exit 1
+fi
+echo "==> dbus-activation-check PASSED: no bus has two activation files for one name."

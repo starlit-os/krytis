@@ -2402,7 +2402,7 @@ xdg-utils v1.2.x uses `org.freedesktop.portal.OpenURI` (via `gdbus`) to open URL
 
 ## Two activation files for one D-Bus name
 
-When two packages each install a `/usr/share/dbus-1/services/*.service` file with the same `Name=`, neither package decides which one the session bus activates. The file names differ, so nothing collides at install time and no gate catches it. `desktop/luciole.bst` (#1649) did this with `org.freedesktop.FileManager1`: Luciole's `dev.noctalia.luciole.FileManager1.service` and Nautilus's `org.freedesktop.FileManager1.service` both claimed it. The bus chose Luciole, so every "open folder" and "show in folder" request from browsers and portals opened Luciole, even though the element said Nautilus stayed the default.
+When two packages each install a `/usr/share/dbus-1/services/*.service` file with the same `Name=`, neither package decides which one the session bus activates. The file names differ, so nothing collides at install time. `mise run dbus-activation-check`, a gate in `mise run build` since #1858, fails on it and lists every file that claims the name. `desktop/luciole.bst` (#1649) did this with `org.freedesktop.FileManager1`: Luciole's `dev.noctalia.luciole.FileManager1.service` and Nautilus's `org.freedesktop.FileManager1.service` both claimed it. The bus chose Luciole, so every "open folder" and "show in folder" request from browsers and portals opened Luciole, even though the element said Nautilus stayed the default.
 
 The fix is to ship exactly one activation file instead of hoping for a particular order. For a krytis element, delete the losing file in its `install-commands` (`(>):`). That is how Nautilus kept the name until #1845. For a junction element, see below. That covers activation only. A process that calls `g_bus_own_name` without `DO_NOT_QUEUE` still queues for the name and takes it whenever the name has no owner. Luciole's normal windows do this, so a Luciole started by hand owns `FileManager1` while it runs if Nautilus wasn't already running.
 
@@ -2410,10 +2410,11 @@ The fix is to ship exactly one activation file instead of hoping for a particula
 
 When switching the default file manager, verify the directory MIME default, FileManager1 cold activation and runtime ownership, and portal FileChooser independently. Portal OpenDirectory can use FileManager1 to reveal an item. A single activation file controls cold start, and either installed app can still claim the name when launched directly. The trial and rollback procedure is in [the Luciole default plan](../plans/2026-12-01-luciole-default-trial.md).
 
-To find duplicates on a booted image:
+**The gate.** `mise run dbus-activation-check [--image <tag>]` (#1858) reads the two directories the shipped bus configs search in the image. Both `session.conf` and `system.conf` under `/usr/share/dbus-1/` use only the standard service dirs, and nothing under `/etc/dbus-1/` adds one. For the session bus that's `/usr/share/dbus-1/services`; for the system bus it's `/usr/share/dbus-1/system-services`. The gate fails when two files on the **same bus** declare one `Name=`. The same name on the session and the system bus is not a conflict. A scan that errors, or finds no `Name=` in a directory, fails rather than passing. It can't see Flatpak-exported activators (`/var/lib/flatpak/exports/share/dbus-1/services`, and the per-user one), which are runtime state, so a Flatpak can still shadow an image activator on a live system.
+
+Who owns a name at runtime, which the gate can't see:
 
 ```shell
-grep -h '^Name=' /usr/share/dbus-1/services/*.service | sort | uniq -d
 busctl --user status org.freedesktop.FileManager1 | grep -E '^(Comm|CommandLine)='
 ```
 

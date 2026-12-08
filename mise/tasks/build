@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-#MISE description="generate-image-version + load-image + lint + umbriel-config-validate + cracklib-dict-check + portal-routing-check + sigpolicy-check + swap-audit — full local build pipeline"
+#MISE description="generate-image-version + load-image + lint + umbriel-config-validate + cracklib-dict-check + portal-routing-check + dbus-activation-check + sigpolicy-check + swap-audit — full local build pipeline"
 #USAGE flag "--container" help="Use the bst2 podman container instead of native BST"
 #USAGE flag "--push" help="Wire krytis's bow Buildbarn cache with push+pull access"
 #USAGE flag "--pull" help="Wire krytis's bow Buildbarn cache with pull-only access"
@@ -34,6 +34,12 @@ FORCE=${usage_force:+--force}
 # is invisible until a Flatpak misbehaves — see docs/skills/desktop.md
 # § xdg-desktop-portal routing (krytis#1027).
 ./mise/tasks/portal-routing-check
+# Same cost class (~1s, one podman run). Two activation files for one D-Bus
+# name install without colliding and the bus then activates either, which is
+# how "Show in Folder" went to Luciole in #1649. This fails on any name two
+# files claim on one bus — see docs/skills/desktop.md § Two activation files
+# for one D-Bus name (#1858).
+./mise/tasks/dbus-activation-check
 # Same cost class (~2s, one podman run). bootc enforces the image's container
 # signature policy on every pull with no opt-in, so a policy that is shadowed,
 # unparsable or names a missing key stops every host's next upgrade — see
