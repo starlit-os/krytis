@@ -140,7 +140,15 @@ config = json.load(open(f"{layout}/blobs/sha256/{manifest.split(':')[1]}"))["con
 print(manifest, config)
 PY
 )
-        REF="ghcr.io/starlit-os/krytis@${MANIFEST}"
+        # The referrer hangs on the image's own repository: the input's for a
+        # registry image, else the --origin repository it updates from.
+        case "$IMAGE" in
+            docker://*) REPO="${IMAGE#docker://}" ;;
+            *) REPO="$ORIGIN" ;;
+        esac
+        REPO="${REPO%%@*}"
+        case "${REPO##*/}" in *:*) REPO="${REPO%:*}" ;; esac
+        REF="${REPO}@${MANIFEST}"
         # Only a lookup that worked and found nothing falls back to the unsigned
         # entry; a missing oras, a registry or an auth failure stops the build.
         command -v oras >/dev/null 2>&1 || {
@@ -163,8 +171,8 @@ found.sort(key=lambda r: (r["annotations"].get("org.opencontainers.image.created
 print(found[-1]["digest"] if found else "")
 ' "$CONFIG")
         if [ -n "$FOUND" ]; then
-            echo "==> signed live UKI: ghcr.io/starlit-os/krytis@${FOUND}"
-            oras pull --output "$WORK/live-uki" "ghcr.io/starlit-os/krytis@${FOUND}"
+            echo "==> signed live UKI: ${REPO}@${FOUND}"
+            oras pull --output "$WORK/live-uki" "${REPO}@${FOUND}"
             LIVE_UKI_FILE="$WORK/live-uki/krytis-seed-live.efi"
         else
             echo "==> WARNING: no signed live UKI for ${REF} (${CONFIG}); the ISO's live session" >&2

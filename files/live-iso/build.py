@@ -539,14 +539,21 @@ def build(image: Path, out: Path, reference: str) -> None:
             der = f"-----BEGIN CERTIFICATE-----\n{body}-----END CERTIFICATE-----\n".encode()
         pem = work / "live-uki-cert.pem"
         pem.write_bytes(der)
-        if subprocess.run(["sbverify", "--cert", pem, live_uki],
+        sbverify = shutil.which("sbverify")
+        if not sbverify:
+            raise BuildFailed("sbverify not found: iso/tools.bst carries it (sbsigntools)")
+        if subprocess.run([sbverify, "--cert", pem, live_uki],
                           stdout=subprocess.DEVNULL, stderr=subprocess.STDOUT).returncode != 0:
             raise BuildFailed(f"{live_uki} isn't signed by {cert}")
         sections = pe_sections(Path(live_uki).read_bytes())
-        cmdline = sections.get(".cmdline", b"").decode().split()
-        if (f"composefs.digest=?v1-sha512-12:{image_id}" not in cmdline
-                or "dakota.live" not in cmdline):
-            raise BuildFailed(f"{live_uki} isn't the live UKI for this seed: {' '.join(cmdline)}")
+        # The whole signed command line must be the one this seed's unsigned entry
+        # would get: same root, masks, kargs and boot image (Codacy on #1997).
+        cmdline = " ".join(sections.get(".cmdline", b"").decode().split())
+        expected = " ".join(live_options(
+            image_id, kernel_arguments(extracted / "usr/lib/bootc/kargs.d", machine)).split())
+        if cmdline != expected:
+            raise BuildFailed(f"{live_uki} isn't the live UKI for this seed.\n"
+                              f"  signed:   {cmdline}\n  expected: {expected}")
         (esp / "EFI/BOOT").mkdir(parents=True, exist_ok=True)
         (esp / LIVE_UKI_PATH).parent.mkdir(parents=True, exist_ok=True)
         shutil.copy(secure_boot / f"shim{efi}.efi", esp / "EFI/BOOT" / boot_name)

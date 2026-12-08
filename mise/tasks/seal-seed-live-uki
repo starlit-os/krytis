@@ -181,7 +181,9 @@ if [[ "${ATTACH}" -eq 1 ]]; then
     TOKEN="${GITHUB_TOKEN:-$(gh auth token)}"
     echo "${TOKEN}" | oras login ghcr.io --username "${GITHUB_ACTOR:-token}" --password-stdin
     echo "==> Attaching the live UKI to ${REGISTRY}@${image_digest}..."
-    UKI_DIGEST=$(cd "${OUT}" && oras attach \
+    # From the private work directory: the copy in --output-dir is shared, and
+    # another run could replace it after it was checked (Codacy on #1997).
+    UKI_DIGEST=$(cd "${WORK}" && oras attach \
         --artifact-type "${ARTIFACT_TYPE}" \
         --annotation "dev.starlit.krytis.seed-live-uki.payload-config=${PAYLOAD_CONFIG}" \
         --annotation "dev.starlit.krytis.seed-live-uki.image-id=${IMAGE_ID}" \
