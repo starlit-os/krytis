@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-#MISE description="Verify overrides/btrfs-progs.bst still matches freedesktop-sdk's pinned btrfs-progs and its patch applies"
+#MISE description="Verify overrides/btrfs-progs.bst still matches freedesktop-sdk's pinned btrfs-progs and its two patches apply"
 
 # elements/overrides/btrfs-progs.bst mirrors freedesktop-sdk's
 # elements/components/btrfs-progs.bst so one patch can be applied on top of it.
@@ -25,6 +25,8 @@ cd "$ROOT"
 OVERRIDE="elements/overrides/btrfs-progs.bst"
 UPSTREAM_PATH="elements/components/btrfs-progs.bst"
 PATCH="patches/btrfs-progs/flush-zeroing-before-discard.patch"
+# Dakota's mkfs --shrink patch for the live ISO seed (#1944), applied after PATCH.
+SHRINK_PATCH="patches/btrfs-progs/remove-empty-block-groups-before-shrink.patch"
 CLONE_URL="https://git.kernel.org/pub/scm/linux/kernel/git/kdave/btrfs-progs.git"
 
 if [ ! -f "$OVERRIDE" ]; then
@@ -54,11 +56,11 @@ normalise() {
     grep -vE '^\s*#|^\s*$'
 }
 
-# The patch source is the mirror's only addition. Sibling dependencies carry a
+# The two patch sources are the mirror's only additions. Sibling dependencies carry a
 # `freedesktop-sdk.bst:` prefix because a bare `components/foo.bst` only
 # resolves inside freedesktop-sdk's own namespace; strip it before diffing.
 drop_local_additions() {
-    grep -vxF -e "- kind: patch" -e "  path: $PATCH" | sed 's/^- freedesktop-sdk\.bst:/- /'
+    grep -vxF -e "- kind: patch" -e "  path: $PATCH" -e "  path: $SHRINK_PATCH" | sed 's/^- freedesktop-sdk\.bst:/- /'
 }
 
 normalise <"$TMP/upstream.bst" >"$TMP/upstream.norm"
@@ -73,10 +75,12 @@ if ! diff -u --label "freedesktop-sdk/$UPSTREAM_PATH" "$TMP/upstream.norm" \
     FAILED=1
 fi
 
-if ! grep -q "path: $PATCH" "$OVERRIDE"; then
-    echo "==> $OVERRIDE no longer applies $PATCH" >&2
-    FAILED=1
-fi
+for p in "$PATCH" "$SHRINK_PATCH"; do
+    if ! grep -q "path: $p" "$OVERRIDE"; then
+        echo "==> $OVERRIDE no longer applies $p" >&2
+        FAILED=1
+    fi
+done
 
 BTRFS_REF="$(grep -A3 '^- kind: git_repo$' "$OVERRIDE" | grep -oP '^\s*ref:\s*\K\S+')"
 BTRFS_TAG="${BTRFS_REF%%-*}"
@@ -96,6 +100,11 @@ else
     if ! git -C "$CLONE" apply --check "$ROOT/$PATCH"; then
         echo "==> $PATCH no longer applies cleanly to btrfs-progs $BTRFS_TAG." >&2
         echo "    If upstream no longer loses the zeroing to the discard (kdave/btrfs-progs#1200), drop the carry (#1302)." >&2
+        FAILED=1
+    # The shrink patch goes on top of the flush patch, as BuildStream applies them.
+    elif ! { git -C "$CLONE" apply "$ROOT/$PATCH" && git -C "$CLONE" apply --check "$ROOT/$SHRINK_PATCH"; }; then
+        echo "==> $SHRINK_PATCH no longer applies on top of $PATCH (btrfs-progs $BTRFS_TAG)." >&2
+        echo "    If a btrfs-progs release removes empty block groups in --shrink itself, drop it (#1944)." >&2
         FAILED=1
     fi
 fi

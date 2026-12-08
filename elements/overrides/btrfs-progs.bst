@@ -1,7 +1,7 @@
 kind: autotools
 
-# freedesktop-sdk's components/btrfs-progs.bst, mirrored here so one patch can
-# be applied on top of it. It overrides components/btrfs-progs.bst in the
+# freedesktop-sdk's components/btrfs-progs.bst, mirrored here so two patches
+# can be applied on top of it. It overrides components/btrfs-progs.bst in the
 # freedesktop-sdk junction (see elements/freedesktop-sdk.bst overrides).
 #
 # The patch makes mkfs.btrfs flush its "wipe the old signatures" zeroes before
@@ -12,8 +12,18 @@ kind: autotools
 # remount fails with "unknown filesystem type 'crypto_LUKS'". Upstream tracking:
 # #1302.
 #
-# Everything except the patch source and the `freedesktop-sdk.bst:` prefixes
-# mirrors freedesktop-sdk exactly.
+# The second patch, projectbluefin/dakota's
+# patches/btrfs-progs/0001-mkfs-remove-empty-block-groups-before-shrinking.patch,
+# makes `mkfs.btrfs --rootdir --shrink` drop the empty block groups the
+# --rootdir fill leaves behind. Only the live ISO's seed build uses --shrink
+# (files/live-iso/build.py, through iso/tools.bst); without it the seed keeps
+# ~2.3 GiB of empty block groups and fails check-seed.py (#1944). Exit: a
+# btrfs-progs release that removes them itself.
+#
+# Everything except the patch sources and the `freedesktop-sdk.bst:` prefixes
+# mirrors freedesktop-sdk exactly. The ref was v7.1 until #1944, two junction
+# bumps after freedesktop-sdk moved to v7.3: btrfs-progs-check flagged the drift,
+# but no workflow runs it.
 #
 # Update path: tied to the freedesktop-sdk.bst junction ref, with no separate
 # tracking. It is deliberately not in the track-bst-sources.yml matrix:
@@ -51,6 +61,8 @@ sources:
 - kind: git_repo
   url: kernel:linux/kernel/git/kdave/btrfs-progs.git
   track: v*
-  ref: v7.1-0-g4ab0e80be9e3bb1db2e6038e6d4316d35fb7ba8b
+  ref: v7.3-0-gafdc3a65e33f4d42f768ad50dca20c32e5ee1496
 - kind: patch
   path: patches/btrfs-progs/flush-zeroing-before-discard.patch
+- kind: patch
+  path: patches/btrfs-progs/remove-empty-block-groups-before-shrink.patch

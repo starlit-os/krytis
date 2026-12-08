@@ -109,9 +109,23 @@ Measured on melog, 2026-12-06, from `ghcr.io/starlit-os/krytis:sealed`
 | 15 (mkfs.btrfs's maximum) | 6,515,868,160 B (6.07 GiB) | 3,811,524,608 B | 2,322 MiB | 479 s |
 
 Level 15 saves 4.4 % for almost four times the build time, so the default stays 3. The
-bigger lever is the ~2.3 GiB of empty block groups that btrfs-progs 7.1's `--shrink`
-leaves in the seed. Dakota's 7.3 patch removes them (#1944), which should bring the ISO to
-about 4.4 GB at level 3, under fisherman's 4.84 GB. Measure again once #1944 lands.
+bigger lever was the ~2.3 GiB of empty block groups that `--shrink` left in the seed.
+Since #1944 the image's btrfs-progs override is 7.3 with projectbluefin/dakota's
+empty-block-group patch (`patches/btrfs-progs/remove-empty-block-groups-before-shrink.patch`),
+and `check-seed.py` fails the build again if the unused space comes back. It reads the
+block groups (`btrfs inspect-internal dump-tree -t block-group`): any empty data block
+group fails, and the 2 GiB limit no longer counts the second copy of DUP metadata, which
+is most of a tight seed's `total_bytes - bytes_used` (256 of 344 MiB here) and would
+otherwise fail a seed with more metadata (Codacy on #1968). `check-seed.py --self-test`
+runs the rules on made-up listings. Measured on
+melog, 2026-12-07, from the published `:sealed` image at level 3:
+
+| btrfs-progs | ISO | Seed | Data in the seed |
+|---|---|---|---|
+| 7.1 (before #1944) | 6,817,858,048 B (6.35 GiB) | ~6.3 GiB | 4,023,570,432 B |
+| 7.3 + shrink patch | 4,653,597,184 B (4.33 GiB) | 4,384,096,256 B | 4,023,050,240 B |
+
+That is 4.65 GB, under fisherman's 4.84 GB sealed ISO.
 
 ## The installer service (`files/live-iso/installer/daemon.py`)
 
@@ -226,12 +240,6 @@ label instead (CodeQL `py/clear-text-logging-sensitive-data` on #1962). Needs KV
 
 ## Known limits (tracked elsewhere)
 
-- **btrfs-progs 7.1.** `tools.bst` uses the image's btrfs-progs
-  (`elements/overrides/btrfs-progs.bst`). Dakota's `iso/btrfs-progs.bst` is 7.3 plus a
-  `--shrink` patch; without it the seed keeps ~2.3 GiB of empty block groups, over
-  `check-seed.py`'s 2 GiB limit, and the build isn't byte-reproducible. The task sets
-  `SEED_UNUSED_WARN_ONLY=1` so `check-seed.py` warns instead of failing. #1944 packages 7.3;
-  drop the variable then.
 - **No signed live UKI.** The live entry boots the image's kernel and initramfs unsigned,
   so the ISO boots only with Secure Boot off. #1943. The ESP is close to the 256 MiB El
   Torito cap (kernel + initramfs ≈ 249 MiB, #1823 step 3).
