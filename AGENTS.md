@@ -369,7 +369,9 @@ stop and report.
   the moment CI passes. Its AI Reviewer reviews on its own only once, when the PR opens.
 - **Re-request the AI Reviewer** with `mise run codacy-review <pr>` after a round that
   fixed a `HIGH RISK` finding (or anything higher), then handle what the new pass finds.
-  Findings of MEDIUM and below don't call for a new pass. Details:
+  Findings of MEDIUM and below, and a HIGH disproved with evidence, don't call for a new
+  pass. Stop at five passes, or sooner when passes only find narrower edge cases of what
+  earlier ones covered. The full rule, which wins if this summary disagrees:
   `docs/skills/codacy.md` § Re-requesting the AI Reviewer.
 - **What "handled" means:** fix a valid comment, or reply saying why you declined it, then
   resolve the thread. Follow the PR Comment Policy below for your own comments.
