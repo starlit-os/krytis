@@ -177,9 +177,10 @@ copy:** run `mise run swap-eval-sampler:install` again after pulling, or rows st
 22 columns wide (`swap-eval-sampler:status` says whether the copy is current).
 
 **A 30 s row can miss what oomd acts on.** oomd polls far more often than the sampler. On
-2026-12-08 it marked a cgroup at 90.5 % RAM used, while the nearest rows read 84.4 % and
-79.9 % (#1752). Take oomd's own journal line as the record of a kill, and the rows as the
-trend around it. Swap held by tmpfs (`/tmp`) is invisible in the rows and isn't freed by
+2026-12-08 it marked a cgroup for killing at 90.5 % RAM used, while the nearest rows read
+84.4 % and 79.9 % (#1752). Take oomd's "Marked … for killing" line as the record of target
+selection, not of a completed kill. A kill is shown only by the unit's exit with an
+`oom-kill` result (`desktop.md` § systemd-oomd). Read the rows as the trend around it. Swap held by tmpfs (`/tmp`) is invisible in the rows and isn't freed by
 any kill. As of 2026-12-08 it is tracked in #1986.
 
 **Count OOM kills across boots with `_TRANSPORT=kernel`, not `-k`.** `journalctl -k` implies
