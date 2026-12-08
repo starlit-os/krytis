@@ -96,11 +96,12 @@ to get more of them.
 
 ## Steps
 
-- [ ] `git fetch origin` and confirm the worktree is on current `origin/main`
+- [x] `git fetch origin` and confirm the worktree is on current `origin/main`
       (`git rev-list --count HEAD..origin/main` prints 0). Re-run the `bst show` above in case
       a gnome-build-meta bump moved the element.
-- [ ] Edit `elements/stacks/desktop.bst` as sketched.
-- [ ] `mise run validate`.
+- [x] Edit `elements/stacks/desktop.bst` as sketched.
+- [x] `mise run validate`. Passed 2026-12-08, along with `image-inventory --check` (no new row), `update-path-check`
+      and `docs-links`. Build and boot steps below were left for a scheduled heavy run.
 - [ ] Toolchain preflight: `mise run toolchain-cache-check --pull`. If it fails, stop and
       ask (Toolchain Gate). Don't start a build that would compile the toolchain.
 - [ ] Full build (no separate element build: the image build covers it with `--pull`).
@@ -114,9 +115,9 @@ to get more of them.
       `mise run heavy-lock -- mise run boot-test --image localhost/krytis:gh1961`.
       The owner enters the PIN and touches the key. Judge the run by `==> boot-test PASSED`.
 - [ ] Acceptance checks (next section).
-- [ ] Static gates: `mise run image-inventory --check`, `mise run update-path-check`,
+- [x] Static gates: `mise run image-inventory --check`, `mise run update-path-check`,
       `mise run docs-links`.
-- [ ] Skill updates (bst.md, desktop.md), committed **with** the stack change, not after it.
+- [x] Skill updates (bst.md, desktop.md), committed **with** the stack change, not after it.
 - [ ] Size impact for the PR body (below).
 - [ ] `git mv docs/plans/2026-12-08-add-wl-clipboard-wl-copy-wl-paste-to-the-desktop-stack.md docs/plans/done/`
       in the same PR.
