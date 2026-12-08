@@ -54,7 +54,11 @@ done
 KEY_DIR="$(realpath "${KEY_DIR}")"
 
 podman image exists "${IMAGE}" || { echo "==> ERROR: ${IMAGE} not found locally" >&2; exit 1; }
-PAYLOAD_CONFIG="sha256:$(podman image inspect --format '{{.Id}}' "${IMAGE}")"
+# Resolved once: every podman step below uses the immutable ID, so a tag moved
+# mid-run can't make the UKI come from one image and its referrer go on another.
+IMAGE_REF="${IMAGE}"
+IMAGE="$(podman image inspect --format '{{.Id}}' "${IMAGE_REF}")"
+PAYLOAD_CONFIG="sha256:${IMAGE}"
 mkdir -p "${OUT}"
 OUT="$(realpath "${OUT}")"
 WORK="$(mktemp -d -p /var/tmp krytis-seed-live-uki-XXXXXX)"
@@ -65,7 +69,7 @@ cleanup() {
 }
 trap cleanup EXIT
 
-echo "==> [1/5] Reading ${IMAGE} (${PAYLOAD_CONFIG})..."
+echo "==> [1/5] Reading ${IMAGE_REF} (${PAYLOAD_CONFIG})..."
 CTR=$(podman create "${IMAGE}" true)
 podman cp "${CTR}:/boot/EFI/Linux/krytis.efi" "${WORK}/krytis.efi" 2>/dev/null || {
     echo "==> ERROR: ${IMAGE} has no /boot/EFI/Linux/krytis.efi, so it isn't a sealed build." >&2
@@ -90,10 +94,18 @@ echo "==> [2/5] The live initramfs (iso/live-initramfs.bst)..."
 mise run bst --pull build iso/live-initramfs.bst
 mise run bst artifact checkout iso/live-initramfs.bst --directory "${WORK}/live-initramfs"
 INITRD="${WORK}/live-initramfs/usr/lib/krytis-live/initramfs-${UNAME}.img"
-if [[ ! -f "${INITRD}" ]]; then
+KERNEL_SUM="${WORK}/live-initramfs/usr/lib/krytis-live/vmlinuz-${UNAME}.sha256"
+if [[ ! -f "${INITRD}" || ! -f "${KERNEL_SUM}" ]]; then
     echo "==> ERROR: iso/live-initramfs.bst has no initramfs for ${UNAME}:" >&2
     ls "${WORK}/live-initramfs/usr/lib/krytis-live/" >&2
-    echo "    ${IMAGE} and this checkout have different kernels; build the image from this checkout." >&2
+    echo "    ${IMAGE_REF} and this checkout have different kernels; build the image from this checkout." >&2
+    exit 1
+fi
+# The same version string isn't enough: the modules in the initramfs must come
+# from the very kernel build the image boots.
+if [[ "$(sha256sum "${WORK}/vmlinuz" | cut -d' ' -f1)" != "$(cat "${KERNEL_SUM}")" ]]; then
+    echo "==> ERROR: ${IMAGE_REF}'s vmlinuz isn't the kernel iso/live-initramfs.bst was built" >&2
+    echo "    against (both ${UNAME}, different builds). Build the image from this checkout." >&2
     exit 1
 fi
 
@@ -145,7 +157,7 @@ if (( SIZE > MAX_BYTES )); then
     exit 1
 fi
 cp "${WORK}/krytis-seed-live.efi" "${OUT}/krytis-seed-live.efi"
-python3 - "${WORK}/krytis.txt" "${IMAGE}" "${SIZE}" > "${OUT}/krytis-seed-live.json" <<'PY'
+python3 - "${WORK}/krytis.txt" "${IMAGE_REF}" "${SIZE}" > "${OUT}/krytis-seed-live.json" <<'PY'
 import json, sys
 section, image, size = sys.argv[1:]
 values = dict(line.split("=", 1) for line in open(section).read().splitlines() if "=" in line)
@@ -163,7 +175,7 @@ if [[ "${ATTACH}" -eq 1 ]]; then
     pushed_config=$(oras manifest fetch --format go-template --template '{{.content.config.digest}}' \
         "${REGISTRY}@${image_digest}")
     if [[ "${pushed_config}" != "${PAYLOAD_CONFIG}" ]]; then
-        echo "==> ERROR: ${REGISTRY}@${image_digest} has config ${pushed_config}, not ${IMAGE}'s ${PAYLOAD_CONFIG}" >&2
+        echo "==> ERROR: ${REGISTRY}@${image_digest} has config ${pushed_config}, not ${IMAGE_REF}'s ${PAYLOAD_CONFIG}" >&2
         exit 1
     fi
     TOKEN="${GITHUB_TOKEN:-$(gh auth token)}"
@@ -173,6 +185,7 @@ if [[ "${ATTACH}" -eq 1 ]]; then
         --artifact-type "${ARTIFACT_TYPE}" \
         --annotation "dev.starlit.krytis.seed-live-uki.payload-config=${PAYLOAD_CONFIG}" \
         --annotation "dev.starlit.krytis.seed-live-uki.image-id=${IMAGE_ID}" \
+        --annotation "org.opencontainers.image.created=$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
         --format go-template --template '{{.digest}}' \
         "${REGISTRY}@${image_digest}" \
         krytis-seed-live.efi:application/vnd.starlit.krytis.seed-live-uki.efi)

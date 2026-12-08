@@ -22,6 +22,8 @@ depends:
   - freedesktop-sdk.bst:components/btrfs-progs.bst
   - freedesktop-sdk.bst:components/dosfstools.bst
   - freedesktop-sdk.bst:components/mtools.bst
+  # sbverify: build.py checks the signed live UKI's signature (#1943).
+  - freedesktop-sdk.bst:components/sbsigntools-maybe.bst
   - freedesktop-sdk.bst:components/util-linux.bst
   - gnome-build-meta.bst:core-deps/dconf.bst
   - core/bootc.bst

@@ -62,6 +62,10 @@ config:
       SOURCE_DATE_EPOCH=%{clock-epoch} dracut --force \
         --install /usr/lib/clock-epoch \
         "%{install-root}%{indep-libdir}/krytis-live/initramfs-${KVER}.img" "${KVER}"
+      # The exact kernel build, not just its version string: the signing step
+      # refuses an image whose vmlinuz has another hash (Codacy on #1997).
+      sha256sum "/usr/lib/modules/${KVER}/vmlinuz" | cut -d' ' -f1 \
+        > "%{install-root}%{indep-libdir}/krytis-live/vmlinuz-${KVER}.sha256"
 
     - |
       KVER=$(find /usr/lib/modules -maxdepth 1 -mindepth 1 -type d | head -1 | xargs basename)

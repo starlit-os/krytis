@@ -1100,7 +1100,8 @@ class Installer:
             bootdir = next((d for d in os.listdir(f'{e}/EFI/Linux')
                             if d.startswith('bootc_composefs-')), None)
             junk = [f'{e}/loader/entries/dakota-live.conf',
-                    f'{e}/Enroll Dakota Secure Boot key.cer']
+                    f'{e}/Enroll Dakota Secure Boot key.cer',
+                    f'{e}/Enroll Krytis Secure Boot key.cer']
             if bootdir:
                 junk.append(f'{e}/EFI/Linux/{bootdir}/live.cpio')
             for path in junk:

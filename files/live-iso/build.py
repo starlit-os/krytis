@@ -32,6 +32,7 @@ Environment:
 """
 from __future__ import annotations
 
+import base64
 import hashlib
 import json
 import os
@@ -92,6 +93,9 @@ IMAGE_PATHS = [
 # Krytis (#1943): where a signed live UKI goes on the ISO's ESP. systemd-boot finds
 # it there by itself (a Type #2 entry); the installer deletes it from the target.
 LIVE_UKI_PATH = "EFI/Linux/krytis-live.efi"
+# The certificate MokManager's "Enroll key from disk" offers, named as on the
+# fisherman sealed ISO.
+ENROLL_CERT_NAME = "Enroll Krytis Secure Boot key.cer"
 REFERENCE = re.compile(r"[^/]+/.+:.+")
 # A system account (below 1000) with SystemAccount=true in AccountsService:
 # GDM then still offers initial setup when the live user logs out.
@@ -525,6 +529,19 @@ def build(image: Path, out: Path, reference: str) -> None:
         secure_boot = extracted / "usr/lib/krytis/secure-boot"
         if not (secure_boot / f"shim{efi}.efi").exists():
             raise BuildFailed("LIVE_UKI is set, but the image has no shim in /usr/lib/krytis/secure-boot")
+        # The UKI must be signed by the key the image's systemd-boot trusts: the
+        # db certificate the image carries (LIVE_UKI_CERT overrides it, for tests
+        # signed with a throwaway key; Codacy on #1997).
+        cert = Path(os.environ.get("LIVE_UKI_CERT", "") or secure_boot / "krytis-db.cer")
+        der = cert.read_bytes()
+        if not der.startswith(b"-----BEGIN"):
+            body = base64.encodebytes(der).decode()
+            der = f"-----BEGIN CERTIFICATE-----\n{body}-----END CERTIFICATE-----\n".encode()
+        pem = work / "live-uki-cert.pem"
+        pem.write_bytes(der)
+        if subprocess.run(["sbverify", "--cert", pem, live_uki],
+                          stdout=subprocess.DEVNULL, stderr=subprocess.STDOUT).returncode != 0:
+            raise BuildFailed(f"{live_uki} isn't signed by {cert}")
         sections = pe_sections(Path(live_uki).read_bytes())
         cmdline = sections.get(".cmdline", b"").decode().split()
         if (f"composefs.digest=?v1-sha512-12:{image_id}" not in cmdline
@@ -536,6 +553,10 @@ def build(image: Path, out: Path, reference: str) -> None:
         shutil.copy(secure_boot / f"mm{efi}.efi", esp / "EFI/BOOT" / f"mm{efi}.efi")
         shutil.copy(loader, esp / "EFI/BOOT" / f"grub{efi}.efi")
         shutil.copy(live_uki, esp / LIVE_UKI_PATH)
+        # A machine with only Microsoft's keys: shim can't verify systemd-boot and
+        # starts MokManager, whose "Enroll key from disk" finds this file, as on the
+        # fisherman sealed ISO (live/src/build-iso.sh). The installer deletes it.
+        shutil.copy(secure_boot / "krytis-db.cer", esp / ENROLL_CERT_NAME)
         (esp / "loader").mkdir(parents=True, exist_ok=True)
     else:
         bootdir = f"EFI/Linux/bootc_composefs-{image_id}"

@@ -7,6 +7,7 @@
 #USAGE flag "--pull" help="Pull iso/tools.bst's dependencies from krytis's bow cache (mise run bst --pull; BUILDBARN_PULL_TOKEN or fnox)"
 #USAGE flag "--keep-work" help="Keep the work directory (the copied image and the seed tree) after the build"
 #USAGE flag "--live-uki <file|auto|none>" default="auto" help="The signed live UKI to boot through shim (#1943). auto: the image's published referrer from mise run seal-seed-live-uki, if there is one; a file: that one (mise run seal-seed-live-uki --output-dir); none: the unsigned live entry, which needs Secure Boot off"
+#USAGE flag "--live-uki-cert <file>" help="Tests only: the certificate the --live-uki file is signed with, instead of the image's krytis-db.cer (mise run seal-seed-live-uki --key-dir)"
 #USAGE flag "--allow-unsealed" help="Accept an image without a signed UKI (development builds from an unsealed image). Default: fail unless the image is sealed"
 
 # The second Krytis ISO, next to fisherman's (`mise run build-iso`), until it
@@ -40,6 +41,7 @@ KEEP_WORK="${usage_keep_work:-false}"
 REQUIRE_SEALED_UKI=1
 [ "${usage_allow_unsealed:-false}" = "true" ] && REQUIRE_SEALED_UKI=0
 LIVE_UKI="${usage_live_uki:-auto}"
+LIVE_UKI_CERT="${usage_live_uki_cert:-}"
 BST_PULL=()
 [ "${usage_pull:-false}" = "true" ] && BST_PULL=(--pull)
 # The date written into the filesystems, so the same input gives the same ISO.
@@ -139,18 +141,27 @@ print(manifest, config)
 PY
 )
         REF="ghcr.io/starlit-os/krytis@${MANIFEST}"
-        FOUND=""
-        if command -v oras >/dev/null 2>&1; then
-            FOUND=$(oras discover --format json                 --artifact-type application/vnd.starlit.krytis.seed-live-uki.v1 "$REF" 2>/dev/null |
-                python3 -I -c '
+        # Only a lookup that worked and found nothing falls back to the unsigned
+        # entry; a missing oras, a registry or an auth failure stops the build.
+        command -v oras >/dev/null 2>&1 || {
+            echo "ERROR: --live-uki auto needs oras (mise install oras), or pass --live-uki none" >&2
+            exit 1
+        }
+        if ! REFERRERS=$(oras discover --format json \
+                --artifact-type application/vnd.starlit.krytis.seed-live-uki.v1 "$REF"); then
+            echo "ERROR: looking up the live UKI referrer of ${REF} failed (above)." >&2
+            exit 1
+        fi
+        # Newest creation time first, the digest as the tie-break, so reruns agree
+        # when an image was sealed more than once.
+        FOUND=$(printf '%s' "$REFERRERS" | python3 -I -c '
 import json, sys
 config = sys.argv[1]
 found = [r for r in json.load(sys.stdin).get("referrers") or []
          if r.get("annotations", {}).get("dev.starlit.krytis.seed-live-uki.payload-config") == config]
 found.sort(key=lambda r: (r["annotations"].get("org.opencontainers.image.created", ""), r["digest"]))
 print(found[-1]["digest"] if found else "")
-' "$CONFIG" || true)
-        fi
+' "$CONFIG")
         if [ -n "$FOUND" ]; then
             echo "==> signed live UKI: ghcr.io/starlit-os/krytis@${FOUND}"
             oras pull --output "$WORK/live-uki" "ghcr.io/starlit-os/krytis@${FOUND}"
@@ -168,6 +179,11 @@ print(found[-1]["digest"] if found else "")
 esac
 LIVE_UKI_ENV=()
 [ -n "$LIVE_UKI_FILE" ] && LIVE_UKI_ENV=(LIVE_UKI=/live-uki/krytis-seed-live.efi)
+if [ -n "$LIVE_UKI_CERT" ]; then
+    [ -n "$LIVE_UKI_FILE" ] || { echo "ERROR: --live-uki-cert needs a --live-uki file" >&2; exit 1; }
+    cp "$LIVE_UKI_CERT" "$WORK/live-uki/test-cert"
+    LIVE_UKI_ENV+=(LIVE_UKI_CERT=/live-uki/test-cert)
+fi
 
 echo "==> [2/4] building iso/tools.bst"
 mise run bst "${BST_PULL[@]}" build iso/tools.bst

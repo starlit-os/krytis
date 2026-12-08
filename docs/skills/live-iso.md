@@ -143,6 +143,10 @@ no `root=LABEL=dakota-live`, no `dakota.live` and no live hook.
   from `build.py`'s `live_hook()` and `live_options()` through
   `files/live-iso/live-uki-parts.py`, so the signed and unsigned live boots can't
   drift. The UKI is 146.6 MB, and the ISO's ESP 152 MiB of the 256 MiB El Torito cap.
+- **Bound to the exact kernel:** the element records the SHA-256 of the `vmlinuz` it was
+  built against (`vmlinuz-<uname>.sha256`), and the signing task refuses an image whose
+  kernel has another hash, even with the same version string. The task resolves the
+  image to its immutable ID once and uses that for every podman step.
 - **Where it's signed:** `publish.yml`, right after `seal-live-uki`, with the same db key,
   attached to the `:sealed` manifest as an `application/vnd.starlit.krytis.seed-live-uki.v1`
   referrer annotated with the image's config digest. The live initramfs is named for its
@@ -153,10 +157,18 @@ no `root=LABEL=dakota-live`, no `dakota.live` and no live hook.
   which needs Secure Boot off. With a UKI, `build.py` checks that its `.cmdline` names
   the seed's boot image, lays out shim as `BOOTX64.EFI`, the image's signed
   systemd-boot as `grubx64.efi`, MokManager, and the UKI as `EFI/Linux/krytis-live.efi`,
-  which systemd-boot lists by itself. The installer deletes that file from the target
-  ESP (`_finish_sealed`).
+  which systemd-boot lists by itself. `build.py` refuses a UKI that `sbverify` doesn't
+  accept against the image's `krytis-db.cer`. It also puts `Enroll Krytis Secure Boot
+  key.cer` on the ESP, as the fisherman sealed ISO does: on a machine with only
+  Microsoft's keys shim can't verify systemd-boot and opens MokManager, whose "Enroll key
+  from disk" finds it. The installer deletes the UKI and that file from the target ESP.
+  `--live-uki auto` falls back to the unsigned entry only when the referrer lookup
+  succeeds and finds none; a missing `oras`, an auth or registry error stops the build.
+  Several referrers for one image (a re-seal) pick the newest
+  `org.opencontainers.image.created`, the digest breaking ties.
 - **Testing without the real key:** `mise run seal-seed-live-uki --key-dir <dir>` signs
-  with a throwaway `db.key`/`db.crt`, and `mise run live-iso-install-test
+  with a throwaway `db.key`/`db.crt`, `mise run build-live-iso --live-uki <efi>
+  --live-uki-cert <dir>/db.crt` accepts that signature, and `mise run live-iso-install-test
   --live-secure-boot --extra-mok <dir>/db.cer` boots the live ISO with Secure Boot on,
   Microsoft's keys, and both Krytis's and the throwaway certificate in MokList.
   The installer then finds Krytis's certificate already trusted and queues no MOK
