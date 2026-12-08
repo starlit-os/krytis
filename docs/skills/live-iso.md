@@ -206,7 +206,7 @@ account yet; the socket is in the 0700 work directory, disposable VMs only):
   a short passphrase; FIDO2 with no key), then an install with an account, `keymap=de` and
   `timezone=Europe/Stockholm`. It reads Krytis's db certificate from the live root, which
   is the same image the disk gets, and checks that the installer's MOK request
-  (`mokutil --list-new`) is exactly that certificate.
+  (the `MokNew` variable, one X.509 signature list) holds exactly that certificate.
 - **installed:** the target disk alone, on the live boot's varstore (so the firmware entry
   `krytis-secure-boot update` wrote is there), plus Microsoft's keys, Secure Boot on and
   Krytis's certificate in MokList; the queued `MokNew` is deleted, and the installed

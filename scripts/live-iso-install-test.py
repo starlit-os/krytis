@@ -29,7 +29,6 @@ Exit status: 0 when every check passed, 1 otherwise. Each check prints
 """
 import argparse
 import base64
-import hashlib
 import json
 import os
 import re
@@ -48,6 +47,8 @@ ACCOUNT_SECRET = secrets.token_urlsafe(18)
 SHORT_SECRET = secrets.token_hex(2)       # 4 characters: under the 8 the service wants
 VALID_SECRET = secrets.token_urlsafe(12)
 SHIM_LOCK_GUID = "605dab50-e046-4300-abb6-3dd810dd8b23"
+# EFI_CERT_X509_GUID (a5c059a1-94e4-4aa7-87b5-ab155c2bf072) as stored, mixed-endian.
+EFI_CERT_X509 = bytes.fromhex("a159c0a5e494a74a87b5ab155c2bf072")
 CALL = ("gdbus call --system -d org.gnome.Installer1 -o /org/gnome/Installer "
         "-m org.gnome.Installer1.")
 AUTOLOGIN = ("[Service]\nExecStart=\nExecStart=-/usr/bin/agetty --autologin root --noclear "
@@ -177,7 +178,7 @@ class VM:
         self.template = regular_file(args.vars)
         self.qemu = executable("qemu-system-x86_64")
         self.fw_vars = executable("virt-fw-vars")
-        self.cert_sha1 = None
+        self.cert = None
 
     def path(self, name):
         return os.path.join(self.w, name)
@@ -270,7 +271,7 @@ def live(vm, ser, encrypt):
     der = base64.b64decode(cert)
     with open(vm.path("krytis-db.cer"), "wb") as f:
         f.write(der)
-    vm.cert_sha1 = hashlib.sha1(der).hexdigest()  # mokutil lists certificates by SHA-1
+    vm.cert = der
     check("Krytis db certificate read from the live root", st == 0 and len(cert) > 100)
 
     # Authorization and refusals, before anything is erased.
@@ -329,10 +330,17 @@ def live(vm, ser, encrypt):
     check("firmware entry for the shim chain", "StarlitOS Krytis" in out, out.strip()[:200])
     # The installer queued exactly Krytis's certificate for MokManager. The installed
     # boot stands in for the user enrolling it (MokNew dropped, MokList set).
-    st, out = ser.sh("mokutil --list-new 2>&1 | grep -i -E 'SHA1 Fingerprint|^\\[key'")
-    queued = re.sub(r"[^0-9a-f]", "", "".join(re.findall(r"(?i)fingerprint:\s*(\S+)", out)).lower())
+    # MokNew is an EFI_SIGNATURE_LIST sequence: compare the certificate bytes and count
+    # the X.509 entries, rather than trusting a fingerprint.
+    st, out = ser.sh(f"base64 -w0 /sys/firmware/efi/efivars/MokNew-{SHIM_LOCK_GUID}", show=False)
+    try:
+        mok_new = base64.b64decode(re.sub(r"\s", "", out))[4:]  # drop the attribute word
+    except ValueError:
+        mok_new = b""
+    x509_lists = mok_new.count(EFI_CERT_X509)
     check("MOK request queued for Krytis's certificate",
-          queued == vm.cert_sha1 and out.lower().count("[key") <= 1, f"{queued} vs {vm.cert_sha1}")
+          st == 0 and vm.cert is not None and vm.cert in mok_new and x509_lists == 1,
+          f"{len(mok_new)} bytes, {x509_lists} X.509 list(s)")
     ser.send("sync; systemctl poweroff\r")
     return True
 
