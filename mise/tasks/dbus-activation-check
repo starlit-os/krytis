@@ -13,11 +13,16 @@
 # What it reads: the directories the shipped bus configs search, inside the
 # image. Both /usr/share/dbus-1/session.conf and system.conf use only
 # <standard_session_servicedirs/> / <standard_system_servicedirs/>, and nothing
-# under /etc/dbus-1 adds a <servicedir>, so in the image that is
-#   session bus  /usr/share/dbus-1/services
-#   system bus   /usr/share/dbus-1/system-services
-# (/usr/local is a symlink into /var, and /lib/dbus-1/system-services does not
-# exist). Flatpak's exported activators under /var/lib/flatpak/exports and
+# under /etc/dbus-1 adds a <servicedir>. dbus-daemon's standard dirs are
+#   session bus  /usr/share/dbus-1/services (required here),
+#                /usr/local/share/dbus-1/services
+#   system bus   /usr/share/dbus-1/system-services (required here),
+#                /usr/local/share/dbus-1/system-services,
+#                /lib/dbus-1/system-services
+# The optional ones are scanned when they exist in the image, and a name is
+# compared across every directory of its bus. Today none exists (/usr/local is
+# a symlink into /var, and /lib -> usr/lib has no dbus-1 directory).
+# Flatpak's exported activators under /var/lib/flatpak/exports and
 # ~/.local/share/flatpak/exports are runtime state, outside the image, and so
 # outside this gate.
 #
@@ -26,7 +31,7 @@
 #               output names every file behind it. The same name on the
 #               session and the system bus is not a conflict and passes.
 #   scan error  the image is missing, the container or the scan fails, a
-#               searched directory is missing or yields no Name=, or the
+#               required directory is missing or yields no Name=, or the
 #               scan's record count does not match its end marker. A scan that
 #               fails must never read as "no duplicates".
 #
@@ -64,10 +69,21 @@ echo "==> Checking D-Bus activation names in $IMAGE (${image_id:0:12})..."
 scan='
 set -eu
 total=0
-for spec in session:/usr/share/dbus-1/services system:/usr/share/dbus-1/system-services; do
-    bus=${spec%%:*}
-    dir=${spec#*:}
-    [ -d "$dir" ] || { echo "no directory $dir" >&2; exit 3; }
+for spec in \
+    required:session:/usr/share/dbus-1/services \
+    required:system:/usr/share/dbus-1/system-services \
+    optional:session:/usr/local/share/dbus-1/services \
+    optional:system:/usr/local/share/dbus-1/system-services \
+    optional:system:/lib/dbus-1/system-services; do
+    need=${spec%%:*}
+    rest=${spec#*:}
+    bus=${rest%%:*}
+    dir=${rest#*:}
+    if [ ! -d "$dir" ]; then
+        [ "$need" = optional ] && continue
+        echo "no directory $dir" >&2
+        exit 3
+    fi
     count=0
     for f in "$dir"/*.service; do
         [ -e "$f" ] || continue
@@ -77,13 +93,15 @@ for spec in session:/usr/share/dbus-1/services system:/usr/share/dbus-1/system-s
         printf "%s\t%s\t%s\n" "$bus" "$name" "$f"
         count=$((count + 1))
     done
-    [ "$count" -gt 0 ] || { echo "no activation file with a Name= in $dir" >&2; exit 4; }
+    [ "$count" -gt 0 ] || [ "$need" = optional ] || { echo "no activation file with a Name= in $dir" >&2; exit 4; }
     total=$((total + count))
 done
 echo "@@END $total"
 '
 
-out=$(podman run --rm --network none --entrypoint sh "$IMAGE" -c "$scan")
+# Run the ID just inspected, not the tag: another build can retag `latest`
+# between the two calls.
+out=$(podman run --rm --network none --entrypoint sh "$image_id" -c "$scan")
 rc=$?
 if [ "$rc" -ne 0 ]; then
     echo "    FAIL: the scan inside the image exited $rc; no result to compare" >&2

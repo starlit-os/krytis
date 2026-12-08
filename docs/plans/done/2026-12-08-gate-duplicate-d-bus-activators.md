@@ -13,12 +13,14 @@ Checked inside the tested image:
 - `/usr/share/dbus-1/session.conf` uses only `<standard_session_servicedirs/>`, and `system.conf` uses only `<standard_system_servicedirs/>`. `grep -rln servicedir /usr/share/dbus-1 /etc/dbus-1` matches only those two files. `/etc/dbus-1/` holds `session.conf`, `system.conf` and `system.d/`, none of which adds a `<servicedir>`.
 - The bus daemon is reference `dbus-daemon` (`/usr/bin/dbus-daemon`; no dbus-broker).
 - `/usr/local` points to `/var/usrlocal` (runtime state, empty in the image). `/lib/dbus-1/system-services` and `/usr/local/share/dbus-1` don't exist.
-- So in the image, the session bus searches `/usr/share/dbus-1/services`, and the system bus searches `/usr/share/dbus-1/system-services`. The gate scans exactly these two. `/etc` is out of scope because no shipped config searches it. Each bus has only one searched directory, so a cross-directory duplicate can't happen in today's image.
+- So in the image, the session bus searches `/usr/share/dbus-1/services`, and the system bus searches `/usr/share/dbus-1/system-services`. These two are required. `/etc` is out of scope because no shipped config searches it.
+- After Codacy's review on #1982, the gate also scans dbus-daemon's other standard dirs **when they exist**: `/usr/local/share/dbus-1/services`, `/usr/local/share/dbus-1/system-services` and `/lib/dbus-1/system-services`. It compares names across every directory of a bus. None exists today, so fixtures 5 and 6 below cover the cross-directory case.
 
 ## Design (as implemented)
 
 - `mise/tasks/dbus-activation-check`: bash, one `podman run --rm --network none --entrypoint sh`, about 1 s. Modelled on `swap-audit`.
 - `--image <tag>`, default `localhost/krytis:latest`. mise passes the flag both as `usage_image` and in `"$@"`. A raw call (`./mise/tasks/dbus-activation-check --image <tag>`) only has `"$@"`, so the task parses `"$@"` as well. `mise/tasks/build` calls it raw **with no arguments**, so it gets the default. An unknown argument exits 2.
+- The container runs the image **ID** taken from `podman image inspect`, not the tag, so a retag between inspect and run can't swap the scanned image (Codacy on #1982).
 - In the container, the scan (`set -eu`) prints one `bus<TAB>name<TAB>file` record per `*.service` file with a `Name=` in its `[D-BUS Service]` group, then `@@END <n>`.
 - **Fails on:**
   - **duplicate:** the same name declared by two or more files on one bus. It lists every file. The same name on different buses passes.
@@ -47,7 +49,7 @@ Checked inside the tested image:
 
 **Tested image.** `localhost/krytis:latest`, ID `321e7e859142…`, built 2026-12-07. Its `/usr/lib/os-release` has `IMAGE_VERSION=26.08.202612071420` and `KRYTIS_COMMIT=5209b1ad74ce` (#1955, on `origin/main`). The last image-input commit on `origin/main` (`git log -1 --first-parent origin/main -- <generate-image-version's IMAGE_INPUTS>`) is `de5158a82c0b` (202612081828). So the tested image is **seven image-input merges behind main**: #1954, #1935, #1959 (luciole track), #1965 (xdp-umbriel track), #1956, #1968 and #1973. `ghcr.io/starlit-os/krytis:latest` was older still (created 2026-12-05). No fresh build was made, because melog's swap was full and another thread's VM was running. None of those seven merges is expected to add a `.service` file, but this run is not proof that main's tip passes. The first `mise run build` on main after merge runs the gate.
 
-The fixtures are one-layer images `FROM 321e7e859142`, built with `podman build --network none` and deleted afterwards.
+The fixtures are one-layer images `FROM 321e7e859142`, built with `podman build --network none` and deleted afterwards. The table reflects the second pass, after the Codacy fixes (ID-based run, optional dirs). The first pass gave the same results for every run except fixtures 5 and 6, which were added in the second.
 
 | Run | Invocation | Expect | Result |
 | --- | --- | --- | --- |
@@ -57,8 +59,10 @@ The fixtures are one-layer images `FROM 321e7e859142`, built with `podman build 
 | System **duplicate declarations** in one directory: adds `system-services/fi.w1.wpa_supplicant1-dup.service` with the name of the existing `fi.w1.wpa_supplicant1.service` | `… --image …-fixture2` | fail | FAILED, exit 1: "2 files declare fi.w1.wpa_supplicant1 on the system bus", listing both files |
 | Same name on different buses: adds `services/fi.w1.wpa_supplicant1.service`, while the system bus already has that name | `… --image …-fixture3` | pass | PASSED: session 33, system 30, exit 0 |
 | Scan error before any record: `/usr/share/dbus-1/services` deleted | `… --image …-fixture4` | fail | FAILED, exit 1: "no directory /usr/share/dbus-1/services", then "the scan inside the image exited 3; no result to compare" |
+| Cross-directory system duplicate, both filenames valid: adds `/usr/lib/dbus-1/system-services/fi.w1.wpa_supplicant1.service` (`/lib` -> `usr/lib`) next to `/usr/share/dbus-1/system-services/fi.w1.wpa_supplicant1.service` | `… --image …-fixture5` | fail | FAILED, exit 1: "2 files declare fi.w1.wpa_supplicant1 on the system bus", listing the `/usr/share` and `/lib` files |
+| Optional dir present with a unique name: `/usr/lib/dbus-1/system-services/org.example.Unique1.service` | `… --image …-fixture6` | pass | PASSED: system 31, exit 0 |
 | Missing image | `./mise/tasks/dbus-activation-check --image localhost/krytis:gh1858-nonexistent` | fail | FAILED, exit 1: "no such image" |
-| Raw `--image=` form on the session fixture | `./mise/tasks/dbus-activation-check --image=…-fixture1` | fail | exit 1 |
+| Raw `--image=` form | first pass: `--image=…-fixture1`; second pass: `--image=321e7e859142` | fail / pass | exit 1 / PASSED, exit 0 |
 | Unknown argument | `./mise/tasks/dbus-activation-check --tag x` | error | exit 2: "unknown argument '--tag'" |
 
 ## Risks
