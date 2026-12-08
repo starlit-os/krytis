@@ -94,4 +94,4 @@ sources:
 - kind: git_repo
   url: github:noctalia-dev/xdg-desktop-portal-umbriel.git
   track: refs/heads/main
-  ref: ecc0c35d5aacb6ec00ff07e1aa0fe0d30696dfef
+  ref: 62bb04560bd8a073049259c130533ac8d3126607
