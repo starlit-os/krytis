@@ -176,6 +176,12 @@ header names it, and resets its column map for each file. **The installed sample
 copy:** run `mise run swap-eval-sampler:install` again after pulling, or rows stay
 22 columns wide (`swap-eval-sampler:status` says whether the copy is current).
 
+**A 30 s row can miss what oomd acts on.** oomd polls far more often than the sampler. On
+2026-12-08 it marked a cgroup at 90.5 % RAM used, while the nearest rows read 84.4 % and
+79.9 % (#1752). Take oomd's own journal line as the record of a kill, and the rows as the
+trend around it. Swap held by tmpfs (`/tmp`) is invisible in the rows and isn't freed by
+any kill. As of 2026-12-08 it is tracked in #1986.
+
 **Count OOM kills across boots with `_TRANSPORT=kernel`, not `-k`.** `journalctl -k` implies
 `-b` and reads only the current boot. The first step-1 checkpoint reported "0 kernel OOM
 kills" from `journalctl -k --since 2026-10-13` while the previous boot held three. Use
