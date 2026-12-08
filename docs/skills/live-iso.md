@@ -172,10 +172,14 @@ Krytis changes from #1941:
   `XKBLAYOUT` in `vconsole.conf`; and with no `[keyboard]` in `greeter.toml`,
   noctalia-greeter's compositor reads `XKBLAYOUT` from `/etc/vconsole.conf` itself. Both
   hold for a keymap chosen in krytis-firstboot. `live-iso-install-test` checks both on
-  the installed system: `localectl status` shows `X11 Layout: de`, and the greeter logs
-  `keyboard: loaded system XKB config from /etc/vconsole.conf (… layout=de …)`. That line
-  only appears at `WLR_LOG=info` (the compositor's default is errors only), so the test
-  restarts greetd once with it added to the greeter's command line. Don't add a layout to
+  the installed system: `localectl status` shows `X11 Layout: de`; a headless Umbriel
+  (`WLR_BACKENDS=headless WLR_LIBINPUT_NO_DEVICES=1`, its own `XDG_RUNTIME_DIR`, under
+  `timeout`) logs `using the systemd-localed keymap: layout='de'` at its default level;
+  and the greeter logs `keyboard: loaded system XKB config from /etc/vconsole.conf (…
+  layout=de …)`. That greeter line only appears at `WLR_LOG=info` (the compositor's
+  default is errors only), so the test restarts greetd once with it added to the
+  greeter's command line, checks the restart, and reads the journal from a cursor taken
+  before it, for up to 60 s. Don't add a layout to
   `greeter.toml` or `files/umbriel/input.toml`: it would override the user's choice.
 - **The disk is checked again just before the wipe, then named by instance:**
   `check_disk()` compares the kernel's disk sequence number (`/sys/block/<name>/diskseq`,

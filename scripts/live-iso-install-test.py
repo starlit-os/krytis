@@ -386,14 +386,29 @@ def installed(vm, ser, encrypt):
     # X11Layout, and noctalia-greeter's compositor from XKBLAYOUT in /etc/vconsole.conf;
     # systemd-firstboot --keymap writes both.
     st, out = ser.sh("localectl status | grep -i 'X11 Layout'")
-    check("localed's X11 layout is de (Umbriel sessions)", re.search(r"X11 Layout:\s*de\b", out),
-          out.strip())
+    check("localed's X11 layout is de", re.search(r"X11 Layout:\s*de\b", out), out.strip())
+    # Umbriel itself: a headless instance, in its own runtime directory, logs the keymap
+    # it chose at its default log level. timeout ends it; it reads the keymap at startup.
+    st, out = ser.sh("d=$(mktemp -d) && timeout 15 env XDG_RUNTIME_DIR=$d WLR_BACKENDS=headless "
+                     "WLR_LIBINPUT_NO_DEVICES=1 umbriel 2>&1 | grep -m1 'keymap:'; rm -rf $d",
+                     timeout=60)
+    check("Umbriel uses layout de", "layout='de'" in out, out.strip()[:200])
     # The greeter's compositor names the keymap it loaded only at WLR_LOG=info; its
     # default is errors only. Restart greetd once with that added to the greeter's
-    # command line (test VM only, before the account is ever logged in).
-    ser.sh("sed -i 's/^command = \"env /command = \"env WLR_LOG=info /' /etc/greetd/config.toml && "
-           "systemctl restart greetd && sleep 15")
-    st, out = ser.sh("journalctl -b --no-pager -o cat | grep 'keyboard: loaded system XKB config' | tail -1")
+    # command line (test VM only, before the account is ever logged in), then read the
+    # journal from after the restart, for up to 60 s.
+    st, cursor = ser.sh("journalctl -n0 --show-cursor --no-pager | sed -n 's/^-- cursor: //p'")
+    st, out = ser.sh("sed -i 's/^command = \"env /command = \"env WLR_LOG=info /' "
+                     "/etc/greetd/config.toml && systemctl restart greetd && "
+                     "systemctl is-active greetd")
+    check("greetd restarted with WLR_LOG=info", st == 0 and "active" in out, out.strip())
+    out = ""
+    for _ in range(12):
+        st, out = ser.sh(f"journalctl --after-cursor='{cursor.strip()}' --no-pager -o cat "
+                         "| grep -m1 'keyboard: loaded system XKB config'", show=False)
+        if "keyboard:" in out:
+            break
+        time.sleep(5)
     check("noctalia-greeter loaded layout de", "layout=de" in out, out.strip()[:200])
     st, out = ser.sh("ls -d /var/opt/dakota-installer /etc/dakota-live-cleanup-pending 2>&1")
     check("live leftovers cleaned", out.count("No such file") == 2, out.strip())
