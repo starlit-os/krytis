@@ -181,6 +181,7 @@ element does, its row's text is a review question.
 | Element | What it adds |
 |---|---|
 | `dev/libdbus-devel.bst` | libdbus's devel split only (headers, `dbus-arch-deps.h`, `dbus-1.pc`, the `libdbus-1.so` symlink), for local builds of `libdbus-sys` (#1833). A filter of fdsdk's `libdbus.bst`. |
+| `dev/libsystemd-pc.bst` | `libsystemd.pc` alone, copied from systemd-libs: `dbus-1.pc`'s `Requires.private` names it, and pkgconf fails `dbus-1` without it (#1833). |
 
 #### `oci/os-release.bst`
 

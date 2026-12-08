@@ -1,9 +1,9 @@
 # Ship D-Bus headers and pkg-config for local Rust builds
 
 **Issue:** #1833 · **Status (2026-12-08): option 1 approved, including the Breakage Gate.
-Steps 0–6 are done and pushed on `1833-ship-d-bus-headers-and-pkg-config-for-local-rust-builds`.
-Step 7 (build, probe, `boot-test`, acceptance) and the PR wait for the coordinator's heavy
-run.** Effort S.
+Steps 0–6 are done. The first step 7 build (`c7cc941c`) failed `devel-exceptions-check` on
+`libsystemd.pc` (§ Step 7, first build); step 7a adds that one file. Waiting for the
+coordinator's rebuild.** Effort S.
 
 ## Problem
 
@@ -259,6 +259,68 @@ Replace steps 1–5 with:
 - an Axel `AXEL.md` note telling agents to build Rust inside it.
 
 Effort grows to M or L.
+
+## Step 7, first build (2026-12-08)
+
+The coordinator built `localhost/krytis:gh1833` from `c7cc941c`, and every build gate
+passed. `mise run devel-exceptions-check` failed:
+- All four dbus files were present, and `pkg-config --modversion dbus-1` reported 1.16.4.
+- `pkg-config --cflags dbus-1` and `pkg-config --libs dbus-1` failed: `Package
+  'libsystemd', required by 'dbus-1', not found`.
+
+**Root cause.** fdsdk builds dbus with systemd support, and the built image's `dbus-1.pc`
+carries `Requires.private: libsystemd >= 209`. pkgconf checks that every
+`Requires.private` package exists even without `--static`. The pkg-config crate that
+`libdbus-sys` uses runs `pkg-config --libs --cflags dbus-1`, so the issue's acceptance
+would have failed the same way.
+- `libsystemd.pc` comes from `freedesktop-sdk.bst:components/systemd-libs.bst`, which
+  `elements/freedesktop-sdk.bst` overrides to `gnome-build-meta.bst:core-deps/systemd-libs.bst`
+  (a filter of gnome-build-meta's systemd build). krytis has no systemd element of its own.
+- Its devel domain is 23 files: 19 headers (`systemd/sd-*.h`, `libudev.h`), the
+  `libsystemd.so` and `libudev.so` linker symlinks, `libsystemd.pc` and `libudev.pc`.
+  `runtime.bst` excludes all of them.
+- `libsystemd.pc` (systemd 262) has `Libs: -L${libdir} -lsystemd` and `Cflags:
+  -I${includedir}`, and **no `Requires` or `Requires.private`**. So the chain ends there:
+  dbus-1 → libsystemd → nothing.
+
+**Options considered:**
+- (a) A filter over systemd-libs with `include: [devel]`. That ships all 23 files, about
+  0.3 MiB. It is systemd's devel split, which is wider than the approved "dbus devel split
+  + pkgconf". Not taken.
+- (a') A filter that picks only `libsystemd.pc`. Not possible: a `kind: filter` selects
+  split domains, never single files, and systemd-libs' `.pc` shares the devel domain with
+  the headers.
+- (b) A hand-written or patched `.pc`: either a krytis copy of `libsystemd.pc`, or a
+  `dbus-1.pc` without the `Requires.private`. A hand copy drifts from the junction pin,
+  and replacing an fdsdk-owned file means an overlap in the compose. Not taken.
+- **(c) Chosen: `elements/dev/libsystemd-pc.bst`.** It is a `kind: manual` element that
+  build-depends on systemd-libs and installs exactly `%{libdir}/pkgconfig/libsystemd.pc`
+  (560 bytes), copied from the artifact, so it follows the pin. It has no runtime-depends.
+  `bst show --deps run` lists only the element, and every build dependency is cached. Its
+  install fails if `libsystemd.pc` ever gains a `Requires`, because more files would then
+  need a new decision. It is listed in `filesystem.bst` after the libdbus filter.
+
+**Scope.** This adds one file, needed only to resolve `dbus-1.pc`. It stays within the
+approved "dbus devel split + pkgconf" and doesn't ship systemd's devel split. The
+trade-off is that the image now has a `libsystemd.pc` whose `-lsystemd` and
+`/usr/include/systemd` headers aren't present. A libsystemd consumer (`libsystemd-sys`)
+still fails, now at compile or link time instead of at pkg-config. The element header and
+`docs/skills/bst.md` say so.
+
+**Checked without a rebuild:**
+- `localhost/krytis:gh1833` with systemd-libs' `libsystemd.pc` bind-mounted:
+  `pkg-config --libs --cflags dbus-1` gives `-I/usr/include/dbus-1.0
+  -I/usr/lib/x86_64-linux-gnu/dbus-1.0/include -ldbus-1`. A probe built as
+  `cc p.c -o p $(pkg-config --libs --cflags dbus-1)` printed `libdbus 1.16.4`.
+- The updated `mise run devel-exceptions-check`, run against a throwaway one-layer image
+  (`gh1833` plus that file, removed afterwards), **PASSED**. Against `gh1833` itself it
+  fails on `libsystemd.pc` and on `pkg-config`, as it should.
+- The probe now runs exactly the crate's call, `pkg-config --libs --cflags dbus-1` (no
+  `--static`), checks `libsystemd.pc`, and puts the source before the flags.
+
+- [ ] **7a. Rebuild** (coordinator) from the branch head, then re-run step 7 in full:
+  `devel-exceptions-check`, `boot-test`, size, the filter's and `libsystemd-pc`'s built
+  contents, and the Axel acceptance.
 
 ## Risks
 

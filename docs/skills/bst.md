@@ -743,7 +743,8 @@ oci/krytis/manifest.bst     kind: collect_manifest  build-depends: stack.bst
 oci/krytis/filesystem.bst   kind: compose           build-depends: manifest.bst,
   └── exclude: debug, extra, static-blocklist        runtime.bst,
                                                      freedesktop-sdk.bst:components/gcc.bst,
-                                                     dev/libdbus-devel.bst
+                                                     dev/libdbus-devel.bst,
+                                                     dev/libsystemd-pc.bst
 
 oci/krytis/init-scripts.bst kind: collect_initial_scripts
   └── build-depends: oci/krytis/stack.bst; writes /initial_scripts
@@ -779,6 +780,8 @@ its devel split. The current exceptions, and nothing else (`filesystem.bst`'s
   `libc.a`/`libstdc++.a`.
 - `dev/libdbus-devel.bst` (#1833): libdbus's headers, `dbus-arch-deps.h`, `dbus-1.pc`
   and the `libdbus-1.so` symlink, for `cargo build` of `libdbus-sys` (Axel).
+- `dev/libsystemd-pc.bst` (#1833): `libsystemd.pc` alone, copied from systemd-libs by a
+  `kind: manual` element. Without it, `dbus-1` doesn't resolve (see below).
 
 To add one, write a `kind: filter` over the junction element with `include: [devel]`,
 `include-orphans: false` and **no `runtime-depends`**, and list it in `filesystem.bst`.
@@ -791,6 +794,22 @@ Check two things before building:
   prints. libdbus's rules put `dbus-arch-deps.h` under `%{libdir}/dbus-1.0/include` and
   the `.so` linker symlink in devel. A missing `dbus-arch-deps.h` breaks
   `pkg-config --cflags dbus-1` users at compile time.
+
+**Follow the `.pc` file's `Requires` and `Requires.private` chain.** pkgconf checks that
+every `Requires.private` package exists even for a plain `--cflags`/`--libs`, without
+`--static`, and that is what the pkg-config crate runs. fdsdk's `dbus-1.pc` has
+`Requires.private: libsystemd >= 209`. With only libdbus's devel split, the first
+`devel-exceptions-check` on the built image (from `c7cc941c`, #1833) failed with `Package
+'libsystemd', required by 'dbus-1', not found`, even though every dbus file was present.
+`libsystemd.pc` itself requires nothing, so one copied file ends the chain. A filter
+can't pick a single file, only split domains, and systemd-libs' devel domain is 23 files
+(the sd-* and libudev headers, two linker symlinks, two `.pc`). So a `kind: manual`
+element installs `libsystemd.pc` from the staged systemd-libs artifact, and fails its
+build if that file ever grows a `Requires`. The cost is a `libsystemd.pc` whose
+`-lsystemd` and headers aren't in the image. A libsystemd consumer still fails, now at
+compile or link time instead of at pkg-config. Before building a new exception, read the
+`.pc` file's `Requires*` lines in the artifact
+(`mise run bst artifact checkout --directory <dir> <element>`).
 
 The filter's source is the junction element, so it follows the freedesktop-sdk pin.
 `update-path-check` needs no entry for it, and no updater is needed. It does need its

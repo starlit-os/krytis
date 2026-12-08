@@ -8,6 +8,9 @@ build-depends:
   # compose keeps devel, which runtime.bst excludes; docs/skills/bst.md
   # § Shipping one element's devel split.
   - dev/libdbus-devel.bst
+  # libsystemd.pc alone: dbus-1.pc's Requires.private names it, and pkgconf
+  # fails dbus-1 without it (#1833).
+  - dev/libsystemd-pc.bst
 
 config:
   exclude:
