@@ -102,24 +102,26 @@ to get more of them.
 - [x] Edit `elements/stacks/desktop.bst` as sketched.
 - [x] `mise run validate`. Passed 2026-12-08, along with `image-inventory --check` (no new row), `update-path-check`
       and `docs-links`. Build and boot steps below were left for a scheduled heavy run.
-- [ ] Toolchain preflight: `mise run toolchain-cache-check --pull`. If it fails, stop and
+- [x] Toolchain preflight: `mise run toolchain-cache-check --pull` (run by the coordinator before the build, 2026-12-08: passed, 67/67 toolchain elements in the local cache). If it fails, stop and
       ask (Toolchain Gate). Don't start a build that would compile the toolchain.
-- [ ] Full build (no separate element build: the image build covers it with `--pull`).
+- [x] Full build (no separate element build: the image build covers it with `--pull`).
       Check the load first (memory note "check load before heavy runs"). Tag the image inside
       the lock (AXEL.md § Builds and VM runs share the machine): tagged inside the lock (AXEL.md § Builds and VM runs share the machine):
       `mise run heavy-lock -- sh -c 'mise run build --pull && podman tag localhost/krytis:latest localhost/krytis:gh1961'`
       (or `mise run remote-build --tag localhost/krytis:gh1961` from the laptop). This also
       runs `lint` and the image gates.
-- [ ] Boot test in a Rex pane (AXEL.md § Root steps run in a Rex pane), queued behind other
-      heavy jobs:
+- [x] Boot test in a Rex pane (AXEL.md § Root steps run in a Rex pane), queued behind other
+      heavy jobs (run by the coordinator, 2026-12-08: PASSED 5/5, log
+      `/var/tmp/gh1961-boot-test.log`, see Results):
       `mise run heavy-lock -- mise run boot-test --image localhost/krytis:gh1961`.
       The owner enters the PIN and touches the key. Judge the run by `==> boot-test PASSED`.
-- [ ] Acceptance checks (next section).
+- [x] Agent-run acceptance checks (next section; results below). The owner's session checks
+      are still open.
 - [x] Static gates: `mise run image-inventory --check`, `mise run update-path-check`,
       `mise run docs-links`.
 - [x] Skill updates (bst.md, desktop.md), committed **with** the stack change, not after it.
-- [ ] Size impact for the PR body (below).
-- [ ] `git mv docs/plans/2026-12-08-add-wl-clipboard-wl-copy-wl-paste-to-the-desktop-stack.md docs/plans/done/`
+- [x] Size impact for the PR body (below).
+- [x] `git mv docs/plans/2026-12-08-add-wl-clipboard-wl-copy-wl-paste-to-the-desktop-stack.md docs/plans/done/`
       in the same PR.
 - [ ] Open the PR (`Closes #1961`) and watch it until it's green. After merge, tell the owner
       they can drop `cargo:wl-clipboard-rs-tools` from their mise config.
@@ -213,6 +215,23 @@ podman image inspect --format '{{.Size}}' localhost/krytis:gh1961   # compare wi
 
 Expect around 100 KB. Quote the `du` figure in the PR. An image-size delta between two builds
 picks up unrelated drift, so treat it as a rough figure only.
+
+### Results, 2026-12-08
+
+The coordinator ran the build (`localhost/krytis:gh1961`, image ID `7e5d11d44d52`, every
+gate passed, log `/var/tmp/gh1961-build.log`). `mise run toolchain-cache-check --pull` passed
+first (67/67 in the local cache), and the build ran under `heavy-lock`. The checks below ran
+against that tag. The owner's session checks above are still open, for before merge.
+
+| Check | Result |
+| --- | --- |
+| `KRYTIS_COMMIT` | `55041604303b16367416345f7d8fe548e14182d4` in `/usr/lib/os-release` (`IMAGE_VERSION=26.08.202612081925`), matching the build log's stamp line. Branch HEAD is `175c4f70`, a plan-only commit. `generate-image-version` stamps the last commit that touches the image inputs, and `git log -1 --first-parent HEAD -- elements files patches project.conf include Containerfile Containerfile.seal-uki pyproject.toml uv.lock` gives `55041604`, so the image matches HEAD's content. |
+| `--version` assert | PASS. Both print `wl-clipboard 2.3.0`. |
+| Shipped extras (informational) | Man pages `wl-clipboard.1`, `wl-copy.1`, `wl-paste.1`. Bash, fish and zsh completions for both. `xdg-mime` at `/usr/sbin/xdg-mime`. |
+| Headless Umbriel probe | PASS. `compositor: ok (exit 124)`. The probe printed `text=hi`, `type=image/png`, `png=match` and `done` (PNG: `/usr/share/icons/hicolor/1024x1024/apps/com.mitchellh.ghostty.png`). It ran about 15 s without the heavy lock, as a short compositor-smoke-style run. The lock was held by the boot-test. |
+| Negative control | The same probe against `localhost/krytis:gh1950` (no wl-clipboard) failed as it should: `wl-copy: command not found`, an empty `text=`, then `FAIL: missing "text=hi"`, `"type=image/png"` and `"png=match"`, and exit 1. So the exact-line asserts catch an empty paste. |
+| Boot-test | PASSED, 5/5: `mise run heavy-lock -- mise run boot-test --image localhost/krytis:gh1961` on 2026-12-08 (log `/var/tmp/gh1961-boot-test.log`). It installed image `7e5d11d44d52…` onto a btrfs root and booted it headless. System state `running`, and every health assertion passed (Bazaar and Flatpak overrides, tailscaled and seatd disabled, sysupdate timers masked, no clock reset, no installer leftovers, `compress=zstd:1`, zswap with hibernation off, first-boot wizard at its keymap prompt). |
+| Size impact | 171,268 B of binaries, man pages and completions, plus 35,148 B of licence files: about 206 KB in total. Image `Size`: gh1961 6,888,356,809 B and gh1950 6,888,825,289 B. Both are `origin/main` plus their own change, so the difference (468,480 B) should equal gh1950's addition (675,951 B) minus this one (206,416 B), which is 469,535 B. That matches to within about 1 KB, consistent with roughly 206 KB for wl-clipboard. No pure-main image was available locally, and pulling the published one (~7 GB) was skipped under memory pressure. |
 
 ## Skill update (same commit)
 
