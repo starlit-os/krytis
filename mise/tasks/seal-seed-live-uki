@@ -61,7 +61,21 @@ IMAGE="$(podman image inspect --format '{{.Id}}' "${IMAGE_REF}")"
 PAYLOAD_CONFIG="sha256:${IMAGE}"
 mkdir -p "${OUT}"
 OUT="$(realpath "${OUT}")"
-WORK="$(mktemp -d -p /var/tmp krytis-seed-live-uki-XXXXXX)"
+case "${OUT}/" in
+    "${REPO_ROOT}"/*) ;;
+    *) echo "==> ERROR: --output-dir must be inside the checkout, for bst shell's mounts." >&2; exit 1 ;;
+esac
+# Inside the checkout, because the signing runs in `bst shell`, which in container
+# mode only sees the checkout (as /src). mktemp makes it 0700; it holds a key copy.
+WORK="$(mktemp -d -p "${OUT}" .seed-live-uki.XXXXXX)"
+CONTAINER="${BST_CONTAINER:-false}"
+host_path() {
+    if [ "$CONTAINER" = "true" ]; then
+        echo "/src/${1#"$REPO_ROOT"/}"
+    else
+        echo "$1"
+    fi
+}
 CTR=""
 cleanup() {
     [[ -n "${CTR}" ]] && podman rm -f "${CTR}" >/dev/null 2>&1
@@ -91,7 +105,8 @@ IMAGE_ID=$(python3 scripts/live-uki-id.py section "${WORK}/krytis.efi" .cmdline 
 echo "    kernel ${UNAME}, boot image ${IMAGE_ID:0:16}..."
 
 echo "==> [2/5] The live initramfs (iso/live-initramfs.bst)..."
-mise run bst --pull build iso/live-initramfs.bst
+# iso/tools.bst too: the signing runs in its shell (step 4).
+mise run bst --pull build iso/live-initramfs.bst iso/tools.bst
 mise run bst artifact checkout iso/live-initramfs.bst --directory "${WORK}/live-initramfs"
 INITRD="${WORK}/live-initramfs/usr/lib/krytis-live/initramfs-${UNAME}.img"
 KERNEL_SUM="${WORK}/live-initramfs/usr/lib/krytis-live/vmlinuz-${UNAME}.sha256"
@@ -117,35 +132,58 @@ printf 'payload_config=%s\nimage_id=%s\nuname=%s\ninitramfs_sha256=%s\n' \
     "${PAYLOAD_CONFIG}" "${IMAGE_ID}" "${UNAME}" "$(sha256sum "${INITRD}" | cut -d' ' -f1)" \
     > "${WORK}/krytis.txt"
 cp "${INITRD}" "${WORK}/initramfs.img"
+cp "${KEY_DIR}/db.crt" "${WORK}/db.crt"
+mkdir -p "${WORK}/assemble"
 
 echo "==> [4/5] Building and signing krytis-seed-live.efi..."
+# The key never meets the payload image's code (Codacy on #1997). Both signatures
+# are made by systemd-sbsign in `bst shell iso/tools.bst`, built from this checkout;
+# the payload image's container only assembles the UKI, with no key mounted:
+#   1. tools:  sign the kernel (systemd-stub loads .linux through shim's verifier)
+#   2. image:  ukify build, unsigned, around the signed kernel
+#   3. tools:  sign the UKI
 # SOURCE_DATE_EPOCH = db.crt's notBefore, as seal-live-uki does, so the same
 # inputs give the same bytes.
 EPOCH=$(python3 -c 'import ssl, sys; print(int(ssl.cert_time_to_seconds(sys.argv[1])))' \
     "$(openssl x509 -in "${KEY_DIR}/db.crt" -noout -startdate | cut -d= -f2)")
+install -d -m 0700 "${WORK}/keys"
+install -m 0600 "${KEY_DIR}/db.key" "${KEY_DIR}/db.crt" "${WORK}/keys/"
+sbsign_in_tools() {
+    mise run bst shell \
+        --mount "$(host_path "${WORK}")" /work \
+        iso/tools.bst -- -- \
+        env SOURCE_DATE_EPOCH="${EPOCH}" /usr/lib/systemd/systemd-sbsign sign \
+            --private-key /work/keys/db.key --certificate /work/keys/db.crt \
+            "/work/$1" --output "/work/$2"
+}
+sbsign_in_tools vmlinuz vmlinuz.signed
 podman run --rm \
     -e SOURCE_DATE_EPOCH="${EPOCH}" -e UNAME="${UNAME}" \
-    -v "${WORK}:/work" -v "${KEY_DIR}:/keys:ro" \
+    -v "${WORK}/vmlinuz.signed:/in/vmlinuz:ro" \
+    -v "${WORK}/initramfs.img:/in/initramfs.img:ro" \
+    -v "${WORK}/live.cpio:/in/live.cpio:ro" \
+    -v "${WORK}/cmdline:/in/cmdline:ro" \
+    -v "${WORK}/krytis.txt:/in/krytis.txt:ro" \
+    -v "${WORK}/assemble:/out" \
     "${IMAGE}" sh -euc '
         sed "s/^PRETTY_NAME=\"\{0,1\}\([^\"]*\)\"\{0,1\}$/PRETTY_NAME=\"\1 Live\"/" \
-            /usr/lib/os-release > /work/os-release
+            /usr/lib/os-release > /tmp/os-release
         ukify build \
-            --linux /work/vmlinuz \
-            --initrd /work/initramfs.img \
-            --initrd /work/live.cpio \
+            --linux /in/vmlinuz \
+            --initrd /in/initramfs.img \
+            --initrd /in/live.cpio \
             --uname "${UNAME}" \
-            --cmdline @/work/cmdline \
-            --os-release @/work/os-release \
-            --section .krytis:@/work/krytis.txt \
-            --secureboot-private-key /keys/db.key \
-            --secureboot-certificate /keys/db.crt \
-            --signtool systemd-sbsign \
-            --sign-kernel \
-            --output /work/krytis-seed-live.efi'
+            --cmdline @/in/cmdline \
+            --os-release @/tmp/os-release \
+            --section .krytis:@/in/krytis.txt \
+            --output /out/unsigned.efi'
+mv "${WORK}/assemble/unsigned.efi" "${WORK}/unsigned.efi"
+sbsign_in_tools unsigned.efi krytis-seed-live.efi
+rm -rf "${WORK}/keys"
 
 echo "==> [5/5] Checking it..."
-podman run --rm -v "${WORK}:/work" -v "${KEY_DIR}/db.crt:/run/db.crt:ro" "${IMAGE}" \
-    sbverify --cert /run/db.crt /work/krytis-seed-live.efi
+mise run bst shell --mount "$(host_path "${WORK}")" /work iso/tools.bst -- -- \
+    sbverify --cert /work/db.crt /work/krytis-seed-live.efi
 CMDLINE=$(python3 scripts/live-uki-id.py section "${WORK}/krytis-seed-live.efi" .cmdline)
 if ! grep -qF " composefs.digest=?v1-sha512-12:${IMAGE_ID} " <<< " ${CMDLINE} "; then
     echo "==> ERROR: .cmdline doesn't name the boot image: ${CMDLINE}" >&2

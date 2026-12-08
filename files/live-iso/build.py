@@ -539,6 +539,9 @@ def build(image: Path, out: Path, reference: str) -> None:
             der = f"-----BEGIN CERTIFICATE-----\n{body}-----END CERTIFICATE-----\n".encode()
         pem = work / "live-uki-cert.pem"
         pem.write_bytes(der)
+        for path in (Path(live_uki), pem):
+            if not path.is_file() or path.is_symlink():
+                raise BuildFailed(f"{path} isn't a regular file")
         sbverify = shutil.which("sbverify")
         if not sbverify:
             raise BuildFailed("sbverify not found: iso/tools.bst carries it (sbsigntools)")

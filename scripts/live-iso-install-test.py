@@ -338,21 +338,28 @@ def live(vm, ser, encrypt):
     # boot stands in for the user enrolling it (MokNew dropped, MokList set).
     # MokNew is an EFI_SIGNATURE_LIST sequence: compare the certificate bytes and count
     # the X.509 entries, rather than trusting a fingerprint.
-    st, out = ser.sh(f"base64 -w0 /sys/firmware/efi/efivars/MokNew-{SHIM_LOCK_GUID}", show=False)
-    try:
-        mok_new = base64.b64decode(re.sub(r"\s", "", out))[4:]  # drop the attribute word
-    except ValueError:
+    var = f"/sys/firmware/efi/efivars/MokNew-{SHIM_LOCK_GUID}"
+    st, out = ser.sh(f"if [ -e {var} ]; then base64 -w0 {var}; else echo ABSENT; fi", show=False)
+    if st == 0 and out.strip() == "ABSENT":
         mok_new = b""
-    x509_lists = mok_new.count(EFI_CERT_X509)
+    else:
+        # Present: it has to be readable and decodable, or the check fails.
+        try:
+            mok_new = base64.b64decode(re.sub(r"\s", "", out), validate=True)[4:] if st == 0 else None
+        except ValueError:
+            mok_new = None
+        if not mok_new:
+            mok_new = None
+    x509_lists = (mok_new or b"").count(EFI_CERT_X509)
     if vm.live_secure_boot:
         # Krytis's certificate is already in MokList (--live-secure-boot), so the
         # installer must see the machine as trusted and queue nothing.
         check("no MOK request: Krytis's certificate is already trusted",
-              not mok_new, f"{len(mok_new)} bytes")
+              mok_new == b"", "absent" if mok_new == b"" else "present or unreadable")
     else:
         check("MOK request queued for Krytis's certificate",
-              st == 0 and vm.cert is not None and vm.cert in mok_new and x509_lists == 1,
-              f"{len(mok_new)} bytes, {x509_lists} X.509 list(s)")
+              mok_new and vm.cert is not None and vm.cert in mok_new and x509_lists == 1,
+              f"{len(mok_new or b'')} bytes, {x509_lists} X.509 list(s)")
     ser.send("sync; systemctl poweroff\r")
     return True
 
