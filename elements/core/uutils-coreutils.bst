@@ -39,6 +39,7 @@ config:
       esac
       ln -sr "%{install-root}/usr/bin/uutils-coreutils" "%{install-root}/usr/bin/${prog}"
     done
+  - "%{install-extra}"
 
 public:
   bst:

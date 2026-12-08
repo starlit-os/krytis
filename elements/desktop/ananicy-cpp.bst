@@ -104,13 +104,14 @@ sources:
   directory: ananicy-rules-src
 
 config:
-  # Overriding install-commands replaces the cmake plugin's default
-  # (%{make-install} = `cmake --build --target install`) entirely — it does
-  # NOT get re-added by `%{install-extra}` (that variable is fdsdk's license-
-  # file harvester, see include/install-extra.yml; it's auto-appended after
-  # this whole list by fdsdk's project-wide `elements: cmake:` override, so it
-  # must NOT be listed here too). %{make-install} must run first since the
-  # sed patch below needs the unit file it creates.
+  # Overriding install-commands replaces the cmake plugin's default list
+  # entirely: both %{make-install} (`cmake --build --target install`) and the
+  # `%{install-extra}` license harvester that freedesktop-sdk's project-wide
+  # `elements: cmake:` override appends to that default (fdsdk's own
+  # include/install-extra.yml). So this list runs %{make-install} first,
+  # because the sed patch below needs the unit file it creates, and ends with
+  # %{install-extra} itself (#1976; docs/skills/bst.md § Overriding
+  # `install-commands` on a buildsystem element replaces the real install step).
   install-commands:
   - |
     %{make-install}
@@ -145,3 +146,5 @@ config:
     cat > "%{install-root}%{indep-libdir}/tmpfiles.d/ananicy-cpp.conf" <<'EOF'
     d /var/lib/ananicy-cpp 0755 root root -
     EOF
+
+  - "%{install-extra}"

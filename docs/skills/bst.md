@@ -278,11 +278,16 @@ config:
     - sed -i '...' "%{install-root}%{indep-libdir}/systemd/system/foo.service"
 ```
 
-As of 2026-12-08, `core/sudo-rs.bst`, `core/uutils-coreutils.bst` (both `make`) and
-`desktop/xdg-utils.bst` (`autotools`) use a plain list without `%{install-extra}`
-and ship no license files. Found with
-`grep -rl '^  install-commands:$' elements`, keeping buildsystem kinds whose next line
-isn't `(>):` and that lack `install-extra`.
+**Finding the elements that miss it: parse, don't grep.** Load each element's YAML,
+and flag a buildsystem-kind element whose `config: install-commands` is a plain list
+(not a `(>):` mapping) without `%{install-extra}`. Also flag a `kind: manual` element
+with a non-`local` source that lacks it. Or read the expanded command list with
+`bst show --format '%{config}'` as above. A text grep for `install-extra` is not
+enough, because it also matches comments. The 2026-12-08 grep found three elements,
+and `desktop/ananicy-cpp.bst` was a fourth: its comment named `%{install-extra}` (and
+wrongly said fdsdk appended it after the plain list), which hid it from
+`grep -L install-extra`. #1976 fixed all four. The nine `kind: manual` elements that
+still lack the harvest, and a static check that applies this method, are #1981.
 
 
 ## `kind: manual` sandbox commands need `runtime-gnu.bst`, not bare `runtime-minimal.bst`

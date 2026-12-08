@@ -30,6 +30,7 @@ config:
     make -j1 scripts
   install-commands:
   - make -j1 -C scripts DESTDIR="%{install-root}" install
+  - "%{install-extra}"
 
 sources:
 - kind: git_repo
