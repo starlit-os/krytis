@@ -1,0 +1,605 @@
+Ignore lock-screen session actions on the input that wakes the machine (krytis #1784).
+
+Waking a suspended laptop with a trackpad click while the pointer still rests on
+the lock screen's Suspend button suspends it again: the waking click is delivered
+as a press of that button. noctalia v5.6.0 already ignores lock-screen shortcut
+keys for 1 s after a resume (tryActionShortcut), but the session buttons' onClick
+calls invoke() unguarded, and the guard only starts once logind's resume signal
+has been processed. Wayland input and that D-Bus signal are unordered, so the
+waking input can be dispatched first.
+
+One predicate, LockScreen::inWakeGuard(), now gates both shortcuts and buttons.
+It holds while the outputs are off; between logind's PrepareForSleep(true) and
+PrepareForSleep(false) (a pending resume expires after 30 s of CLOCK_MONOTONIC
+time); within 1 s of a wake mark; or when CLOCK_BOOTTIME - CLOCK_MONOTONIC grew by
+more than 100 ms since the last wake mark (a suspend whose sleep signal was never
+seen). That clock sample brackets the boottime read with two monotonic reads and
+is discarded on a clock error or a spread over 5 ms, so a preempted sample can't
+look like a suspend; a discarded sample keeps the last valid baseline. The
+decision is a pure function in lockscreen_wake_guard.{h,cpp} with a unit test.
+
+Ignored actions are logged at debug level. Password entry is never guarded.
+Krytis-only carry for now. Proposing it upstream is the owner's call (Upstream Gate).
+
+diff --git a/meson.build b/meson.build
+index 5a76c8d83..26ced36bc 100644
+--- a/meson.build
++++ b/meson.build
+@@ -642,6 +642,7 @@ _noctalia_sources = files(
+   'src/shell/greeter/greeter_appearance_sync.cpp',
+   'src/shell/lockscreen/lock_screen.cpp',
+   'src/shell/lockscreen/lockscreen_session_actions.cpp',
++  'src/shell/lockscreen/lockscreen_wake_guard.cpp',
+   'src/shell/lockscreen/lock_surface.cpp',
+   'src/shell/lockscreen/lockscreen_transition_cover.cpp',
+   'src/shell/notification/notification_toast.cpp',
+@@ -1300,6 +1301,7 @@ if build_tests
+     'launcher_category_state',
+     'location_service',
+     'lockscreen_session_actions',
++    'lockscreen_wake_guard',
+     'math_provider',
+     'monitor_selector',
+     'network_display',
+diff --git a/src/app/application_services.cpp b/src/app/application_services.cpp
+index 3e5240807..dbaea5302 100644
+--- a/src/app/application_services.cpp
++++ b/src/app/application_services.cpp
+@@ -1204,6 +1204,8 @@ void Application::initSystemBusServices() {
+           // Idle grace overlay must not survive suspend; hide on both edges as a fallback when
+           // fade-complete cleanup races with process freeze.
+           m_idleGraceOverlay.hide();
++          // On both edges and whether or not locked: between them, lock-screen input is wake input.
++          m_lockScreen.onSleepEdge(sleeping);
+           if (sleeping) {
+             // Sleep-related locks must never offer passwordless unlock: revoke
+             // before handling the transition so locks already pending or engaged
+diff --git a/src/shell/lockscreen/lock_screen.cpp b/src/shell/lockscreen/lock_screen.cpp
+index 32fb894a7..08d0508b1 100644
+--- a/src/shell/lockscreen/lock_screen.cpp
++++ b/src/shell/lockscreen/lock_screen.cpp
+@@ -17,6 +17,7 @@
+ #include "shell/keyboard_layout_label.h"
+ #include "shell/lockscreen/lock_surface.h"
+ #include "shell/lockscreen/lockscreen_session_actions.h"
++#include "shell/lockscreen/lockscreen_wake_guard.h"
+ #include "shell/session/session_action_runner.h"
+ #include "shell/wallpaper/wallpaper_geometry.h"
+ #include "shell/wayland/capture_globals.h"
+@@ -45,9 +46,13 @@ namespace {
+     return static_cast<std::int64_t>(ts.tv_sec) * 1000 + static_cast<std::int64_t>(ts.tv_nsec) / 1000000;
+   }
+ 
+-  // Keys arriving this soon after a resume or output power change are treated as
+-  // wake keys and never fire lock-screen action shortcuts.
+-  constexpr std::int64_t kWakeShortcutGuardMillis = 1000;
++  // CLOCK_MONOTONIC stops while suspended, so it times how long the session has been
++  // awake since an event.
++  std::int64_t monotonicMillis() {
++    std::int64_t millis = 0;
++    (void)lockscreen::readClockMillis(CLOCK_MONOTONIC, millis);
++    return millis;
++  }
+ 
+   Color resolveWallpaperFillColor(const WallpaperConfig& config) {
+     // The lockscreen is an ext-session-lock surface: any transparency lets the
+@@ -183,6 +188,8 @@ bool LockScreen::lock() {
+     return true;
+   }
+   m_lockedAtMillis = bootTimeMillis();
++  // A fresh baseline per lock: a suspend while unlocked must not count as a wake later.
++  m_suspendedBaselineMillis = lockscreen::sampleSuspendedMillis(lockscreen::readClockMillis);
+   m_graceAllowed = true;
+   kLog.debug("lock requested, grace starts at {}", m_lockedAtMillis);
+   if (m_wayland->extension<ShellGlobals>().sessionLockManager() == nullptr) {
+@@ -594,8 +601,7 @@ bool LockScreen::tryActionShortcut(std::uint32_t sym, std::uint32_t modifiers) {
+   }
+   // A key that wakes the screen must only wake it: suspending again on the wake
+   // key would trap the user in a sleep loop.
+-  const bool outputsOff = m_compositorPlatform != nullptr && m_compositorPlatform->shouldSuppressLockTransition();
+-  if (outputsOff || (m_wokeAtMillis > 0 && bootTimeMillis() < m_wokeAtMillis + kWakeShortcutGuardMillis)) {
++  if (inWakeGuard()) {
+     kLog.debug("ignoring lock-screen shortcut for \"{}\": outputs waking", match->action);
+     return true;
+   }
+@@ -604,7 +610,49 @@ bool LockScreen::tryActionShortcut(std::uint32_t sym, std::uint32_t modifiers) {
+   return true;
+ }
+ 
+-void LockScreen::markOutputsWoke() { m_wokeAtMillis = bootTimeMillis(); }
++void LockScreen::markOutputsWoke() {
++  m_wokeAtMillis = bootTimeMillis();
++  // A discarded (delayed) sample keeps the last valid baseline.
++  if (const auto suspended = lockscreen::sampleSuspendedMillis(lockscreen::readClockMillis)) {
++    m_suspendedBaselineMillis = suspended;
++  }
++}
++
++void LockScreen::onSleepEdge(bool sleeping) {
++  m_resumePending = sleeping;
++  if (sleeping) {
++    m_sleepEdgeMonoMillis = monotonicMillis();
++  }
++}
++
++bool LockScreen::inWakeGuard() {
++  const lockscreen::WakeGuardState state{
++      .outputsOff = m_compositorPlatform != nullptr && m_compositorPlatform->shouldSuppressLockTransition(),
++      .resumePending = m_resumePending,
++      .sleepEdgeMonoMillis = m_sleepEdgeMonoMillis,
++      .suspendedBaselineMillis = m_suspendedBaselineMillis,
++      .wokeAtBootMillis = m_wokeAtMillis,
++  };
++  const lockscreen::WakeGuardClocks now{
++      .monoMillis = monotonicMillis(),
++      .bootMillis = bootTimeMillis(),
++      .suspendedMillis = lockscreen::sampleSuspendedMillis(lockscreen::readClockMillis),
++  };
++  const auto decision = lockscreen::decideWakeGuard(state, now);
++  if (decision.expirePending) {
++    kLog.warn(
++        "no resume signal {} ms after the sleep signal; input is no longer wake input",
++        now.monoMillis - m_sleepEdgeMonoMillis
++    );
++    m_resumePending = false;
++  }
++  if (decision.markWoke) {
++    // Input dispatched before the resume signal: the system suspended since the last wake mark.
++    kLog.debug("suspend detected before the resume signal; treating input as wake input");
++    markOutputsWoke();
++  }
++  return decision.guard;
++}
+ 
+ bool LockScreen::isActive() const noexcept { return m_lockPending || m_locked; }
+ 
+@@ -1326,6 +1374,7 @@ void LockScreen::createInstance(const WaylandOutput& output) {
+   surface->setSleepReadyCallback([this] { handleSleepReady(); });
+   surface->setTransitionCallback([this] { handleTransitionStateChanged(); });
+   surface->setOnLogin([this] { tryAuthenticate(); });
++  surface->setSessionActionGate([this] { return inWakeGuard(); });
+   surface->setOnCycleLayout([this] { cycleKeyboardLayout(); });
+   surface->setOnPasswordChanged([this](const std::string& value) { handlePasswordEdited(value); });
+   surface->setLoginBoxServices(m_sessionActions, m_mpris, m_weather, m_httpClient);
+diff --git a/src/shell/lockscreen/lock_screen.h b/src/shell/lockscreen/lock_screen.h
+index dd3be2edb..c17632869 100644
+--- a/src/shell/lockscreen/lock_screen.h
++++ b/src/shell/lockscreen/lock_screen.h
+@@ -87,6 +87,9 @@ public:
+   void onOutputPowerChanged();
+   /// Outputs were powered back on; keys right after this are wake keys.
+   void markOutputsWoke();
++  /// logind PrepareForSleep edge, called on both edges whether or not the screen is
++  /// locked. Between the two, lock-screen input is wake input.
++  void onSleepEdge(bool sleeping);
+ 
+   template <typename Fn> void forEachSurface(Fn&& fn) {
+     for (auto& instance : m_instances) {
+@@ -160,6 +163,9 @@ private:
+   /// Runs the lock-screen action bound to this chord. True when the chord is bound
+   /// (even if suppressed as a wake key), so the key is consumed.
+   bool tryActionShortcut(std::uint32_t sym, std::uint32_t modifiers);
++  /// True when a session action (shortcut or button) must be ignored because the input
++  /// is what woke the machine or its outputs. See lockscreen_wake_guard.h.
++  [[nodiscard]] bool inWakeGuard();
+ 
+   WaylandConnection* m_wayland = nullptr;
+   RenderContext* m_renderContext = nullptr;
+@@ -212,6 +218,12 @@ private:
+   bool m_graceAllowed = false;
+   // CLOCK_BOOTTIME millis of the last resume or output power-on; guards wake keys.
+   std::int64_t m_wokeAtMillis = 0;
++  // Suspended millis (BOOTTIME - MONOTONIC) at lock or at the last wake mark.
++  std::optional<std::int64_t> m_suspendedBaselineMillis;
++  // The sleep signal arrived and the resume signal has not yet.
++  bool m_resumePending = false;
++  // CLOCK_MONOTONIC millis of the last sleep signal.
++  std::int64_t m_sleepEdgeMonoMillis = 0;
+   double m_pointerEnterX = 0.0;
+   double m_pointerEnterY = 0.0;
+   Timer m_unlockTransitionTimer;
+diff --git a/src/shell/lockscreen/lock_surface.cpp b/src/shell/lockscreen/lock_surface.cpp
+index 76ead0b98..c62b22d37 100644
+--- a/src/shell/lockscreen/lock_surface.cpp
++++ b/src/shell/lockscreen/lock_surface.cpp
+@@ -1864,6 +1864,11 @@ void LockSurface::rebuildSessionButtons() {
+         .flexGrow = 1.0F,
+         .onClick =
+             [this, cfg] {
++              // A click that wakes the machine must only wake it, like a wake key.
++              if (m_sessionActionGate && m_sessionActionGate()) {
++                kLog.debug("ignoring lock-screen button \"{}\": outputs waking", cfg.action);
++                return;
++              }
+               if (m_sessionActions != nullptr) {
+                 m_sessionActions->invoke(cfg);
+               }
+diff --git a/src/shell/lockscreen/lock_surface.h b/src/shell/lockscreen/lock_surface.h
+index e23ceca9c..227e8a831 100644
+--- a/src/shell/lockscreen/lock_surface.h
++++ b/src/shell/lockscreen/lock_surface.h
+@@ -21,6 +21,7 @@
+ #include <optional>
+ #include <string>
+ #include <unordered_set>
++#include <utility>
+ #include <vector>
+ 
+ struct ext_session_lock_surface_v1;
+@@ -79,6 +80,8 @@ public:
+   void setOnLogin(std::function<void()> onLogin);
+   void setOnCycleLayout(std::function<void()> onCycleLayout);
+   void setOnPasswordChanged(std::function<void(const std::string&)> onPasswordChanged);
++  /// Returns true when a session-button click must be ignored (it woke the machine).
++  void setSessionActionGate(std::function<bool()> gate) { m_sessionActionGate = std::move(gate); }
+   void setLoginBoxServices(
+       SessionActionRunner* sessionActions, MprisService* mpris, const WeatherService* weather, HttpClient* httpClient
+   );
+@@ -232,6 +235,7 @@ private:
+   std::function<void()> m_onLogin;
+   std::function<void()> m_onCycleLayout;
+   std::function<void(const std::string&)> m_onPasswordChanged;
++  std::function<bool()> m_sessionActionGate;
+   bool m_locked = false;
+   std::string m_user;
+   std::string m_password;
+diff --git a/src/shell/lockscreen/lockscreen_wake_guard.cpp b/src/shell/lockscreen/lockscreen_wake_guard.cpp
+new file mode 100644
+index 000000000..f1a7aa574
+--- /dev/null
++++ b/src/shell/lockscreen/lockscreen_wake_guard.cpp
+@@ -0,0 +1,56 @@
++#include "shell/lockscreen/lockscreen_wake_guard.h"
++
++namespace lockscreen {
++
++  bool readClockMillis(clockid_t clock, std::int64_t& millis) {
++    timespec ts{};
++    if (clock_gettime(clock, &ts) != 0) {
++      return false;
++    }
++    millis = static_cast<std::int64_t>(ts.tv_sec) * 1000 + static_cast<std::int64_t>(ts.tv_nsec) / 1000000;
++    return true;
++  }
++
++  std::optional<std::int64_t> sampleSuspendedMillis(const ClockReader& read) {
++    std::int64_t mono1 = 0;
++    std::int64_t boot = 0;
++    std::int64_t mono2 = 0;
++    if (!read(CLOCK_MONOTONIC, mono1) || !read(CLOCK_BOOTTIME, boot) || !read(CLOCK_MONOTONIC, mono2)) {
++      return std::nullopt;
++    }
++    // A pause between the reads would inflate boot - mono and look like a suspend.
++    if (mono2 < mono1 || mono2 - mono1 > kMaxClockSampleSpreadMillis) {
++      return std::nullopt;
++    }
++    return boot - (mono1 + (mono2 - mono1) / 2);
++  }
++
++  WakeGuardDecision decideWakeGuard(const WakeGuardState& state, const WakeGuardClocks& now) {
++    WakeGuardDecision decision;
++    if (state.outputsOff) {
++      decision.guard = true;
++    }
++    // Input between the sleep signal and the resume signal: the session has not seen
++    // the resume yet, so this input is what woke the machine.
++    if (state.resumePending) {
++      if (now.monoMillis - state.sleepEdgeMonoMillis >= kResumePendingExpiryMillis) {
++        decision.expirePending = true;
++      } else {
++        decision.guard = true;
++      }
++    }
++    // The sleep signal can be missed entirely (no delay inhibitor held), and input can be
++    // dispatched before the resume signal. Suspended time that grew since the last wake
++    // mark means a resume that has not been marked yet.
++    if (now.suspendedMillis.has_value() && state.suspendedBaselineMillis.has_value()
++        && *now.suspendedMillis - *state.suspendedBaselineMillis > kSuspendDetectMillis) {
++      decision.guard = true;
++      decision.markWoke = true;
++    }
++    if (state.wokeAtBootMillis > 0 && now.bootMillis < state.wokeAtBootMillis + kWakeGuardMillis) {
++      decision.guard = true;
++    }
++    return decision;
++  }
++
++} // namespace lockscreen
+diff --git a/src/shell/lockscreen/lockscreen_wake_guard.h b/src/shell/lockscreen/lockscreen_wake_guard.h
+new file mode 100644
+index 000000000..76f47c13d
+--- /dev/null
++++ b/src/shell/lockscreen/lockscreen_wake_guard.h
+@@ -0,0 +1,68 @@
++#pragma once
++
++#include <cstdint>
++#include <ctime>
++#include <functional>
++#include <optional>
++
++// Decides whether lock-screen input is wake input: the key or click that woke the
++// machine, which must only wake it. A session action (suspend, shutdown, ...) run on
++// wake input can trap the user in a sleep loop.
++namespace lockscreen {
++
++  // Session actions are ignored for this long after a resume or output power-on.
++  inline constexpr std::int64_t kWakeGuardMillis = 1000;
++  // A clock sample whose two CLOCK_MONOTONIC reads are further apart than this was
++  // delayed (preempted) between reads, and is discarded.
++  inline constexpr std::int64_t kMaxClockSampleSpreadMillis = 5;
++  // Detection floor: suspended time must grow by more than this to count as a suspend.
++  // A valid sample is off by at most kMaxClockSampleSpreadMillis / 2.
++  inline constexpr std::int64_t kSuspendDetectMillis = 100;
++  // Without a resume signal, a pending resume stops guarding after this much
++  // CLOCK_MONOTONIC time (which does not advance while suspended) since the sleep signal.
++  inline constexpr std::int64_t kResumePendingExpiryMillis = 30000;
++
++  // Reads one clock in milliseconds. Returns false if the clock could not be read.
++  using ClockReader = std::function<bool(clockid_t clock, std::int64_t& millis)>;
++
++  // ClockReader backed by clock_gettime().
++  bool readClockMillis(clockid_t clock, std::int64_t& millis);
++
++  // Time spent suspended since boot: CLOCK_BOOTTIME counts it, CLOCK_MONOTONIC does not.
++  // The boottime read is bracketed by two monotonic reads. Returns nullopt on a clock
++  // error or when the bracket is wider than kMaxClockSampleSpreadMillis.
++  [[nodiscard]] std::optional<std::int64_t> sampleSuspendedMillis(const ClockReader& read);
++
++  struct WakeGuardState {
++    // Outputs are off or powering off.
++    bool outputsOff = false;
++    // The sleep signal arrived and the resume signal has not been processed yet.
++    bool resumePending = false;
++    // CLOCK_MONOTONIC millis of the sleep signal.
++    std::int64_t sleepEdgeMonoMillis = 0;
++    // Suspended millis at lock or at the last wake mark; nullopt if never sampled validly.
++    std::optional<std::int64_t> suspendedBaselineMillis;
++    // CLOCK_BOOTTIME millis of the last wake mark; 0 if none.
++    std::int64_t wokeAtBootMillis = 0;
++  };
++
++  struct WakeGuardClocks {
++    std::int64_t monoMillis = 0;
++    std::int64_t bootMillis = 0;
++    // sampleSuspendedMillis() now; nullopt means no clock evidence.
++    std::optional<std::int64_t> suspendedMillis;
++  };
++
++  struct WakeGuardDecision {
++    // Ignore the session action.
++    bool guard = false;
++    // A suspend happened since the baseline and no wake was marked: mark one now,
++    // which also re-baselines, so a suspend is detected once.
++    bool markWoke = false;
++    // The pending resume outlived kResumePendingExpiryMillis: clear it.
++    bool expirePending = false;
++  };
++
++  [[nodiscard]] WakeGuardDecision decideWakeGuard(const WakeGuardState& state, const WakeGuardClocks& now);
++
++} // namespace lockscreen
+diff --git a/tests/lockscreen_wake_guard_test.cpp b/tests/lockscreen_wake_guard_test.cpp
+new file mode 100644
+index 000000000..89e7614e5
+--- /dev/null
++++ b/tests/lockscreen_wake_guard_test.cpp
+@@ -0,0 +1,218 @@
++#include "shell/lockscreen/lockscreen_wake_guard.h"
++#include "tests/test_check.h"
++
++#include <cstddef>
++#include <cstdint>
++#include <memory>
++#include <optional>
++#include <utility>
++#include <vector>
++
++namespace {
++
++  using lockscreen::WakeGuardClocks;
++  using lockscreen::WakeGuardState;
++
++  struct ClockRead {
++    clockid_t clock;
++    std::int64_t millis;
++    bool ok = true;
++  };
++
++  // Replays clock reads in order and checks that the expected clock was asked for.
++  lockscreen::ClockReader replay(std::vector<ClockRead> reads) {
++    auto index = std::make_shared<std::size_t>(0);
++    return [reads = std::move(reads), index](clockid_t clock, std::int64_t& millis) {
++      TEST_CHECK(*index < reads.size());
++      const auto& read = reads[*index];
++      ++*index;
++      TEST_CHECK(read.clock == clock);
++      if (!read.ok) {
++        return false;
++      }
++      millis = read.millis;
++      return true;
++    };
++  }
++
++  // A sample taken without delay: mono, boot, mono 1 ms apart.
++  lockscreen::ClockReader steady(std::int64_t mono, std::int64_t suspended) {
++    return replay({
++        {CLOCK_MONOTONIC, mono},
++        {CLOCK_BOOTTIME, mono + suspended},
++        {CLOCK_MONOTONIC, mono + 1},
++    });
++  }
++
++} // namespace
++
++int main() {
++  // Sampling: a prompt sample measures suspended time to within the bracket.
++  {
++    const auto sample = lockscreen::sampleSuspendedMillis(steady(10'000, 4'000));
++    TEST_CHECK(sample.has_value());
++    TEST_CHECK(*sample == 4'000);
++  }
++
++  // 1. Sleep signal seen, input before the resume callback: guarded.
++  {
++    const WakeGuardState state{.resumePending = true, .sleepEdgeMonoMillis = 10'000, .suspendedBaselineMillis = 0};
++    const auto decision =
++        lockscreen::decideWakeGuard(state, WakeGuardClocks{.monoMillis = 10'500, .bootMillis = 14'500, .suspendedMillis = 4'000});
++    TEST_CHECK(decision.guard);
++    TEST_CHECK(!decision.expirePending);
++  }
++
++  // 1b. Resume pending but no clock evidence at all: still guarded by the pending resume.
++  {
++    const WakeGuardState state{.resumePending = true, .sleepEdgeMonoMillis = 10'000};
++    const auto decision = lockscreen::decideWakeGuard(state, WakeGuardClocks{.monoMillis = 10'050, .bootMillis = 14'050});
++    TEST_CHECK(decision.guard);
++    TEST_CHECK(!decision.markWoke);
++  }
++
++  // 2. Resume callback marked the wake (pending cleared, re-baselined); 1001 ms later a
++  //    deliberate action goes through, while 999 ms later it is still guarded.
++  {
++    const WakeGuardState state{.suspendedBaselineMillis = 4'000, .wokeAtBootMillis = 14'500};
++    TEST_CHECK(
++        lockscreen::decideWakeGuard(state, WakeGuardClocks{.monoMillis = 11'499, .bootMillis = 15'499, .suspendedMillis = 4'000})
++            .guard
++    );
++    const auto later =
++        lockscreen::decideWakeGuard(state, WakeGuardClocks{.monoMillis = 11'501, .bootMillis = 15'501, .suspendedMillis = 4'000});
++    TEST_CHECK(!later.guard);
++    TEST_CHECK(!later.markWoke);
++  }
++
++  // 3. Sleep signal missed, input before the resume callback: the clocks show a suspend
++  //    since the baseline, so the input is guarded and the wake is marked.
++  {
++    const WakeGuardState state{.suspendedBaselineMillis = 0};
++    const auto suspended = lockscreen::sampleSuspendedMillis(steady(10'000, 4'000));
++    const auto decision =
++        lockscreen::decideWakeGuard(state, WakeGuardClocks{.monoMillis = 10'001, .bootMillis = 14'001, .suspendedMillis = suspended});
++    TEST_CHECK(decision.guard);
++    TEST_CHECK(decision.markWoke);
++    // After the wake mark re-baselines, a deliberate action 1.1 s later goes through.
++    const WakeGuardState marked{.suspendedBaselineMillis = 4'000, .wokeAtBootMillis = 14'001};
++    const auto later =
++        lockscreen::decideWakeGuard(marked, WakeGuardClocks{.monoMillis = 11'101, .bootMillis = 15'101, .suspendedMillis = 4'000});
++    TEST_CHECK(!later.guard);
++    TEST_CHECK(!later.markWoke);
++  }
++
++  // 4. Delayed sample at input: the thread was preempted for 200 ms between the reads,
++  //    which inflates boot - mono1 by 200 ms. The sample is discarded, so a deliberate
++  //    click goes through instead of being taken for a suspend.
++  {
++    const auto delayed = lockscreen::sampleSuspendedMillis(replay({
++        {CLOCK_MONOTONIC, 50'000},
++        {CLOCK_BOOTTIME, 50'200 + 4'000},
++        {CLOCK_MONOTONIC, 50'200},
++    }));
++    TEST_CHECK(!delayed.has_value());
++    const WakeGuardState state{.suspendedBaselineMillis = 4'000, .wokeAtBootMillis = 14'001};
++    const auto decision =
++        lockscreen::decideWakeGuard(state, WakeGuardClocks{.monoMillis = 50'200, .bootMillis = 54'200, .suspendedMillis = delayed});
++    TEST_CHECK(!decision.guard);
++    TEST_CHECK(!decision.markWoke);
++  }
++
++  // 4b. A delay just inside the bracket limit stays well below the detection floor.
++  {
++    const auto sample = lockscreen::sampleSuspendedMillis(replay({
++        {CLOCK_MONOTONIC, 50'000},
++        {CLOCK_BOOTTIME, 50'005 + 4'000},
++        {CLOCK_MONOTONIC, 50'005},
++    }));
++    TEST_CHECK(sample.has_value());
++    const WakeGuardState state{.suspendedBaselineMillis = 4'000};
++    TEST_CHECK(!lockscreen::decideWakeGuard(state, WakeGuardClocks{.suspendedMillis = sample}).guard);
++  }
++
++  // 5. Delayed sample when re-baselining: LockScreen keeps the last valid baseline, so a
++  //    later valid sample with no suspend in between is not taken for one.
++  {
++    const auto rebaseline = lockscreen::sampleSuspendedMillis(replay({
++        {CLOCK_MONOTONIC, 60'000},
++        {CLOCK_BOOTTIME, 60'300 + 4'000},
++        {CLOCK_MONOTONIC, 60'300},
++    }));
++    TEST_CHECK(!rebaseline.has_value());
++    std::optional<std::int64_t> baseline = 4'000;
++    if (rebaseline.has_value()) {
++      baseline = rebaseline;
++    }
++    const WakeGuardState state{.suspendedBaselineMillis = baseline, .wokeAtBootMillis = 64'300};
++    const auto decision = lockscreen::decideWakeGuard(
++        state, WakeGuardClocks{
++                   .monoMillis = 62'000,
++                   .bootMillis = 66'000,
++                   .suspendedMillis = lockscreen::sampleSuspendedMillis(steady(62'000, 4'000)),
++               }
++    );
++    TEST_CHECK(!decision.guard);
++    TEST_CHECK(!decision.markWoke);
++  }
++
++  // 6. A clock error on any of the three reads discards the sample.
++  {
++    TEST_CHECK(!lockscreen::sampleSuspendedMillis(replay({{CLOCK_MONOTONIC, 0, false}})).has_value());
++    TEST_CHECK(!lockscreen::sampleSuspendedMillis(replay({{CLOCK_MONOTONIC, 1'000}, {CLOCK_BOOTTIME, 0, false}})).has_value());
++    TEST_CHECK(!lockscreen::sampleSuspendedMillis(replay({
++                                                      {CLOCK_MONOTONIC, 1'000},
++                                                      {CLOCK_BOOTTIME, 5'000},
++                                                      {CLOCK_MONOTONIC, 0, false},
++                                                  }))
++                    .has_value());
++    // Monotonic going backwards is an error too.
++    TEST_CHECK(!lockscreen::sampleSuspendedMillis(replay({
++                                                      {CLOCK_MONOTONIC, 1'000},
++                                                      {CLOCK_BOOTTIME, 5'000},
++                                                      {CLOCK_MONOTONIC, 999},
++                                                  }))
++                    .has_value());
++    // No baseline yet (never sampled validly): clock detection is off.
++    const WakeGuardState state{};
++    TEST_CHECK(!lockscreen::decideWakeGuard(state, WakeGuardClocks{.suspendedMillis = 4'000}).guard);
++  }
++
++  // 7. Suspended time grew by less than the detection floor: not a suspend.
++  {
++    const WakeGuardState state{.suspendedBaselineMillis = 4'000};
++    TEST_CHECK(!lockscreen::decideWakeGuard(state, WakeGuardClocks{.suspendedMillis = 4'050}).guard);
++    TEST_CHECK(!lockscreen::decideWakeGuard(state, WakeGuardClocks{.suspendedMillis = 4'100}).guard);
++    TEST_CHECK(lockscreen::decideWakeGuard(state, WakeGuardClocks{.suspendedMillis = 4'101}).guard);
++  }
++
++  // 8. No resume signal 30 s (monotonic) after the sleep signal: the pending resume
++  //    expires and stops guarding.
++  {
++    const WakeGuardState state{.resumePending = true, .sleepEdgeMonoMillis = 10'000};
++    const auto before = lockscreen::decideWakeGuard(state, WakeGuardClocks{.monoMillis = 39'999});
++    TEST_CHECK(before.guard);
++    TEST_CHECK(!before.expirePending);
++    const auto after = lockscreen::decideWakeGuard(state, WakeGuardClocks{.monoMillis = 40'000});
++    TEST_CHECK(after.expirePending);
++    TEST_CHECK(!after.guard);
++  }
++
++  // 9. Outputs off: guarded, as before.
++  {
++    const WakeGuardState state{.outputsOff = true};
++    TEST_CHECK(lockscreen::decideWakeGuard(state, WakeGuardClocks{}).guard);
++  }
++
++  // Nothing pending, no suspend, long after the last wake: allowed.
++  {
++    const WakeGuardState state{.suspendedBaselineMillis = 4'000, .wokeAtBootMillis = 14'000};
++    const auto decision =
++        lockscreen::decideWakeGuard(state, WakeGuardClocks{.monoMillis = 100'000, .bootMillis = 104'000, .suspendedMillis = 4'000});
++    TEST_CHECK(!decision.guard);
++    TEST_CHECK(!decision.markWoke);
++    TEST_CHECK(!decision.expirePending);
++  }
++
++  return 0;
++}

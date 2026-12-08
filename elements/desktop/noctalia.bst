@@ -69,6 +69,13 @@ sources:
 # An explicit `false` in a user's settings.toml still wins (#1253).
 - kind: patch
   path: patches/noctalia/launch-apps-as-systemd-services-by-default.patch
+# Lock-screen session actions (buttons and shortcuts) ignore the input that wakes
+# the machine. Upstream ignores only shortcut keys, and only once logind's resume
+# signal has been processed, so a waking trackpad click with the pointer still on
+# Suspend suspended the laptop again (#1784). Carried:
+# docs/design/carried-patches.md.
+- kind: patch
+  path: patches/noctalia/ignore-wake-click-on-session-buttons.patch
 
 variables:
   # tests=disabled: noctalia's meson.build enables `tests: auto` unit test
