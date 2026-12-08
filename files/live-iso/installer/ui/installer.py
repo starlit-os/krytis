@@ -309,13 +309,51 @@ def user_name_from(full_name):
     return word[:31]
 
 
-def tool_lines(*argv):
-    """The output lines of a listing tool (localectl, timedatectl), or []."""
-    path = shutil.which(argv[0])
+def _listing(tool, verb):
+    """The words `tool verb --no-pager` prints, or [] when it is missing or fails."""
+    path = shutil.which(tool)
     if not path:
         return []
-    r = subprocess.run([path, *argv[1:]], capture_output=True, text=True, check=False)
+    r = subprocess.run([path, verb, '--no-pager'], capture_output=True, text=True, check=False)
     return r.stdout.split() if r.returncode == 0 else []
+
+
+def list_keymaps():
+    """The console keymaps the service accepts (its keymaps() runs the same command)."""
+    return _listing('localectl', 'list-keymaps')
+
+
+def list_timezones():
+    """The time zones the service accepts (its timezones() runs the same command)."""
+    return _listing('timedatectl', 'list-timezones')
+
+
+KBD_MODEL_MAP = '/usr/share/systemd/kbd-model-map'
+
+
+def xkb_layout(keymap):
+    """The XKB (layout, variant) for a console keymap, from the table systemd-firstboot
+    and localed use to turn KEYMAP= into XKBLAYOUT=. The keymap itself if it isn't there."""
+    try:
+        with open(KBD_MODEL_MAP) as f:
+            for line in f:
+                fields = line.split()
+                if len(fields) >= 4 and not fields[0].startswith('#') and fields[0] == keymap:
+                    return fields[1], '' if fields[3] == '-' else fields[3]
+    except OSError:
+        pass
+    return keymap, ''
+
+
+def set_session_layout(layout, variant=''):
+    """Switch this Umbriel session's keyboard layout, as an in-memory override
+    (`umbriel config set`, nothing written). Best effort: outside Umbriel it does nothing."""
+    umbriel = shutil.which('umbriel')
+    if not umbriel:
+        return
+    for key, value in (('layout', layout), ('variant', variant)):
+        subprocess.run([umbriel, 'config', 'set', f'input.keyboard.{key}', f"'{value}'"],
+                       capture_output=True, check=False)
 
 
 class SetupPage(Adw.NavigationPage):
@@ -359,7 +397,9 @@ class EncryptionPage(SetupPage):
         self._installer = installer
         group = self.group(_("Passphrase"), _("You type it when the computer starts, unless a "
                                               "security key or the security chip unlocks it. "
-                                              "Without it, a lost key means a lost disk."))
+                                              "Without it, a lost key means a lost disk.\n\n"
+                                              "The start-up prompt always uses the US keyboard "
+                                              "layout, so this page does too."))
         self.passphrase = Adw.PasswordEntryRow(title=_("Passphrase"))
         self.confirm = Adw.PasswordEntryRow(title=_("Passphrase again"))
         group.add(self.passphrase)
@@ -379,8 +419,15 @@ class EncryptionPage(SetupPage):
             group.add(row)
         for row in (self.passphrase, self.confirm, self.pin):
             row.connect('changed', lambda *_: self.check())
-        self.fido2.connect('notify::active', lambda *_: self.check())
+        self.fido2.connect('notify::active', self._fido2_toggled)
         self.refresh()
+
+    def _fido2_toggled(self, *_):
+        # The row stays sensitive so its refresh button works with no key plugged in;
+        # the switch itself only stays on with exactly one key.
+        if self.fido2.get_active() and len(self._keys) != 1:
+            self.fido2.set_active(False)
+        self.check()
 
     def refresh(self):
         try:
@@ -390,15 +437,12 @@ class EncryptionPage(SetupPage):
         self._keys = list(keys)
         self.tpm2.set_visible(bool(tpm2))
         if len(self._keys) == 1:
-            self.fido2.set_sensitive(True)
             self.fido2.set_subtitle(_("Touch the key when the install starts."))
-        elif self._keys:
-            self.fido2.set_sensitive(True)
-            self.fido2.set_subtitle(_("Unplug all security keys but the one to use."))
         else:
             self.fido2.set_active(False)
-            self.fido2.set_sensitive(False)
-            self.fido2.set_subtitle(_("Plug in a security key to use one."))
+            self.fido2.set_subtitle(_("Unplug all security keys but the one to use, then look again.")
+                                    if self._keys else
+                                    _("Plug in a security key, then look again."))
         self.check()
 
     def check(self):
@@ -426,9 +470,11 @@ class AccountPage(SetupPage):
     """The first account, made by the service while the data moves (#1941)."""
 
     def __init__(self, on_continue):
-        super().__init__(_("Your Account"), _("Continue"), on_continue)
+        super().__init__(_("Your Account"), _("Install"), on_continue)
         group = self.group(_("Your Account"), _("You log in with it once Krytis is installed. "
-                                                "It is an administrator account."))
+                                                "It is an administrator account. You type the "
+                                                "password with the keyboard layout you chose, as "
+                                                "at the login screen."))
         self.real_name = Adw.EntryRow(title=_("Full name"))
         self.user_name = Adw.EntryRow(title=_("User name"))
         self.password = Adw.PasswordEntryRow(title=_("Password"))
@@ -480,10 +526,10 @@ class RegionPage(SetupPage):
     The keymap reaches the console, the greeter and Umbriel (#1957)."""
 
     def __init__(self, on_continue):
-        super().__init__(_("Keyboard and Time Zone"), _("Install"), on_continue)
+        super().__init__(_("Keyboard and Time Zone"), _("Continue"), on_continue)
         group = self.group(_("Keyboard and Time Zone"))
-        self._keymaps = tool_lines('localectl', 'list-keymaps', '--no-pager') or ['us']
-        self._zones = tool_lines('timedatectl', 'list-timezones', '--no-pager') or ['UTC']
+        self._keymaps = list_keymaps() or ['us']
+        self._zones = list_timezones() or ['UTC']
         self.keymap = self._combo(_("Keyboard layout"), self._keymaps, self._current_keymap())
         self.timezone = self._combo(_("Time zone"), self._zones, self._current_zone())
         group.add(self.keymap)
@@ -629,9 +675,11 @@ class InstallerApp(Adw.Application):
             self.alert(_("Installation Could Not Start"), error_text(error))
             return
         self.win.Header.remove(self._install_button)
+        self._forget_secrets()
         self._status_content = StatusDisplay(self)
         self.installer.on_progress = self._on_progress
         page = self._status_content
+        page.set_can_pop(False)  # the setup pages are spent; nothing to go back to
         page.RecoveryKeyDisplay.set_visible(False)
         page.StatusPage.set_title(_("Installing Krytis"))
         page.StatusPage.set_description(_("Krytis moves to your disk while it keeps running. "
@@ -641,13 +689,41 @@ class InstallerApp(Adw.Application):
         self._hand_over_from = GLib.get_monotonic_time() + HAND_OVER_AFTER_SECONDS * 1000000
         GLib.timeout_add_seconds(HAND_OVER_AFTER_SECONDS, self._maybe_hand_over)
 
+    def _forget_secrets(self):
+        """The service has the passphrase and password now: drop this window's copies."""
+        self.installer.options = {}
+        for page in (getattr(self, '_encryption_page', None), getattr(self, '_account_page', None)):
+            if page is None:
+                continue
+            for row in (getattr(page, 'passphrase', None), getattr(page, 'confirm', None),
+                        getattr(page, 'pin', None), getattr(page, 'password', None)):
+                if row is not None:
+                    row.set_text('')
+
     def after_disk(self, row):
-        """The disk is chosen: on to the pages that collect Install's options."""
+        """The disk is chosen: on to the pages that collect Install's options.
+
+        Keyboard first, so the rest is typed in the right layout. The live session
+        follows the page: the chosen layout everywhere, as at the installed system's
+        login screen (#1957), except on the Encryption page. The disk's start-up
+        prompt runs in the sealed initrd, whose layout is fixed at US
+        (docs/skills/fido2.md, #545), so the passphrase is typed in US.
+        """
         self._row = row
         self.installer.options = {}
+        self._region_page = RegionPage(self._after_region)
         self._encryption_page = EncryptionPage(self.installer, self._after_encryption)
         self._account_page = AccountPage(self._after_account)
-        self._region_page = RegionPage(self._after_region)
+        self._encryption_page.connect('showing', lambda *_: set_session_layout('us'))
+        self._account_page.connect('showing', lambda *_: self._apply_chosen_layout())
+        self._region_page.connect('showing', lambda *_: self._apply_chosen_layout())
+        self.win.NavigationView.push(self._region_page)
+
+    def _apply_chosen_layout(self):
+        set_session_layout(*xkb_layout(self._region_page.options()['keymap']))
+
+    def _after_region(self):
+        self._apply_chosen_layout()
         if self.installer.encrypt:
             self.win.NavigationView.push(self._encryption_page)
         else:
@@ -658,17 +734,15 @@ class InstallerApp(Adw.Application):
             self.win.NavigationView.push(self._account_page)
 
     def _after_account(self):
-        if self._account_page.check():
-            self.win.NavigationView.push(self._region_page)
-
-    def _after_region(self):
+        if not self._account_page.check():
+            return
         options = {}
         if self.installer.encrypt:
             options.update(self._encryption_page.options())
         options.update(self._account_page.options())
         options.update(self._region_page.options())
         self.installer.options = options
-        EraseDiskAlertDialog(self._region_page.button, self, self._row)
+        EraseDiskAlertDialog(self._account_page.button, self, self._row)
 
     def resume(self, state, step, fraction, message):
         # New account's session: show where the install is.

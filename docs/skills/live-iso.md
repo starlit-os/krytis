@@ -203,9 +203,9 @@ a sealed install with no account yet work on the live session too.
 ## The installer screens (`files/live-iso/installer/ui/installer.py`)
 
 Dakota's GTK4/libadwaita window, with Krytis's pages between the disk and the install
-(#1942): welcome → disk (with the encryption switch) → **Encryption** (only when it is on)
-→ **Your Account** → **Keyboard and Time Zone** → "Erase and Install" → progress →
-result. Each page checks its own fields and keeps its button off with the reason shown;
+(#1942): welcome → disk (with the encryption switch) → **Keyboard and Time Zone** →
+**Encryption** (only when it is on) → **Your Account** ("Install") → "Erase and Install" →
+progress → result. Each page checks its own fields and keeps its button off with the reason shown;
 the service checks everything again before it erases anything.
 
 - **Encryption:** the passphrase twice; a security key switch, enabled only when exactly
@@ -214,9 +214,22 @@ the service checks everything again before it erases anything.
 - **Your Account:** full name, user name (filled in from the first word of the full name
   until the user types their own, with a guard so filling it doesn't re-trigger the
   handler), password twice. The user name rule is the service's `USER_NAME`.
-- **Keyboard and Time Zone:** searchable lists from `localectl list-keymaps` and
+- **Keyboard and Time Zone** (first): searchable lists from `localectl list-keymaps` and
   `timedatectl list-timezones`, defaulting to the live session's `vconsole.conf` and
   `/etc/localtime`.
+- **Which layout each secret is typed in.** The disk's start-up prompt runs in the sealed
+  initrd, whose keyboard layout is fixed at US (`docs/skills/fido2.md`, #545); the account
+  password is typed at the greeter in the chosen layout (#1957). So the keyboard page
+  comes first, and the live session's layout follows the page: the chosen one everywhere,
+  US on the Encryption page (which says so). It's switched with
+  `umbriel config set input.keyboard.layout '<xkb>'` (and `.variant`), an in-memory
+  override that needs no root and writes nothing. The list offers console keymaps
+  (`localectl list-keymaps`, what the service accepts), so the window maps them to XKB
+  with `/usr/share/systemd/kbd-model-map`, the table systemd-firstboot and localed use
+  (`de-latin1` → `de`, `uk` → `gb`, `dvorak` → `us` + `dvorak`). Raised by the Codacy AI
+  Reviewer on #1983, whose suggested fix (apply the chosen layout before the passphrase)
+  would have broken a non-US passphrase at boot. Making the start-up prompt itself use
+  the chosen keymap is #1989 (an ESP credential or signed add-ons; deferred).
 - **The disk page's header button** says Continue and is visible only on the disk page;
   the later pages have their own button. On the later pages it would start the flow over.
 - **No Secure Boot switch.** Dakota's switch was about enrolling Dakota's own key. A
