@@ -22,6 +22,7 @@ the limit.
 from __future__ import annotations
 
 import re
+import shutil
 import subprocess
 import sys
 
@@ -67,11 +68,19 @@ def unused_problem(fields: dict[str, int], groups: list[tuple[int, int, str]],
             "--shrink did not remove the empty block groups")
 
 
+def btrfs() -> str:
+    """btrfs-progs' CLI, as an absolute path."""
+    path = shutil.which("btrfs")
+    if not path:
+        raise SystemExit("check-seed.py: btrfs not found on PATH")
+    return path
+
+
 def dump_block_groups(seed: str) -> str:
     """The block group items: in the block group tree when the filesystem has one
     (mkfs.btrfs 7.x enables block-group-tree), else in the extent tree."""
     for tree in ("block-group", "extent"):
-        r = subprocess.run(["btrfs", "inspect-internal", "dump-tree", "-t", tree, seed],
+        r = subprocess.run([btrfs(), "inspect-internal", "dump-tree", "-t", tree, seed],
                            capture_output=True, text=True)
         if r.returncode == 0 and "BLOCK_GROUP_ITEM" in r.stdout:
             return r.stdout
@@ -88,23 +97,34 @@ def self_test() -> int:
         return "".join(item.format(start=n, size=s, used=u, flags=f)
                        for n, (s, u, f) in enumerate(groups))
 
+    failures = []
+
+    def expect(ok, what):
+        if not ok:
+            failures.append(what)
+
     tight = listing((8 * mib, 8 * mib, "DATA|single"), (256 * mib, 200 * mib, "METADATA|DUP"))
-    assert block_groups(tight) == [(8 * mib, 8 * mib, "DATA|single"),
-                                   (256 * mib, 200 * mib, "METADATA|DUP")]
+    expect(block_groups(tight) == [(8 * mib, 8 * mib, "DATA|single"),
+                                   (256 * mib, 200 * mib, "METADATA|DUP")], "parsing")
     # 1.5 GiB of DUP metadata: 3 GiB on the device, but nothing wasted.
     big_meta = listing((8 * mib, 8 * mib, "DATA|single"), (1536 * mib, 1500 * mib, "METADATA|DUP"))
     fields = {"total_bytes": 8 * mib + 2 * 1536 * mib, "bytes_used": 8 * mib + 1500 * mib}
-    assert unused_problem(fields, block_groups(big_meta)) == "", "DUP copy counted as unused"
+    expect(unused_problem(fields, block_groups(big_meta)) == "", "DUP copy counted as unused")
     # An empty data block group fails, however small.
     empty = listing((8 * mib, 8 * mib, "DATA|single"), (8 * mib, 0, "DATA|single"))
-    assert "empty data block group" in unused_problem(
-        {"total_bytes": 16 * mib, "bytes_used": 8 * mib}, block_groups(empty))
+    expect("empty data block group" in unused_problem(
+        {"total_bytes": 16 * mib, "bytes_used": 8 * mib}, block_groups(empty)),
+        "empty data block group not caught")
     # An empty metadata block group may stay; it counts toward the limit.
     meta_empty = listing((8 * mib, 8 * mib, "DATA|single"), (256 * mib, 0, "METADATA|single"))
-    assert unused_problem({"total_bytes": 264 * mib, "bytes_used": 8 * mib},
-                          block_groups(meta_empty)) == ""
-    assert "nothing uses" in unused_problem(
-        {"total_bytes": 3 * gib, "bytes_used": 8 * mib}, block_groups(tight))
+    expect(unused_problem({"total_bytes": 264 * mib, "bytes_used": 8 * mib},
+                          block_groups(meta_empty)) == "", "empty metadata block group failed")
+    expect("nothing uses" in unused_problem(
+        {"total_bytes": 3 * gib, "bytes_used": 8 * mib}, block_groups(tight)),
+        "3 GiB unused not caught")
+    if failures:
+        print("check-seed.py self-test FAILED: " + "; ".join(failures), file=sys.stderr)
+        return 1
     print("check-seed.py self-test passed")
     return 0
 
@@ -113,10 +133,10 @@ def main(argv: list[str]) -> int:
     if argv[1:] == ["--self-test"]:
         return self_test()
     seed = argv[1]
-    subprocess.run(["btrfs", "check", "--readonly", seed], check=True,
+    subprocess.run([btrfs(), "check", "--readonly", seed], check=True,
                    stdout=subprocess.DEVNULL)
     fields = superblock(subprocess.run(
-        ["btrfs", "inspect-internal", "dump-super", seed],
+        [btrfs(), "inspect-internal", "dump-super", seed],
         check=True, capture_output=True, text=True).stdout)
     groups = block_groups(dump_block_groups(seed))
     problem = unused_problem(fields, groups)
