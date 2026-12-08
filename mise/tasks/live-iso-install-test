@@ -1,0 +1,94 @@
+#!/usr/bin/env bash
+#MISE description="Install from the seed-and-migrate live ISO in QEMU and boot the result with Secure Boot enforcing (#1945)"
+#USAGE flag "--iso <path>" default="output/krytis-live-seed.iso" help="The ISO from mise run build-live-iso"
+#USAGE flag "--mode <mode>" default="both" help="plain, encrypted (passphrase LUKS) or both, one after the other"
+#USAGE flag "--work-dir <dir>" help="Parent for this run's private run.XXXXXX directory, which is then kept. Default: a new /var/tmp/krytis-live-iso-test.XXXXXX, removed after the run"
+#USAGE flag "--keep" help="Keep the work directory (target disks, varstores, serial logs) after the run"
+
+# The install test for the seed-and-migrate live ISO (#1939), and the gate that the
+# retirement criteria in docs/design/live-installer.md name: a plain and a
+# passphrase-encrypted install of the sealed image, each booting with Secure Boot
+# enforcing, as a UKI, with no change from `bootc upgrade --check` and no failed
+# units. It also guards the installer's copy of bootc's boot setup (#1823 step 6,
+# decision C; #1934): if bootc changes its layout, `bootc status` or the upgrade
+# check fails here.
+#
+# Each mode is two VM boots (scripts/live-iso-install-test.py):
+#   live       the ISO, Secure Boot off (its live kernel is unsigned until #1943),
+#              and the installer service driven over D-Bus with gdbus;
+#   installed  the target disk alone, Microsoft's keys, Secure Boot enforcing and
+#              Krytis's certificate in MokList, on the live boot's NVRAM.
+#
+# Needs no root, KVM, about 15 minutes and 6 GB of RAM per mode, and up to ~10 GB
+# of disk per mode in the work directory (a sparse 40 GB target). It's a heavy job:
+# run it as `mise run heavy-lock -- mise run live-iso-install-test` on a shared
+# machine. The VMs give an unauthenticated root shell on a serial socket inside the
+# 0700 work directory: disposable VMs only.
+#
+# See docs/skills/live-iso.md § The install test.
+
+set -euo pipefail
+
+REPO_ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
+cd "$REPO_ROOT"
+
+ISO="${usage_iso:-output/krytis-live-seed.iso}"
+MODE="${usage_mode:-both}"
+KEEP="${usage_keep:-false}"
+
+case "$MODE" in
+    plain) MODES=(plain) ;;
+    encrypted) MODES=(encrypted) ;;
+    both) MODES=(plain encrypted) ;;
+    *) echo "ERROR: --mode is plain, encrypted or both, not '$MODE'" >&2; exit 1 ;;
+esac
+[ -f "$ISO" ] || { echo "ERROR: $ISO not found; build it with: mise run build-live-iso --pull" >&2; exit 1; }
+ISO="$(realpath "$ISO")"
+for tool in qemu-system-x86_64 virt-fw-vars python3; do
+    command -v "$tool" >/dev/null || { echo "ERROR: $tool not found" >&2; exit 1; }
+done
+[ -w /dev/kvm ] || { echo "ERROR: /dev/kvm isn't writable; the test needs KVM" >&2; exit 1; }
+
+# shellcheck source=scripts/ovmf-paths.sh
+. scripts/ovmf-paths.sh
+OVMF_CODE=$(ovmf_code_secboot)
+OVMF_VARS=$(ovmf_vars_pristine)
+
+# Each run gets its own new 0700 directory (it holds the VMs' root-shell socket), so a
+# run never truncates or deletes anything it didn't create. With --work-dir it goes
+# under that directory and is kept, as with --keep.
+if [ -n "${usage_work_dir:-}" ]; then
+    install -d -m 0700 "$usage_work_dir"
+    WORK="$(mktemp -d "$usage_work_dir/run.XXXXXX")"
+    KEEP=true
+else
+    WORK="$(mktemp -d /var/tmp/krytis-live-iso-test.XXXXXX)"
+fi
+cleanup() {
+    if [ "$KEEP" = true ]; then
+        echo "==> kept $WORK"
+    else
+        # Only what scripts/live-iso-install-test.py writes, then the directory.
+        rm -f -- "$WORK"/target.raw "$WORK"/vars.fd "$WORK"/vars-live.fd "$WORK"/ser.sock \
+            "$WORK"/mon.sock "$WORK"/krytis-db.cer "$WORK"/qemu.pid "$WORK"/serial-*.log
+        rmdir -- "$WORK" 2>/dev/null || echo "==> $WORK not empty, left in place"
+    fi
+}
+trap cleanup EXIT
+
+echo "==> ISO:      $ISO"
+echo "==> firmware: $OVMF_CODE (vars template $OVMF_VARS)"
+echo "==> work dir: $WORK"
+
+rc=0
+for mode in "${MODES[@]}"; do
+    args=(--iso "$ISO" --work "$WORK" --code "$OVMF_CODE" --vars "$OVMF_VARS")
+    [ "$mode" = encrypted ] && args+=(--encrypt)
+    python3 -I scripts/live-iso-install-test.py "${args[@]}" || rc=1
+    # Keep each mode's serial logs apart when the work dir is kept.
+    for f in "$WORK"/serial-live.log "$WORK"/serial-installed.log; do
+        [ -f "$f" ] && mv -- "$f" "${f%.log}-$mode.log"
+    done
+done
+[ "$rc" = 0 ] && echo "==> live-iso-install-test PASSED (${MODES[*]})" || echo "==> live-iso-install-test FAILED"
+exit "$rc"
