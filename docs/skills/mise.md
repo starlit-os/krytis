@@ -2163,6 +2163,28 @@ cp /tmp/fnox-real-backup "$FNOX_BIN"      # restore
 
 `fnox get <SECRET> --non-interactive` is the correct vault-probe for scripted checks — it fails cleanly without prompting when `pass-cli` is logged out or its local store is broken, instead of hanging on a browser-auth flow. Use it for any "is the vault reachable?" gate before deciding whether to pull keys or generate fresh ones (see `mise/tasks/generate-keys`, #31).
 
+### Testing a script by running it against stubs
+
+*Source: dakota-iso `bc38521`, `32ba49d`, `786b574`; deferred on #479 in the 2026-10-14
+pass and promoted 2026-12-08, once `fisherman-wrapper-test` (2026-12-04) and
+`tracking-scripts-test` (2026-12-05) made krytis a project with such harnesses.*
+
+Both tasks run the **real** script with stubs first on `PATH` and record what the script
+asked of them. dakota-iso's Python harnesses do the same and add three rules worth
+following in the next one:
+
+- **Rewrite every absolute path into the sandbox, and guard the rewrite.** The harness
+  copies the script into a sandbox root, rewrites the absolute paths it uses, and a guard
+  test fails when the script gains an absolute path the rewrite doesn't cover. Without
+  the guard, a new path quietly reaches the real host while the suite stays green.
+- **A stub that is written to must read all of its stdin.** A stub `ssh` (or `sshpass`)
+  that exits without reading lets `printf … | ssh …` die of SIGPIPE, and under
+  `set -o pipefail` the script fails for a reason the real tool never causes. End such
+  stubs with `cat >/dev/null`, or save it as `fisherman-wrapper-test`'s
+  `fisherman-real` stub does (`cat >"$STUB_DIR/stdin"`).
+- **Copy the files the script sources** into the sandbox too (dakota-iso `786b574` had to
+  add `variant-config.sh` to three suites at once).
+
 `usage lint` cannot parse plain bash task files without `#USAGE` annotations (it expects a KDL spec) — this is expected and not a lint failure; it applies equally to every existing task that has no `#USAGE` block (e.g. `symbols-nerd-font-update`).
 
 ## BST CAS quota

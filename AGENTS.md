@@ -358,6 +358,28 @@ Do not request review without evidence. Before opening a PR for review:
 - If no automated test exists, describe how you manually verified the change.
 - Skill file update must be committed in the same PR (not a follow-up).
 
+### After opening a PR: watch it until it's green or you hit the cap
+
+Opening the PR is not the end of the task. Keep watching it until every check passes and
+every review comment is handled. Then report it ready to merge. If you hit the cap first,
+stop and report.
+
+- **What to watch:** every CI check, and the review comments. Codacy's static analysis and
+  its AI Reviewer usually post a few minutes after each push, so wait for them too, rather
+  than reporting green the moment CI passes.
+- **What "handled" means:** fix a valid comment, or reply saying why you declined it, then
+  resolve the thread. Follow the PR Comment Policy below for your own comments.
+- **How to wait:** use `gh pr checks <n> --watch` or a background wait that tells you when
+  it finishes (`gh event listen --resource <pr-url> …`, or the agent harness's own monitor). Don't
+  re-run sleep-and-poll loops.
+- **The cap: three rounds of fixes.** One round is a pushed commit that responds to
+  failing checks or comments. After the third round, if anything is still red or new
+  comments keep arriving, stop. Report what is still open and what you tried. Stop early,
+  without spending a round, when a failure isn't caused by the PR: a runner or GitHub
+  outage, a flaky test that fails the same way on `main`, or a reviewer that needs a
+  human to re-request it. Say which one it was.
+- **Merging stays with the human** (Merge Gate), even when everything is green.
+
 ---
 
 ## Development Standards
