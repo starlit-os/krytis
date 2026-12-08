@@ -128,6 +128,7 @@ element does, its row's text is a review question.
 | `desktop/luciole.bst` | Luciole, noctalia-dev's native Wayland file manager, shipped next to Nautilus for evaluation (#1649) and on trial as Umbriel's default (#1845). |
 | `config/file-manager-default.bst` | Luciole default trial (#1845): Umbriel's `inode/directory` default and removal of Nautilus's FileManager1 activation file. |
 | `desktop/symbols-nerd-font.bst` | Symbols Nerd Font plus fontconfig fallback rules. |
+| `desktop/noto-sans-symbols2.bst` | Noto Sans Symbols 2 (hinted TTF): Miscellaneous Technical, Geometric Shapes and arrow fallback for terminal UIs (#1950). |
 | `desktop/papirus-icon-theme.bst` | Papirus icon theme. |
 | `desktop/adw-gtk3.bst` | adw-gtk3, a libadwaita-style GTK3 theme. |
 | `config/gtk-settings.bst` | System-wide GTK theme and icon theme settings, plus dconf defaults. |

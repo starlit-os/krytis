@@ -48,6 +48,13 @@
 #       the archive is .tar.xz not .tar.gz. Needed for
 #       lassekongo83/adw-gtk3, whose release CI glues the prefix straight onto
 #       the tag (`adw-gtk3v6.5.tar.xz`, not `adw-gtk3-6.5.tar.gz`).
+#
+#   github-release-family  locator=<owner/repo>  extra=<family>
+#       Monorepo with one release stream per family: tag <family>-v<ver>,
+#       asset <family>-v<ver>.zip. Needed for notofonts/symbols, which tags
+#       NotoSansSymbols2-v* and NotoSansSymbols-v* side by side (#1950).
+#       --tag-prefix keeps the other families' releases out of the choice,
+#       even at the same version number.
 TARGETS=(
     "cage|elements/desktop/cage.bst|github-release|cage-kiosk/cage|cage"
     "greetd|elements/desktop/greetd.bst|github-tag|kennylevinsen/greetd|"
@@ -59,6 +66,7 @@ TARGETS=(
     "buildstream-plugins-community|elements/plugins/buildstream-plugins-community.bst|pypi|buildstream-plugins-community|"
     "zig-0.16|elements/desktop/zig-0.16.bst|zig-series|0.16|"
     "adw-gtk3|elements/desktop/adw-gtk3.bst|github-release-glued|lassekongo83/adw-gtk3|adw-gtk3"
+    "noto-sans-symbols2|elements/desktop/noto-sans-symbols2.bst|github-release-family|notofonts/symbols|NotoSansSymbols2"
 )
 
 set -euo pipefail
@@ -197,6 +205,14 @@ update_one() {
         new="$tag"
         url="https://github.com/${locator}/releases/download/${tag}/${extra}${tag}.tar.xz"
         elem="github_files:${locator}/releases/download/${tag}/${extra}${tag}.tar.xz"
+        ;;
+      github-release-family)
+        cur=$(url_lines "$element" | grep -oP "/${extra}-v\K[0-9][0-9.]*(?=\.zip)" | head -1)
+        local tag; tag=$(scripts/github-release-with-assets.sh --current "$cur" \
+            --tag-prefix "${extra}-v" "$locator" "${extra}-v{ver}.zip")
+        new="${tag#"${extra}"-v}"
+        url="https://github.com/${locator}/releases/download/${tag}/${tag}.zip"
+        elem="github_files:${locator}/releases/download/${tag}/${tag}.zip"
         ;;
       *) echo "ERROR: unknown provider '$provider'" >&2; return 1 ;;
     esac
