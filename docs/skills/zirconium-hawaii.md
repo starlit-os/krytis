@@ -464,3 +464,16 @@ Each body lives in `docs/skills/bst.md`. This list is the record of where they c
   chezmoi completion-dir swap (`e5a5abb`) is the one already recorded above. Nothing new
   was written for either.
 
+## 2026-12-08 pass (`060610d..6dc7190`): where the lessons went
+
+- **A plain `install-commands:` list on a buildsystem kind drops the license harvest**
+  (`e5cf748`). fdsdk appends `%{install-extra}` to the plugin's default list, which a plain
+  list replaces. → `docs/skills/bst.md` § Overriding `install-commands` on a buildsystem
+  element replaces the real install step, which said the opposite until this pass.
+  `core/sudo-rs.bst`, `core/uutils-coreutils.bst` and `desktop/xdg-utils.bst` are affected.
+- **Deferred to #479:** the `go_mod_vendor` `modules.txt` `sed` workaround and
+  `GOFLAGS="${GOFLAGS}"` (`f73df05`, `531aa66`), and gutenprint's build fixes (`7e8848b`)
+  on the printing item.
+- Already handled: the `gbm.gnome.org:11003` CAS entry (`56dc9be`), which krytis dropped
+  on purpose (`project.conf` comment, #942/#954), and the tailscale downgrade for an old
+  fdsdk Go (`c62475e`; krytis's tailscale is prebuilt and fdsdk is 26.08.6).

@@ -2525,7 +2525,9 @@ If noctalia adds cava as a dependency or it is otherwise needed, element notes:
 
 Without gvfs-daemon: non-boot disks absent from Nautilus sidebar, `trash://` broken, network mounts (SMB/NFS/SFTP) unavailable.
 
-`gvfs-daemon.bst` depends on `udisks2` — no separate udisks2 entry needed. Dep surface: samba, libgphoto2, libmtp, avahi, openssh, libbluray, libcdio-paranoia, libimobiledevice, libnfs, gnome-online-accounts, fuse3, polkit.
+`gvfs-daemon.bst` depends on `udisks2` — no separate udisks2 entry needed. Since #1865, `elements/gnome-build-meta.bst` maps `sdk-deps/gvfs.bst` and `core/gvfs-daemon.bst` to `overrides/gvfs.bst` and `overrides/gvfs-daemon.bst`, which build gvfs with `-Dgoa=false` and no OneDrive backend; read the dep surface from those two files.
+
+**Order gvfsd after `gcr-ssh-agent.socket` (latent race, not yet fixed in krytis as of 2026-12-08).** gvfsd is D-Bus activated and can start before `gcr-ssh-agent.socket` has published `SSH_AUTH_SOCK` into the user manager's environment. gvfs 1.62 otherwise asks only `org.gnome.keyring` for the agent, and krytis has no gnome-keyring (oo7 replaced it, see `docs/design/secrets-service.md`), so Nautilus's first sftp mount then runs with no agent; restarting gvfsd fixes it. dakota hit this and ships a user drop-in, `gvfs-daemon.service.d/10-ssh-agent.conf`, with `Wants=gcr-ssh-agent.socket` and `After=gcr-ssh-agent.socket`, the ordering upstream gvfs adopted in its MR 360 (dakota `9d147cd`, projectbluefin/dakota#1969). krytis ships the same pieces (Nautilus, gvfs 1.62 at the same gnome-build-meta pin, gcr-4's socket via `config/ssh-agent-env.bst`) and no such drop-in. On melog on 2026-12-08 gvfsd happened to start 218 ms after the socket, with `SSH_AUTH_SOCK` set, so the race is real but hasn't bitten. Drop the drop-in once gnome-build-meta's gvfs carries MR 360.
 
 Verify on booted image:
 ```bash

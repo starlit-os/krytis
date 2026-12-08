@@ -76,9 +76,15 @@ boot setup** behind a VM test while bootc is asked for a command that does it (#
 ## Known gaps before a port could ship
 
 1. **Kernel: btrfs fs-verity false positives.** Our kernel lacks `254e15591ee4`
-   (#1881). The prototype saw no `FILE CORRUPTED` reports, but a compressed seed with
-   fs-verity is the case the bug hits. Wait for the fix, or ship the seed uncompressed
-   for verity'd files, before relying on it.
+   (#1881). The prototype saw no `FILE CORRUPTED` reports, but that proves little: the
+   bug only shows on 4 KiB reads of uncached data, and the kernel rate-limits the message
+   (`docs/skills/bootc-vm.md` § A clean `FILE CORRUPTED` grep is not a pass). dakota-iso's
+   QEMU check found strict fs-verity failing at every stage of the seed flow (written,
+   seed, sprout, migrated, target alone) on a 7.3.7 kernel without the fix, while every
+   read still returned correct data (`../dakota-iso/docs/btrfs-seed-qualification.md`,
+   2026-12-02). A compressed seed with fs-verity is the case the bug hits. Wait for the
+   fix, or ship the seed uncompressed for verity'd files, before relying on it, and don't
+   turn verity off to pass.
 2. **btrfs-progs 7.3** with Dakota's `--shrink` patch for the seed build. Done in
    #1944: the image's override builds 7.3 with the patch, `check-seed.py` fails again
    on unused space, and the ISO went from 6.8 to 4.65 GB.

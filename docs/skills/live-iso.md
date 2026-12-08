@@ -243,6 +243,22 @@ label instead (CodeQL `py/clear-text-logging-sensitive-data` on #1962). Needs KV
 - **No signed live UKI.** The live entry boots the image's kernel and initramfs unsigned,
   so the ISO boots only with Secure Boot off. #1943. The ESP is close to the 256 MiB El
   Torito cap (kernel + initramfs ≈ 249 MiB, #1823 step 3).
+- **A disc boot may attach the medium twice (not verified on Krytis as of 2026-12-08).**
+  The hybrid GPT is written for 512-byte sectors, so on a 2048-byte optical drive the
+  kernel finds no partitions, and udev's `blkid` builtin pulls in
+  `systemd-loop@<drive>.service` in the initrd, which is how `build.py`'s comment says a
+  disc boot finds its partitions. After switch-root, udev replays the drive's event and
+  can attach a **second** loop device carrying the same filesystems, labels and
+  PARTUUIDs. `root=LABEL=dakota-live`, `live_esp()`'s `/dev/disk/by-partuuid/…` mount and
+  the source list can then resolve to either device, and `release_media()` stops only
+  the unit for the device it was given. Utah's hybrid ISO hit this and lets the unit run
+  only in the initrd, with a `systemd-loop@.service.d/` drop-in holding
+  `ConditionPathExists=|/etc/initrd-release` and
+  `ConditionKernelCommandLine=|!utah.live` (dakota-iso `dd1b2274`,
+  `image-installer/utah/iso/raw/src/usr/lib/systemd/system/systemd-loop@.service.d/50-utah-live.conf`;
+  Krytis's marker would be `dakota.live`). To check: boot the ISO with QEMU
+  `media=cdrom` and run `losetup -l` in the live session. #1945's test should boot the
+  ISO both as a CD-ROM and as a USB disk, as Utah's publish gate does.
 - **No hand-over to account setup.** Dakota's installer calls `HandOver()` once the data is
   moving, which ends the live session so GDM's initial setup creates the account. Krytis
   has no GDM, and the service creates the account itself (§ The installer service), so

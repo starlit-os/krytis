@@ -67,10 +67,13 @@ its end state:
 - `787bf4d` (2026-09-20) put a `patch_queue` back on `gnome-build-meta.bst`, and it now
   holds three patches, including `0002-dnsmasq-install-under-prefix.patch` (`1a1a7f4`) and
   `0003-initramfs-boot-modules.patch` (`bd5d913`).
-- `freedesktop-sdk.bst` carries **two** queues: the `freedesktop-sdk` one that
-  `just patch-sync` rewrites from gnome-build-meta, and a dakota-owned `freedesktop-sdk-dakota`
+- `freedesktop-sdk.bst` carried **two** queues until 2026-12: the `freedesktop-sdk` one that
+  `just patch-sync` rewrote from gnome-build-meta, and a dakota-owned `freedesktop-sdk-dakota`
   queue (ghostscript, ffmpeg, libcupsfilters — `adab815`, `2d69f9e`, `02e801c`), kept apart
-  so the sync cannot overwrite it.
+  so the sync could not overwrite it. dakota `96da237` (gnome-build-meta 51.1-69, 2026-12)
+  dropped the synced queue, `patch-sync` and `patch-drift-check`: gnome-build-meta no
+  longer patches its freedesktop-sdk junction, so only `freedesktop-sdk-dakota` is left
+  (as of 2026-12-08, dakota `097cf10`).
 - dakota's `AGENTS.md:73` now reads "Patch junctions through `patch_queue`; do not edit
   staged junction contents."
 
@@ -93,7 +96,12 @@ When a project junctions both `gnome-build-meta.bst` and `freedesktop-sdk.bst` d
 ```bash
 curl -fsSL "https://gitlab.gnome.org/GNOME/gnome-build-meta/-/raw/<gbm-sha>/elements/freedesktop-sdk.bst" | grep -m1 ref:
 grep -m1 ref: elements/freedesktop-sdk.bst   # must match
+curl -fsSL "https://gitlab.gnome.org/GNOME/gnome-build-meta/-/raw/<gbm-sha>/elements/freedesktop-sdk.bst" | grep -c 'kind: patch'   # must print 0
 ```
+
+The third line checks that gnome-build-meta still builds an unpatched fdsdk. If it ever
+patches its junction, krytis would have to carry the same patches to keep its keys on
+gbm.gnome.org's cache (§ Automating the nested-junction ref-consistency check, step 3).
 
 Krytis DOES junction `gnome-build-meta` today (`elements/gnome-build-meta.bst`, tracking branch `gnome-51`). This check applies now. It was first run on 2026-07-21 against the then-current `gnome-50`/fdsdk-25.08.14 pair and found no drift; the 26.08 bump it flagged as the next thing to re-check landed in #305 (closed). **Re-run on 2026-10-14, it found drift:** krytis pinned `freedesktop-sdk-26.08.2-0-g32c5fea…` while its gbm ref `51.0-10-g1808f094…` expected `freedesktop-sdk-26.08.1-0-gb02b59ff…` (the curl above at that sha). dakota sat on the same gbm ref with 26.08.1, because it derives the pin. **Re-run on 2026-10-31 for the #1211/#1222 bump, it agrees:** gbm `51.1-36-g8a89846…` expects `freedesktop-sdk-26.08.4-0-g114ae909…`, which is what krytis pins. Re-run the two-line comparison before merging any future junction bump — `track-core-junctions` (§ Automating the nested-junction ref-consistency check, below) makes the two refs land together but does not make them agree, and the 2026-10-14 drift is exactly that gap.
 
@@ -213,14 +221,20 @@ workflow-inline `awk`/`BASH_REMATCH`/`sed -i` with Python regexes; the steps are
    — and take the `ref:` of the `url: gitlab:freedesktop-sdk/…` source. Pinning the API
    read to the sha, not to a branch, is the whole point: a branch read reintroduces the
    race.
-3. Rewrite the first `ref:` in the local `elements/freedesktop-sdk.bst` to match, then run
-   `just patch-sync` and `just patch-drift-check`.
+3. Rewrite the first `ref:` in the local `elements/freedesktop-sdk.bst` to match. Until
+   2026-12 this step then ran `just patch-sync` and `just patch-drift-check` to copy
+   gnome-build-meta's own fdsdk patches. Since dakota `96da237` it instead **raises** if
+   the fetched file contains `kind: patch`: gnome-build-meta applies no patches to its
+   fdsdk junction now, and if it starts to, dakota has to apply the same ones or its keys
+   stop matching gbm.gnome.org's cache. krytis's manual check (the entry above) should
+   look for the same thing: add `| grep -c 'kind: patch'` against that curl, expecting
+   `0`, because krytis carries no fdsdk patches either.
 
 Any extraction that comes back empty raises (`ValueError`), never a skip — a silent no-op
 here leaves exactly the drift the job exists to prevent, and looks like a clean run. One
 detail worth copying on its own: the commit step `git add`s first and then tests
 `git diff --cached --quiet` (dakota `track-bst-sources.yml:218-220`), because a derived
-sync can *remove* files (dakota also syncs its `freedesktop-sdk` patch directory) and a
+sync can *remove* files (dakota synced its `freedesktop-sdk` patch directory until `96da237`) and a
 worktree-only `git diff --quiet` reports "no changes" for a pure deletion. Krytis's gate is
 the worktree-only form (`.github/workflows/track-bst-sources.yml:1184`); harmless while the
 job only rewrites two `ref:` lines, wrong the moment it starts syncing a directory.
@@ -478,6 +492,20 @@ after it. Krytis had the same exposure and took the same fix in #1620, proven by
 passwd-keyring-test`. Full mechanism, and why
 krytis shouldn't copy dakota's `use_authtok`, in `docs/skills/pam.md` § #782 — pam_oo7's auth phase was still unreachable on homed success, even password-only
 (its closing "Scope note").
+
+### Mined 2026-12-08: gvfs ordering, firmware compression, `nullok_secure`
+
+*Source: dakota `bf27177..097cf10`.* Three dakota fixes whose lessons live in the krytis
+file that owns the subsystem:
+
+- **gvfsd must start after `gcr-ssh-agent.socket`** (`9d147cd`), or Nautilus's first sftp
+  mount has no SSH agent. → `docs/skills/desktop.md` § gvfs / Volume Monitor.
+- **fdsdk's `linux-firmware` compresses at zstd level 3; `ZSTD_CLEVEL=19` saves ~100 MB**
+  (`cb75367`). → `docs/skills/bst.md` § Firmware Elements. The same commit's module
+  re-signing and debug-`vmlinux` halves don't apply: krytis's CachyOS kernel is prebuilt,
+  its modules aren't re-signed, and the image has no `vmlinux` or `System.map`.
+- **`nullok_secure` is plain `nullok` on upstream Linux-PAM** (`f95532b`). →
+  `docs/skills/pam.md` § `nullok_secure` is plain `nullok` on fdsdk's Linux-PAM.
 
 ### Every network source needs an updater, a derived pin or a written pin reason
 

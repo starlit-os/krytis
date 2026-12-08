@@ -502,3 +502,19 @@ a reviewable PR.
   `gh api -G` (krytis has no such call), image-ref dispatch restrictions (krytis's
   `build-iso.yml` has no free-form image input), Prow, OWNERS and merge-queue CI.
 
+### 2026-12-08 pass (`863586a..047e769`): where the lessons went
+
+- **A clean `FILE CORRUPTED` grep doesn't prove the btrfs fs-verity bug is absent**
+  (`271902c5`, `4f2d511b`, `../dakota-iso/docs/btrfs-seed-qualification.md`). → `docs/skills/bootc-vm.md`
+  § A clean `FILE CORRUPTED` grep is not a pass, and `docs/design/live-installer.md` gap 1.
+- **A disc boot can attach the hybrid ISO twice** (`dd1b2274`, Utah's
+  `systemd-loop@.service.d/50-utah-live.conf`). → `docs/skills/live-iso.md` § Known limits.
+- **Promoted from #479:** tests that run the real scripts against stubs (`bc38521`,
+  `32ba49d`, `786b574`). → `docs/skills/mise.md` § Testing a script by running it against
+  stubs.
+- **Deferred to #479:** PCR 7 sealed in the live session needs the same shim chain as the
+  installed boot (`8e6a9d88`, `dd1b2274`), the live-only PAM `nullok` override
+  (`40fafc2f`), and cosign v3 ISO checksum signing (`d41e0082`, `ad361523`, `99365841`).
+- Not taken: `fbx64.efi` beside shim makes shim run its fallback (`8e6a9d88`); krytis's
+  `build.py` never copies it. The Utah installer medium, and the fisherman CI internals
+  #1947 retires.

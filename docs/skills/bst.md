@@ -59,7 +59,7 @@ only through the junction prefix.
 | `%{indep-libdir}` | `/usr/lib` | Use for systemd units, presets, sysusers, tmpfiles |
 | `%{datadir}` | `/usr/share` | |
 | `%{sysconfdir}` | `/etc` | Avoid — prefer `/usr/lib` paths for image content |
-| `%{install-extra}` | the license-file harvester from freedesktop-sdk's own `include/install-extra.yml` (that file lives in the junction, not in this repo), **not** a re-invocation of the plugin's real install step | For `cmake`/`autotools`/`make`/`makemaker`/`meson`/`pyproject`, fdsdk auto-appends it project-wide after whatever `install-commands` an element defines — don't add it yourself for those kinds. `kind: manual` is the one case that needs it written explicitly (absent from that auto-append list). See § Overriding `install-commands` on a buildsystem element below |
+| `%{install-extra}` | the license-file harvester from freedesktop-sdk's own `include/install-extra.yml` (that file lives in the junction, not in this repo), **not** a re-invocation of the plugin's real install step | For `cmake`/`autotools`/`make`/`makemaker`/`meson`/`pyproject`, fdsdk appends it to the plugin's default `install-commands`, so elements that keep the default or extend it with `(>):` get it for free. A plain `install-commands:` list replaces that default and the harvest with it: end such a list with `%{install-extra}`. `kind: manual` always needs it written explicitly (absent from that append list). See § Overriding `install-commands` on a buildsystem element below |
 | `%{go-arch}` | `amd64`/`arm64` | Defined in project.conf per-arch |
 | `%{arch}` | `x86_64`/`aarch64` | Raw architecture name |
 
@@ -228,11 +228,11 @@ and `install-commands` "succeeded" while silently producing a near-empty artifac
 `include/install-extra.yml` (a junction-side file, not one of ours),
 not a re-invocation of a buildsystem plugin's real install step. For `cmake`,
 `autotools`, `make`, `makemaker`, `meson`, and `pyproject`, fdsdk's project-wide
-`elements: <kind>: config: install-commands: (>): ["%{install-extra}"]` override
-auto-appends it *after* whatever `install-commands` list an element ends up with —
-every plain element of these kinds gets it for free without ever writing
-`%{install-extra}` itself (check `desktop/nlohmann-json.bst`, `desktop/spdlog.bst`:
-neither has a `config:` block, neither mentions it).
+`elements: <kind>: config: install-commands: (>): ["%{install-extra}"]` block
+appends it to the plugin's **default** list, so an element that keeps that default,
+or extends it with `(>):`, gets the harvest without writing `%{install-extra}` itself
+(check `desktop/nlohmann-json.bst`, `desktop/spdlog.bst`: neither has a `config:`
+block, neither mentions it).
 
 Overriding `config: install-commands:` on one of these kinds **replaces** the
 plugin's own default entirely — for `cmake` that default is the `%{make-install}`
@@ -255,11 +255,34 @@ config:
     %{make-install}
   - |
     sed -i '...' "%{install-root}%{indep-libdir}/systemd/system/foo.service"
+  - "%{install-extra}"
 ```
 
-Do not also add `%{install-extra}` to this list — fdsdk appends it project-wide
-regardless, and re-adding it just re-runs the (idempotent, harmless, but confusing)
-license harvest a second time.
+**A plain list also drops the license harvest**, so end it with `%{install-extra}`
+as above. fdsdk's append lands on the default list, and a plain `install-commands:`
+list replaces that already-combined list, harvest included. No warning, no failure:
+the artifact just has no `/usr/share/licenses/krytis/<name>/`. Check with
+`mise run bst show --deps none --format '%{config}' <element>` and look for the
+`COPYING*`/`LICEN*` loop at the end of `install-commands`. zirconium-hawaii fixed the
+same bug across its elements in `e5cf748` (2026-11), and this section said the
+opposite until the 2026-12-08 upstream-lessons pass.
+
+When the custom commands only post-process what the real install step wrote, prefer
+`(>):`, which keeps the default install and the harvest and runs your commands after
+both:
+
+```yaml
+config:
+  install-commands:
+    (>):
+    - sed -i '...' "%{install-root}%{indep-libdir}/systemd/system/foo.service"
+```
+
+As of 2026-12-08, `core/sudo-rs.bst`, `core/uutils-coreutils.bst` (both `make`) and
+`desktop/xdg-utils.bst` (`autotools`) use a plain list without `%{install-extra}`
+and ship no license files. Found with
+`grep -rl '^  install-commands:$' elements`, keeping buildsystem kinds whose next line
+isn't `(>):` and that lack `install-extra`.
 
 
 ## `kind: manual` sandbox commands need `runtime-gnu.bst`, not bare `runtime-minimal.bst`
@@ -328,13 +351,13 @@ closure without gzip feeds `cracklib-packer` nothing, and it **writes no files a
 - `cracklib-check` prints `error loading dictionary` and **exits 0**, so it cannot be
   used as an assertion.
 
-The shipped image is correct only because its full closure happens to stage gzip.
+Before fdsdk 26.08.5, the shipped image was correct only because its full closure happened to stage gzip.
 `mise run cracklib-dict-check` (the last step of `mise run build`, so `publish.yml`
 runs it too) turns that into an assertion. It runs `pwscore` inside the image, which
 goes through libpwquality and `pwquality.conf`'s `dictpath` the way PAM does, and it
 passes only when a 14-letter dictionary word is rejected *as a dictionary word*.
 
-**The real fix is upstream, one line.** Add `bootstrap/gzip.bst` to `cracklib.bst`'s
+**The real fix was upstream, one line:** add `bootstrap/gzip.bst` to `cracklib.bst`'s
 `runtime-depends:`, next to the existing `bootstrap/grep.bst # needed for
 create-cracklib-dict`. The gap dates from fdsdk !14813, which swapped `bootstrap-import.bst`
 for `runtime-minimal.bst` and re-added grep but not gzip. krytis carries no
@@ -342,8 +365,10 @@ override for it: overriding `components/cracklib.bst` means mirroring an fdsdk e
 which then needs its own drift check (see `mise run gnome-disk-utility-check`), and the
 gate already stops a regression from shipping. Reported upstream as
 [freedesktop-sdk#2097](https://gitlab.com/freedesktop-sdk/freedesktop-sdk/-/work_items/2097)
-(open, no MR, as of 2026-11-02). #1041 tracks it. After a junction bump, check whether
-`cracklib.bst` gained the dependency and close #1041 if so.
+(closed 2026-11-23). Fixed in fdsdk 26.08.5, whose `components/cracklib.bst` lists
+`components/gzip.bst` in `runtime-depends`; krytis got it with the 26.08.5 bump (#1819),
+which closed #1041 on 2026-12-01. `cracklib-dict-check` stays in `mise run build` as a
+guard.
 
 **Inventory of the rest** (2026-09-30, fdsdk 26.08.2). Dump `%{public}` for the whole
 graph with `mise run bst show --deps all --format $'@@ELEM %{name}\n%{public}'
@@ -1726,7 +1751,8 @@ Three things to know before using it:
 - Build-depend on `components/go.bst` and `components/git.bst`.
 - **It doesn't work for every module.** zirconium had it fail at fetch for chezmoi and
   write a malformed `vendor/modules.txt` for dux-shell, and kept those on their old
-  sources.
+  sources at first. zirconium-hawaii `f73df05` later moved dux-shell over with a one-line
+  `sed` workaround (deferred on #479 until krytis builds a Go program from source).
 
 Krytis's Go programs are prebuilt release tarballs with bespoke updaters:
 `elements/core/gum.bst` (`gum-update`) and `elements/core/tailscale.bst`
@@ -4456,7 +4482,9 @@ d /var/lib/greetd 0750 greeter greeter -
 
 ## Firmware Elements
 
-`freedesktop-sdk.bst:components/linux-firmware.bst` exists and is directly usable as a junction dep. It sources `linux-firmware.git` from kernel.org, installs the full firmware tree xz-compressed and deduped to `/usr/lib/firmware`, and runs `make install-xz dedup`. No subsetting — ships everything.
+`freedesktop-sdk.bst:components/linux-firmware.bst` exists and is directly usable as a junction dep. It sources `linux-firmware.git` from kernel.org, installs the full firmware tree zstd-compressed and deduped to `/usr/lib/firmware`, and runs `make install-zst dedup` (fdsdk 26.08.6). No subsetting — ships everything.
+
+**It compresses at zstd's default level 3.** linux-firmware's `copy-firmware.sh` (upstream linux-firmware.git, run by `install-zst`) calls `zstd` with no level. squashfs, composefs and zstd OCI layers can't recompress already-compressed files, so every image, ISO and update download pays for level 3. zstd reads its default level from `ZSTD_CLEVEL`, so `make-install: ZSTD_CLEVEL=19 make -j1 …` is the whole fix. Level 19 still writes one frame per file with the content size in the header and at most an 8 MiB window, which the kernel's single-shot firmware decompressor (`fw_decompress_zstd` in `drivers/base/firmware_loader/main.c`) needs; do **not** add `--ultra` or `--long`, which raise the window past that. dakota measured about −102 MB of `/usr/lib/firmware` and carries it as a patch on its fdsdk junction (dakota `cb75367`, `../dakota/patches/freedesktop-sdk-dakota/0004-linux-firmware-compress-at-zstd-19.patch`, refreshed for 26.08.6 in `5d9d7ff`; its `Exit:` line says to drop it once fdsdk compresses at 19 itself). krytis doesn't do this yet as of 2026-12-08: it would be an `overrides/` mirror of the element, like `overrides/plymouth.bst`, or a junction patch. The image has 7,144 `.zst` firmware files (`files/fakecap-manifest.tsv`).
 
 **This is not visible in the fdsdk GitLab web search** (indexing gap). Confirm presence by checking the staged junction cache: `.bst/staged-junctions/freedesktop-sdk.bst/*/elements/components/linux-firmware.bst`.
 

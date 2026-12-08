@@ -499,7 +499,9 @@ fixed at seal time anyway. What was measured on 2026-11-21 (bootc 1.17.4, system
   already compresses it.
 - **fs-verity is unaffected.** `fsverity measure` on an object gave the same digest before
   and after recompression, and the recompressed disk passed `boot-test` with no
-  `FILE CORRUPTED` lines (§ A switch-root timeout can be Btrfs data corruption).
+  `FILE CORRUPTED` lines (§ A switch-root timeout can be Btrfs data corruption). The
+  zero-line grep is weak evidence on a kernel without `254e15591ee4`: see § A clean
+  `FILE CORRUPTED` grep is not a pass.
 - **Only new writes compress.** Neither the pinned bootc-installer nor `bootc install
   to-disk` mounts the target with `compress`, so the install payload goes down
   uncompressed. Existing machines get the karg on their next update (kargs.d is applied at
@@ -617,6 +619,39 @@ host `journalctl -k` for the install had none. The boot reached SSH. The run fai
 unrelated reason, #1595, which also failed the ext4 run on the same image. So don't assume
 these errors are what failed a `boot-test`: an ext4 run with zero `FILE CORRUPTED` lines
 that still fails points to something else.
+
+### A clean `FILE CORRUPTED` grep is not a pass
+
+*Source: dakota-iso `271902c5`, `4f2d511b` and `../dakota-iso/docs/btrfs-seed-qualification.md`
+§ Lessons, mined 2026-12-08.*
+
+The intermittent corruption above, and melog's own reports in #1881, match the btrfs
+fs-verity read-path bug that Linux `254e15591ee4` fixes (first in v7.4-rc2). Zero
+`FILE CORRUPTED` lines after a run do **not** show the bug is absent:
+
+- **Read size decides whether it shows.** On an unfixed 7.3.7 kernel, `cat` and
+  `dd bs=1M` logged nothing on a file where `dd bs=4k` and `sha256sum` logged ten.
+  Cached pages are never re-verified either, so drop caches first.
+- **The message is rate-limited**: 10 per 5 s, then `fsverity_msg: N callbacks
+  suppressed`. A read right after another burst can log nothing. Wait about 6 s before
+  counting, and treat every count as a lower bound.
+
+A check that means something drops caches, reads every verity'd file in 4 KiB blocks,
+waits, then counts. On an installed system, as root:
+
+```bash
+echo 3 > /proc/sys/vm/drop_caches
+find /sysroot/composefs/objects -type f -exec dd of=/dev/null bs=4k status=none if={} \;
+sleep 6; journalctl -k --since '-2min' | grep -c 'FILE CORRUPTED'   # must print 0
+bootc internals fsck                                               # must be clean
+```
+
+`../dakota-iso/scripts/btrfs-verity-probe.sh` (with its `fsverity.py`, for images
+without an `fsverity` binary) does the write-and-read half inside any booted guest, and
+`../dakota-iso/scripts/btrfs-seed-verity-check.sh` runs the whole seed/sprout/migrate sequence. Its
+QEMU wrapper boots the image's kernel with the root over virtio-9p and no initrd, which
+needs 9p and virtio built into the kernel; check that before assuming it works with
+krytis's CachyOS kernel. Never turn verity off to make a check pass.
 
 ### Reading a stalled guest without root
 
