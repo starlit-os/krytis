@@ -1637,6 +1637,18 @@ the first `sbverify` passed, the second failed the build).
   --attach` (publish.yml, after cosign signs the sealed digest, before `:sealed` moves)
   attaches `krytis-live.efi` as an OCI referrer of type
   `application/vnd.starlit.krytis.live-uki.v1`, so `build-iso` never needs the db key.
+- **The db key never goes into the payload image's container (#1998).** Until #1998,
+  `seal-live-uki` ran `ukify --secureboot-private-key` inside the image it was signing
+  for, with the boot-keys directory mounted, so a compromised build input could read the
+  production key at publish. Now the image only hands over files (`podman cp` of the
+  sealed UKI, `vmlinuz`, `os-release`; the kernel version is the sealed UKI's `.uname`)
+  and runs two keyless steps: `live/Containerfile`'s dracut stage and
+  `live-uki-id.py compute`/`check` over its module tree. `ukify`, the EFI stub,
+  `systemd-sbsign`, `sbverify` and `sbat-check.py` run in `bst shell iso/tools.bst`,
+  the same split as `seal-seed-live-uki` (#1997). The key copy lives in a 0700
+  `mktemp` under the checkout's `output/` (container-mode `bst shell` only mounts the
+  checkout) and is deleted right after signing. Any new task that signs with the db
+  key follows this pattern: never `podman run <image-being-signed>` with a key mounted.
 - **A PE section name is at most 8 bytes.** `.krytisid` (9) can't exist; the identity
   section is `.krytis`. Check any new `ukify --section` name's length.
 - **Identify the payload by its config digest, not its manifest digest.** The image ID
