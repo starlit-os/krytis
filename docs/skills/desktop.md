@@ -2132,7 +2132,7 @@ coming from the lower file. Two traps:
 |---|---|
 | `/usr/share/…/umbriel-portals.conf` | `desktop/xdg-desktop-portal-umbriel.bst` (umbriel upstream) |
 | `/etc/xdg/xdg-desktop-portal/umbriel-portals.conf` | `config/xdg-desktop-portal-routing.bst` (krytis, from `files/xdg-desktop-portal/`) |
-| `portals/gnome.portal`, `portals/gtk.portal` | gnome-build-meta core-deps (xdg-desktop-portal-gnome / -gtk); nothing routes to `gtk` since #1889 |
+| `portals/gnome.portal` | gnome-build-meta core-deps (xdg-desktop-portal-gnome). xdg-desktop-portal-gtk and its `gtk.portal` left the image in #1889 |
 | `portals/gtk4.portal` | `desktop/xdg-desktop-portal-gtk4.bst`, krytis-written: four interfaces, not upstream's file (§ A feature-limited backend needs its own `.portal`) |
 | `portals/umbriel.portal` | `desktop/xdg-desktop-portal-umbriel.bst` |
 | `portals/oo7-portal.portal` | `desktop/oo7.bst` (oo7's `portal/` sub-project) |
@@ -2247,8 +2247,8 @@ interface it can serve — that line *is* the routing decision. An interface wit
 logs `Found '<x>' in configuration for …` but no `Using` line. Backends fail to activate in
 the container, and that is harmless for routing, but it is not free. xdp registers the
 portals one by one, and each registration activates its backend *synchronously* before the
-next `Using` line is written. Every xdg-desktop-portal-gtk activation spawns a process that
-dies with `cannot open display`. On an idle host the whole run takes ~1 s. With a build and
+next `Using` line is written. Each activation of a GTK backend such as xdp-gnome spawns a
+process that dies with `cannot open display`. On an idle host the whole run takes ~1 s. With a build and
 a QEMU guest running, it once took more than 4 s.
 
 **End the probe on xdp's bus name, not on a clock.** xdp registers every portal in its
