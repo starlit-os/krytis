@@ -958,6 +958,22 @@ mise run bst -- artifact checkout desktop/<name>.bst --directory "$OUTDIR"
 rm -rf "$OUTDIR"   # clean up when done
 ```
 
+**To list or attribute one element's own files, pass `--deps none`.** `bst artifact checkout`
+defaults to `--deps run`, so without it the checkout also holds the element's whole runtime
+closure (CA bundles, pcsc config and so on). Feeding that to `files/fakecap-manifest.tsv`
+would credit other elements' files to yours.
+
+**Don't pipe `mise run bst -- artifact checkout --tar -`.** The wrapper prints status lines on
+stdout before BuildStream starts (`==> Updated include/image-version.yml …`, `No schema files
+found: doing nothing.`), so the stream isn't a valid tar and `tar -t` stops with "This does
+not look like a tar archive". Write the tar to a file name relative to the worktree, then move
+it out (#1083):
+
+```bash
+mise run bst -- artifact checkout --deps none --tar lpac.tar desktop/lpac.bst >/dev/null
+mv lpac.tar "$OUTDIR/" && tar -tvf "$OUTDIR/lpac.tar" | grep -v '^d'
+```
+
 ## `install -Dm###` modes are clamped to 644/755
 
 BuildStream's artifact storage only tracks two regular-file modes, like a git tree object: executable (755) or not (644). `install -Dm440`, `-Dm600`, etc. in `install-commands` are accepted without error but silently clamped to `0644` by the time the file lands in the artifact/image — there's no error or warning at build time. Verify actual perms with `bst artifact checkout --tar <element> --tar out.tar && tar tvf out.tar`; a plain `bst artifact checkout --directory` may also normalize/mangle modes on non-root checkout, so prefer `--tar` when checking this specifically.
