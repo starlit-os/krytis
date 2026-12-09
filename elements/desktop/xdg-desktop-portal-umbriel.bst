@@ -3,7 +3,9 @@
 # upstream team. GlobalShortcuts talks to the compositor over the private
 # umbriel-global-shortcuts-v1 protocol, so this pin and desktop/umbriel.bst's
 # must both include it (krytis#1055; docs/skills/desktop.md § xdg-desktop-portal
-# routing). Net-new packaging surface (#774/#775): no existing element
+# routing). Both pins are now releases; a portal release that needs a newer
+# compositor protocol than the pinned umbriel release has to wait for it (or
+# the reverse). Net-new packaging surface (#774/#775): no existing element
 # anywhere provided this.
 #
 # Ships two binaries (both meson `install_dir: libexecdir`):
@@ -45,11 +47,10 @@
 # nlohmann-json: krytis-vendored element, not freedesktop-sdk's own (dropped
 # in fdsdk 26.08) -- see desktop/nlohmann-json.bst.
 #
-# Update-path gate: upstream noctalia-dev/xdg-desktop-portal-umbriel has no
-# tags/releases yet (checked as of 2026-09; independently from
-# noctalia-dev/umbriel -- a separate, younger repo). Uses kind: git_repo,
-# track: refs/heads/main, same as desktop/umbriel.bst and desktop/stb.bst.
-# Revisit to `track: v*` once upstream cuts a first tagged release.
+# Update-path gate: upstream noctalia-dev/xdg-desktop-portal-umbriel tags
+# releases v* separately from noctalia-dev/umbriel (first: v1.0.0,
+# 2026-12-08). kind: git_repo, track: v*, the same as desktop/umbriel.bst.
+# It tracked refs/heads/main from #775 until #1980.
 kind: meson
 
 build-depends:
@@ -93,5 +94,9 @@ variables:
 sources:
 - kind: git_repo
   url: github:noctalia-dev/xdg-desktop-portal-umbriel.git
-  track: refs/heads/main
-  ref: 62bb04560bd8a073049259c130533ac8d3126607
+  track: v*
+  exclude:
+  - '*rc*'
+  - '*alpha*'
+  - '*beta*'
+  ref: v1.0.0-0-g605ae52badf5895c9c7d9fc577fb152f2aed5896

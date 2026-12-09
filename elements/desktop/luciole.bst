@@ -3,9 +3,9 @@
 # Qt/GTK). Shipped next to Nautilus for evaluation (#1649), and on trial as
 # Umbriel's default file manager (#1845, config/file-manager-default.bst).
 #
-# Update-path gate: upstream noctalia-dev/luciole has no tags or releases
-# (checked 2026-11-17). kind: git_repo, track: refs/heads/main, same as
-# desktop/umbriel.bst. Move to `track: v*` once upstream tags a release.
+# Update-path gate: upstream noctalia-dev/luciole tags releases v* (v1.0.0
+# 2026-12-03, v1.1.0 2026-12-08). kind: git_repo, track: v*, the same as
+# desktop/umbriel.bst. It tracked refs/heads/main from #1649 until #1980.
 #
 # egl/glesv2: lib/meson.build looks for `egl`, then `wayland-egl`, then
 # `epoxy`, and for `glesv2`, then `epoxy`. That chain only satisfies
@@ -102,5 +102,9 @@ variables:
 sources:
 - kind: git_repo
   url: github:noctalia-dev/luciole.git
-  track: refs/heads/main
-  ref: v1.0.0-42-gae974b98f667d22dfe687f9f1e1eebd67d90e3a6
+  track: v*
+  exclude:
+  - '*rc*'
+  - '*alpha*'
+  - '*beta*'
+  ref: v1.1.0-0-gcee9d89f85be28be2a7439f300edaccf13da9454

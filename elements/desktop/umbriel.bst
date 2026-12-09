@@ -81,10 +81,10 @@
 # (fdsdk has 1.13.2 / 1.32.0) and added xcb-shape / xcb-randr, which come
 # from components/xorg-lib-xcb.bst through desktop/wlroots.bst.
 #
-# Update-path gate: upstream noctalia-dev/umbriel has no tags/releases yet
-# (checked as of 2026-09; see #774/#775). Uses kind: git_repo,
-# track: refs/heads/main -- same branch-tracking pattern as desktop/stb.bst.
-# Revisit to `track: v*` once upstream cuts a first tagged release.
+# Update-path gate: upstream noctalia-dev/umbriel tags releases v* (first:
+# v1.0.0, 2026-12-08). kind: git_repo, track: v* with the standard
+# pre-release excludes, the same as desktop/noctalia.bst; the ref: below is
+# the pinned release. It tracked refs/heads/main from #775 until #1980.
 kind: meson
 
 build-depends:
@@ -127,5 +127,9 @@ variables:
 sources:
 - kind: git_repo
   url: github:noctalia-dev/umbriel.git
-  track: refs/heads/main
-  ref: 1ddd3095712ef5e4c235d2cb08304e06e6363dc1
+  track: v*
+  exclude:
+  - '*rc*'
+  - '*alpha*'
+  - '*beta*'
+  ref: v1.0.0-0-g7bf60c5823f2bde80ea5878352dd399c1addbd62
