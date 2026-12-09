@@ -178,6 +178,13 @@ element does, its row's text is a review question.
 | `core/linux-cachyos.bst` | The kernel, taken from the CachyOS x86_64_v3 package. |
 | `core/initramfs.bst` | dracut initramfs built from the base-system and bootc stacks, the kernel and the plymouth theme. |
 
+#### `oci/krytis/filesystem.bst`
+
+| Element | What it adds |
+|---|---|
+| `dev/libdbus-devel.bst` | libdbus's devel split only (headers, `dbus-arch-deps.h`, `dbus-1.pc`, the `libdbus-1.so` symlink), for local builds of `libdbus-sys` (#1833). A filter of fdsdk's `libdbus.bst`. |
+| `dev/systemd-libs-devel.bst` | systemd-libs' devel split only (the sd-* and `libudev.h` headers, `libsystemd.pc`, `libudev.pc`, the `libsystemd.so` and `libudev.so` symlinks): `dbus-1.pc`'s `Requires.private` names `libsystemd`, and pkgconf fails `dbus-1` without it (#1833). A filter of fdsdk's `systemd-libs.bst`. |
+
 #### `oci/os-release.bst`
 
 | Element | What it adds |

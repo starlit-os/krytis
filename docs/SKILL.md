@@ -13,6 +13,7 @@ Agent entry point. Load only the skill for your current task — do not load eve
 | Recover from builds that all die in `Query cache` with a casd `FetchTree`/`FindMissingBlobs` error, after the disk under `~/.cache/buildstream` crashed (`mise run bst-cache-repair`) | [`docs/skills/bst.md`](skills/bst.md) § Repairing the local cache after the filesystem under it crashed |
 | Write or debug an element's `integration-commands`, or a `mise run cracklib-dict-check` failure | [`docs/skills/bst.md`](skills/bst.md) § An integration command's tools are not implied by the element that ships it |
 | Understand the OCI assembly pipeline | [`docs/skills/bst.md`](skills/bst.md) § OCI Assembly Pipeline |
+| Ship headers or `.pc` files on the host for local native builds (a devel exception such as libdbus for `libdbus-sys`), or check them (`mise run devel-exceptions-check`) | [`docs/skills/bst.md`](skills/bst.md) § Shipping one element's devel split |
 | Package a Rust project | [`docs/skills/bst.md`](skills/bst.md) § Rust / Cargo Projects |
 | Package a Zig project, or regenerate a `build.zig.zon` dep list | [`docs/skills/bst.md`](skills/bst.md) § Zig Projects |
 | Package a Python project (`kind: pyproject`), including a C extension | [`docs/skills/bst.md`](skills/bst.md) § Python Projects (`kind: pyproject`) |

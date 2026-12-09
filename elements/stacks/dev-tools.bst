@@ -34,3 +34,12 @@ depends:
   - dev/qemu.bst
   - dev/ovmf.bst
   - dev/virt-firmware.bst
+
+  # ── Local native builds (#1833) ────────────────────────────────────────
+  # pkgconf, as pkg-config: `*-sys` crates (libdbus-sys) and Meson/CMake
+  # probes look headers and libraries up through it. Only its runtime split
+  # (the binaries and libpkgconf.so.8) ships; runtime.bst drops its devel.
+  # The headers it finds come in through oci/krytis/filesystem.bst: gcc's
+  # closure and dev/libdbus-devel.bst. See docs/skills/bst.md § Shipping one
+  # element's devel split.
+  - freedesktop-sdk.bst:components/pkg-config.bst

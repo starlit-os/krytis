@@ -748,7 +748,9 @@ oci/krytis/manifest.bst     kind: collect_manifest  build-depends: stack.bst
 
 oci/krytis/filesystem.bst   kind: compose           build-depends: manifest.bst,
   └── exclude: debug, extra, static-blocklist        runtime.bst,
-                                                     freedesktop-sdk.bst:components/gcc.bst
+                                                     freedesktop-sdk.bst:components/gcc.bst,
+                                                     dev/libdbus-devel.bst,
+                                                     dev/systemd-libs-devel.bst
 
 oci/krytis/init-scripts.bst kind: collect_initial_scripts
   └── build-depends: oci/krytis/stack.bst; writes /initial_scripts
@@ -769,6 +771,65 @@ and a mirror only to drop files means rebuilding its reverse dependencies. Use p
 `rm`/`rm -r` without `-f`, so the build fails once upstream stops shipping the files and
 the command can go. When the files could reappear under another prefix, also fail the
 build on a `find` for them, as the installed-tests command does.
+
+### Shipping one element's devel split
+
+`runtime.bst`'s `exclude: [devel, …]` applies to every element at once, so it can't let
+one element's headers through. The image already has a second path:
+`oci/krytis/filesystem.bst` composes `runtime.bst` plus extra build-dependencies, and
+excludes only `debug`, `extra` and `static-blocklist`. Anything listed there ships with
+its devel split. The current exceptions, and nothing else (`filesystem.bst`'s
+`build-depends`):
+
+- `freedesktop-sdk.bst:components/gcc.bst` and its whole runtime closure. This is why the
+  host has `gcc`, `/usr/include` (glibc, zlib, zstd, libelf, …), their `.pc` files and
+  `libc.a`/`libstdc++.a`.
+- `dev/libdbus-devel.bst` (#1833): libdbus's headers, `dbus-arch-deps.h`, `dbus-1.pc`
+  and the `libdbus-1.so` symlink, for `cargo build` of `libdbus-sys` (Axel).
+- `dev/systemd-libs-devel.bst` (#1833): systemd-libs' devel split (the sd-* and
+  `libudev.h` headers, `libsystemd.pc`, `libudev.pc` and the two `.so` symlinks). Without
+  `libsystemd.pc`, `dbus-1` doesn't resolve (see below).
+
+To add one, write a `kind: filter` over the junction element with `include: [devel]`,
+`include-orphans: false` and **no `runtime-depends`**, and list it in `filesystem.bst`.
+Listing the junction element itself, the way gcc is listed, also ships the devel split of
+its whole runtime closure: about 0.9 MiB for libdbus, against 0.13 MiB for the filter.
+Check two things before building:
+- **The graph:** `mise run bst show --deps run <filter>` lists only the filter itself.
+- **The planned contents:** match `mise run bst artifact list-contents <element>` against
+  the `devel:` rules that `mise run bst show --deps none --format '%{public}' <element>`
+  prints. libdbus's rules put `dbus-arch-deps.h` under `%{libdir}/dbus-1.0/include` and
+  the `.so` linker symlink in devel. A missing `dbus-arch-deps.h` breaks
+  `pkg-config --cflags dbus-1` users at compile time.
+
+**Follow the `.pc` file's `Requires` and `Requires.private` chain.** pkgconf checks that
+every `Requires.private` package exists even for a plain `--cflags`/`--libs`, without
+`--static`, and that is what the pkg-config crate runs. fdsdk's `dbus-1.pc` has
+`Requires.private: libsystemd >= 209`. With only libdbus's devel split, the first
+`devel-exceptions-check` on the built image (from `c7cc941c`, #1833) failed with `Package
+'libsystemd', required by 'dbus-1', not found`, even though every dbus file was present.
+Ship the required package's whole devel split with a second filter, as
+`dev/systemd-libs-devel.bst` does (23 files, about 0.3 MiB), not its `.pc` file alone. A
+filter can't pick single files anyway, and a lone `.pc` whose headers and linker symlink
+are missing makes `pkg-config --exists` succeed for a package nothing can build against:
+configure-time probes then enable the feature and fail at compile or link time instead of
+falling back (owner decision on #2008). `libsystemd.pc` and `libudev.pc` have no
+`Requires`, so the chain ends there. Before building a new exception, read the
+`.pc` file's `Requires*` lines in the artifact
+(`mise run bst artifact checkout --directory <dir> <element>`).
+
+The filter's source is the junction element, so it follows the freedesktop-sdk pin.
+`update-path-check` needs no entry for it, and no updater is needed. It does need its
+`docs/design/image-inventory.md` row, under `oci/krytis/filesystem.bst`. After a build,
+`mise run devel-exceptions-check --image <tag>` must pass. It checks the files, runs
+`pkg-config` and compiles, links and runs probes against `dbus-1` and `libsystemd`.
+
+A **tool** whose binary is in its element's runtime split, such as pkgconf
+(`components/pkg-config.bst`), belongs in a stack (`stacks/dev-tools.bst`), not in
+`filesystem.bst`. The stack is what `oci/krytis/manifest.bst` collects, so the tool then
+appears in the in-image `/usr/manifest.json`.
+
+The bar for a new exception is a host-side workflow that fails without it.
 
 ### `collect_initial_scripts` must build-depend on the element the image composes from
 
@@ -914,7 +975,13 @@ config:
     - static-blocklist
 ```
 
-The `exclude:` list strips developer splits. `gcc.bst` provides devel files the compose needs and is a `build-depends` (not `depends`) since it's not shipped in the runtime image.
+The `exclude:` list here keeps `devel`, which `runtime.bst` strips. So `gcc.bst`, its
+runtime closure's devel files and `dev/libdbus-devel.bst` **do ship in the image**
+(`/usr/bin/gcc`, `/usr/include`). They are `build-depends` of this compose, not part of
+`stack.bst`. That keeps them out of `runtime.bst`'s output and out of the in-image
+`/usr/manifest.json`, which `manifest.bst` collects from `stack.bst`. They are still in
+the SPDX SBOM that `mise run sbom` and `vuln-scan` build from `oci/krytis/image.bst
+--deps all`, so Grype scans them. See § Shipping one element's devel split.
 
 ## Weak keys only bite under `--no-strict`, and krytis is strict by default
 

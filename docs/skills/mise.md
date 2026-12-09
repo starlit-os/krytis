@@ -35,6 +35,7 @@ mise portal-routing-check     # which portal backend serves each interface under
 mise dbus-activation-check    # no two D-Bus activation files on one bus claim the same Name= (#1858)
 mise sigpolicy-check          # the container signature policy hosts enforce: in force, parses, key present (#418)
 mise swap-audit               # swap is zswap + swapfile, no zram, nothing overriding config/swap.bst (#510)
+mise devel-exceptions-check   # standalone, not in build's chain: dbus-1 and libsystemd headers/.pc/.so in the image, C probes link and run (#1833)
 mise generate-fakecap-manifest --pull # regenerate files/fakecap-manifest.tsv (only when elements change; --pull fetches artifacts the build never downloaded)
 mise chunkify                 # rechunk into composefs-ready component layers
 mise load-image-root          # copy krytis:latest into the ROOT podman store (sudo)
