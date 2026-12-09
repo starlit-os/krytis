@@ -6,6 +6,9 @@ gi.require_version('Adw', '1')
 from gi.repository import Gtk, Adw, GObject, Gio, GLib
 import sys
 import os
+import re
+import shutil
+import subprocess
 import gettext
 import locale
 
@@ -128,7 +131,7 @@ class EraseDiskAlertDialog(Adw.AlertDialog):
         super().__init__()
         self._app = app
         self._row = row
-        body = _("Installing Bluefin erases everything on {disk}.").format(disk=row.describe())
+        body = _("Installing Krytis erases everything on {disk}.").format(disk=row.describe())
         if row.has_data():
             body = _("This disk contains data.") + " " + body
         if not app.installer.encrypt:
@@ -143,7 +146,8 @@ class InstallButton(Gtk.Button):
 
     @Gtk.Template.Callback()
     def doInstall(self, *args):
-        EraseDiskAlertDialog(self, self._app, self._selector.DiskList.get_selected_row())
+        # Krytis (#1942): "Continue" to the encryption, account and region pages.
+        self._app.after_disk(self._selector.DiskList.get_selected_row())
 
     def __init__(self, app, selector):
         super().__init__()
@@ -287,6 +291,283 @@ class ErrorIcon(Gtk.Box):
         self.ErrorLabel.set_markup(text)
 
 
+# ---------------------------------------------------------------- Krytis pages (#1942)
+#
+# After the disk: encryption (when it is on), the account, then keyboard and time
+# zone. Each page checks its own fields; the service checks everything again
+# before it erases anything (Install's docstring in daemon.py).
+
+USER_NAME = re.compile(r'[a-z_][a-z0-9_-]{0,30}')
+
+
+def user_name_from(full_name):
+    """The suggested user name: the first word of the full name, in lowercase ASCII."""
+    word = (full_name.strip().split() or [''])[0].lower()
+    word = re.sub(r'[^a-z0-9_-]', '', word)
+    if word and not re.match(r'[a-z_]', word):
+        word = '_' + word
+    return word[:31]
+
+
+def _listing(tool, verb):
+    """The words `tool verb --no-pager` prints, or [] when it is missing or fails."""
+    path = shutil.which(tool)
+    if not path:
+        return []
+    r = subprocess.run([path, verb, '--no-pager'], capture_output=True, text=True, check=False)
+    return r.stdout.split() if r.returncode == 0 else []
+
+
+def list_keymaps():
+    """The console keymaps the service accepts (its keymaps() runs the same command)."""
+    return _listing('localectl', 'list-keymaps')
+
+
+def list_timezones():
+    """The time zones the service accepts (its timezones() runs the same command)."""
+    return _listing('timedatectl', 'list-timezones')
+
+
+KBD_MODEL_MAP = '/usr/share/systemd/kbd-model-map'
+
+
+def xkb_layout(keymap):
+    """The XKB (layout, variant) for a console keymap, from the table systemd-firstboot
+    and localed use to turn KEYMAP= into XKBLAYOUT=. The keymap itself if it isn't there."""
+    try:
+        with open(KBD_MODEL_MAP) as f:
+            for line in f:
+                fields = line.split()
+                if len(fields) >= 4 and not fields[0].startswith('#') and fields[0] == keymap:
+                    return fields[1], '' if fields[3] == '-' else fields[3]
+    except OSError:
+        pass
+    return keymap, ''
+
+
+def set_session_layout(layout, variant=''):
+    """Switch this Umbriel session's keyboard layout, as an in-memory override
+    (`umbriel config set`, nothing written). Best effort: outside Umbriel it does nothing."""
+    umbriel = shutil.which('umbriel')
+    if not umbriel:
+        return
+    for key, value in (('layout', layout), ('variant', variant)):
+        subprocess.run([umbriel, 'config', 'set', f'input.keyboard.{key}', f"'{value}'"],
+                       capture_output=True, check=False)
+
+
+class SetupPage(Adw.NavigationPage):
+    """One page of the install flow: settings, a hint for what's missing, and a button."""
+
+    def __init__(self, title, button_label, on_continue):
+        super().__init__(title=title)
+        self.prefs = Adw.PreferencesPage()
+        self.prefs.set_vexpand(True)
+        self.hint = Gtk.Label(wrap=True, justify=Gtk.Justification.CENTER, visible=False)
+        self.hint.add_css_class('dim-label')
+        self.button = Gtk.Button(label=button_label, halign=Gtk.Align.CENTER)
+        self.button.add_css_class('suggested-action')
+        self.button.add_css_class('pill')
+        self.button.connect('clicked', lambda *_: on_continue())
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12, margin_bottom=24)
+        for child in (self.prefs, self.hint, self.button):
+            box.append(child)
+        self.set_child(box)
+
+    def group(self, title, description=None):
+        group = Adw.PreferencesGroup(title=title)
+        if description:
+            group.set_description(description)
+        self.prefs.add(group)
+        return group
+
+    def set_problem(self, problem):
+        """Disable the button and say why, or enable it."""
+        self.hint.set_label(problem or '')
+        self.hint.set_visible(bool(problem))
+        self.button.set_sensitive(not problem)
+
+
+class EncryptionPage(SetupPage):
+    """The passphrase is the disk's key and always works. A security key and the
+    TPM are extra ways in (docs/skills/live-iso.md § The installer service)."""
+
+    def __init__(self, installer, on_continue):
+        super().__init__(_("Encryption"), _("Continue"), on_continue)
+        self._installer = installer
+        group = self.group(_("Passphrase"), _("You type it when the computer starts, unless a "
+                                              "security key or the security chip unlocks it. "
+                                              "Without it, a lost key means a lost disk.\n\n"
+                                              "The start-up prompt always uses the US keyboard "
+                                              "layout, so this page does too."))
+        self.passphrase = Adw.PasswordEntryRow(title=_("Passphrase"))
+        self.confirm = Adw.PasswordEntryRow(title=_("Passphrase again"))
+        group.add(self.passphrase)
+        group.add(self.confirm)
+        group = self.group(_("Other ways to unlock"))
+        self.fido2 = Adw.SwitchRow(title=_("Security key"))
+        self.pin = Adw.PasswordEntryRow(title=_("Security key PIN, if it has one"))
+        self.tpm2 = Adw.SwitchRow(title=_("This computer's security chip (TPM)"))
+        self.tpm2.set_subtitle(_("Starts without a passphrase on this computer, while its "
+                                 "start-up software stays the same."))
+        recheck = Gtk.Button(icon_name='view-refresh-symbolic', valign=Gtk.Align.CENTER,
+                             tooltip_text=_("Look for security keys again"))
+        recheck.add_css_class('flat')
+        recheck.connect('clicked', lambda *_: self.refresh())
+        self.fido2.add_suffix(recheck)
+        for row in (self.fido2, self.pin, self.tpm2):
+            group.add(row)
+        for row in (self.passphrase, self.confirm, self.pin):
+            row.connect('changed', lambda *_: self.check())
+        self.fido2.connect('notify::active', self._fido2_toggled)
+        self.refresh()
+
+    def _fido2_toggled(self, *_):
+        # The row stays sensitive so its refresh button works with no key plugged in;
+        # the switch itself only stays on with exactly one key.
+        if self.fido2.get_active() and len(self._keys) != 1:
+            self.fido2.set_active(False)
+        self.check()
+
+    def refresh(self):
+        try:
+            tpm2, keys = self._installer.encryption_options()
+        except GLib.Error:
+            tpm2, keys = False, []
+        self._keys = list(keys)
+        self.tpm2.set_visible(bool(tpm2))
+        if len(self._keys) == 1:
+            self.fido2.set_subtitle(_("Touch the key when the install starts."))
+        else:
+            self.fido2.set_active(False)
+            self.fido2.set_subtitle(_("Unplug all security keys but the one to use, then look again.")
+                                    if self._keys else
+                                    _("Plug in a security key, then look again."))
+        self.check()
+
+    def check(self):
+        self.pin.set_visible(self.fido2.get_active())
+        text = self.passphrase.get_text()
+        if len(text) < 8:
+            problem = _("Choose a passphrase of at least 8 characters.")
+        elif text != self.confirm.get_text():
+            problem = _("The two passphrases are different.")
+        elif self.fido2.get_active() and len(self._keys) != 1:
+            problem = _("Plug in exactly one security key, or turn security key unlock off.")
+        else:
+            problem = ''
+        self.set_problem(problem)
+        return not problem
+
+    def options(self):
+        return {'passphrase': self.passphrase.get_text(),
+                'fido2': self.fido2.get_active(),
+                'fido2-pin': self.pin.get_text() if self.fido2.get_active() else '',
+                'tpm2': self.tpm2.get_visible() and self.tpm2.get_active()}
+
+
+class AccountPage(SetupPage):
+    """The first account, made by the service while the data moves (#1941)."""
+
+    def __init__(self, on_continue):
+        super().__init__(_("Your Account"), _("Install"), on_continue)
+        group = self.group(_("Your Account"), _("You log in with it once Krytis is installed. "
+                                                "It is an administrator account. You type the "
+                                                "password with the keyboard layout you chose, as "
+                                                "at the login screen."))
+        self.real_name = Adw.EntryRow(title=_("Full name"))
+        self.user_name = Adw.EntryRow(title=_("User name"))
+        self.password = Adw.PasswordEntryRow(title=_("Password"))
+        self.confirm = Adw.PasswordEntryRow(title=_("Password again"))
+        for row in (self.real_name, self.user_name, self.password, self.confirm):
+            group.add(row)
+            row.connect('changed', self._changed)
+        self._suggested = ''
+        self._syncing = False
+        self.check()
+
+    def _changed(self, row):
+        if self._syncing:
+            return
+        if row is self.real_name and self.user_name.get_text() in ('', self._suggested):
+            # Fill in the user name until the user types their own.
+            self._suggested = user_name_from(self.real_name.get_text())
+            self._syncing = True
+            self.user_name.set_text(self._suggested)
+            self._syncing = False
+        self.check()
+
+    def check(self):
+        name = self.user_name.get_text()
+        if not name:
+            problem = _("Choose a user name.")
+        elif not USER_NAME.fullmatch(name):
+            problem = _('A user name starts with a lowercase letter and has at most 31 '
+                        'lowercase letters, digits, "-" and "_".')
+        elif any(c in self.real_name.get_text() for c in ':\n'):
+            problem = _('A full name cannot contain ":".')
+        elif not self.password.get_text():
+            problem = _("Choose a password.")
+        elif self.password.get_text() != self.confirm.get_text():
+            problem = _("The two passwords are different.")
+        else:
+            problem = ''
+        self.set_problem(problem)
+        return not problem
+
+    def options(self):
+        return {'user-name': self.user_name.get_text(),
+                'real-name': self.real_name.get_text().strip() or self.user_name.get_text(),
+                'password': self.password.get_text()}
+
+
+class RegionPage(SetupPage):
+    """Keyboard layout and time zone, which krytis-firstboot asked for before.
+    The keymap reaches the console, the greeter and Umbriel (#1957)."""
+
+    def __init__(self, on_continue):
+        super().__init__(_("Keyboard and Time Zone"), _("Continue"), on_continue)
+        group = self.group(_("Keyboard and Time Zone"))
+        self._keymaps = list_keymaps() or ['us']
+        self._zones = list_timezones() or ['UTC']
+        self.keymap = self._combo(_("Keyboard layout"), self._keymaps, self._current_keymap())
+        self.timezone = self._combo(_("Time zone"), self._zones, self._current_zone())
+        group.add(self.keymap)
+        group.add(self.timezone)
+        self.set_problem('')
+
+    @staticmethod
+    def _combo(title, values, current):
+        row = Adw.ComboRow(title=title, model=Gtk.StringList.new(values), enable_search=True)
+        expression = Gtk.PropertyExpression.new(Gtk.StringObject, None, 'string')
+        row.set_expression(expression)
+        if current in values:
+            row.set_selected(values.index(current))
+        return row
+
+    @staticmethod
+    def _current_keymap():
+        try:
+            with open('/etc/vconsole.conf') as f:
+                for line in f:
+                    key, _sep, value = line.strip().partition('=')
+                    if key == 'KEYMAP' and value:
+                        return value.strip('"')
+        except OSError:
+            pass
+        return 'us'
+
+    @staticmethod
+    def _current_zone():
+        target = os.path.realpath('/etc/localtime')
+        marker = '/zoneinfo/'
+        return target.split(marker, 1)[1] if marker in target else 'UTC'
+
+    def options(self):
+        return {'keymap': self.keymap.get_selected_item().get_string(),
+                'timezone': self.timezone.get_selected_item().get_string()}
+
+
 class InstallerApp(Adw.Application):
     def __init__(self, mainloop, **kwargs):
         super().__init__(**kwargs)
@@ -305,16 +586,19 @@ class InstallerApp(Adw.Application):
         page = self._status_content
         page.ProgressBox.set_visible(False)
         page.StatusPage.set_icon_name("object-select-symbolic")
-        page.StatusPage.set_title(_("Bluefin Is Installed"))
+        page.StatusPage.set_title(_("Krytis Is Installed"))
         page.StatusPage.set_description(_("You are running from your disk now. You can remove the install media."))
         # No key: the disk is not encrypted.
         page.RecoveryKey.set_label(key)
         page.RecoveryKeyDisplay.set_visible(bool(key))
         if mok_queued:
-            page.SecureBootNoteRow.set_subtitle(_("On the next restart choose \"Enroll MOK\", then Continue, then Yes, and enter the password: dakota"))
+            # Krytis (#1942): the service's message names the MOK password.
+            page.SecureBootNoteRow.set_subtitle(warning or _(
+                "On the next restart choose \"Enroll MOK\", then Continue, then Yes, and "
+                "enter the password the installer showed."))
             page.SecureBootNote.set_visible(True)
         elif warning:
-            page.SecureBootNoteRow.set_title(_("Secure Boot is not set up"))
+            page.SecureBootNoteRow.set_title(_("Please note"))
             page.SecureBootNoteRow.set_subtitle(warning)
             page.SecureBootNote.set_visible(True)
         page.FinishButtons.set_visible(True)
@@ -391,16 +675,74 @@ class InstallerApp(Adw.Application):
             self.alert(_("Installation Could Not Start"), error_text(error))
             return
         self.win.Header.remove(self._install_button)
+        self._forget_secrets()
         self._status_content = StatusDisplay(self)
         self.installer.on_progress = self._on_progress
         page = self._status_content
+        page.set_can_pop(False)  # the setup pages are spent; nothing to go back to
         page.RecoveryKeyDisplay.set_visible(False)
-        page.StatusPage.set_title(_("Installing Bluefin"))
-        page.StatusPage.set_description(_("Next, create your account. Bluefin keeps installing in the background."))
+        page.StatusPage.set_title(_("Installing Krytis"))
+        page.StatusPage.set_description(_("Krytis moves to your disk while it keeps running. "
+                                          "Your account is made on the way."))
         self.win.NavigationView.push(page)
         self._handed_over = False
         self._hand_over_from = GLib.get_monotonic_time() + HAND_OVER_AFTER_SECONDS * 1000000
         GLib.timeout_add_seconds(HAND_OVER_AFTER_SECONDS, self._maybe_hand_over)
+
+    def _forget_secrets(self):
+        """The service has the passphrase and password now: drop this window's copies."""
+        self.installer.options = {}
+        for page in (getattr(self, '_encryption_page', None), getattr(self, '_account_page', None)):
+            if page is None:
+                continue
+            for row in (getattr(page, 'passphrase', None), getattr(page, 'confirm', None),
+                        getattr(page, 'pin', None), getattr(page, 'password', None)):
+                if row is not None:
+                    row.set_text('')
+
+    def after_disk(self, row):
+        """The disk is chosen: on to the pages that collect Install's options.
+
+        Keyboard first, so the rest is typed in the right layout. The live session
+        follows the page: the chosen layout everywhere, as at the installed system's
+        login screen (#1957), except on the Encryption page. The disk's start-up
+        prompt runs in the sealed initrd, whose layout is fixed at US
+        (docs/skills/fido2.md, #545), so the passphrase is typed in US.
+        """
+        self._row = row
+        self.installer.options = {}
+        self._region_page = RegionPage(self._after_region)
+        self._encryption_page = EncryptionPage(self.installer, self._after_encryption)
+        self._account_page = AccountPage(self._after_account)
+        self._encryption_page.connect('showing', lambda *_: set_session_layout('us'))
+        self._account_page.connect('showing', lambda *_: self._apply_chosen_layout())
+        self._region_page.connect('showing', lambda *_: self._apply_chosen_layout())
+        self.win.NavigationView.push(self._region_page)
+
+    def _apply_chosen_layout(self):
+        set_session_layout(*xkb_layout(self._region_page.options()['keymap']))
+
+    def _after_region(self):
+        self._apply_chosen_layout()
+        if self.installer.encrypt:
+            self.win.NavigationView.push(self._encryption_page)
+        else:
+            self.win.NavigationView.push(self._account_page)
+
+    def _after_encryption(self):
+        if self._encryption_page.check():
+            self.win.NavigationView.push(self._account_page)
+
+    def _after_account(self):
+        if not self._account_page.check():
+            return
+        options = {}
+        if self.installer.encrypt:
+            options.update(self._encryption_page.options())
+        options.update(self._account_page.options())
+        options.update(self._region_page.options())
+        self.installer.options = options
+        EraseDiskAlertDialog(self._account_page.button, self, self._row)
 
     def resume(self, state, step, fraction, message):
         # New account's session: show where the install is.
@@ -458,26 +800,17 @@ class InstallerApp(Adw.Application):
         self._disk_selector = DiskSelector()
         self._disk_selector.DiskList.connect("row-selected", self._disk_selected)
         self._install_button = InstallButton(self, self._disk_selector)
-        sb_enabled, key_enrolled = self.installer.secure_boot_state()
-        row = self._disk_selector.SecureBootRow
-        if key_enrolled:
-            row.set_active(True)
-            row.set_sensitive(False)
-            row.set_subtitle(_("Already set up. Nothing more to do."))
-        else:
-            row.set_subtitle(_("Needed by some anti-cheat games. You confirm Bluefin's key on the next restart with the password: dakota"))
-        def on_sb_toggled(*args):
-            self.installer.secure_boot = row.get_active()
-        row.connect("notify::active", on_sb_toggled)
-        self.installer.secure_boot = row.get_active()
+        # Krytis (#1942): the header button belongs to the disk page; the later
+        # pages have their own button, and this one would start the flow over.
+        def on_page_changed(view, _pspec):
+            self._install_button.set_visible(view.get_visible_page() is self._disk_selector)
+        self.win.NavigationView.connect('notify::visible-page', on_page_changed)
+        # Krytis (#1942): no Secure Boot switch. A sealed image always gets the
+        # shim chain and a MOK request (_finish_sealed in daemon.py); Dakota's
+        # switch was about enrolling Dakota's own key.
+        self._disk_selector.SecureBootRow.set_visible(False)
         encryption = self._disk_selector.EncryptionRow
         blocker = self.installer.encryption_blocker()
-        # Krytis (#1941): the passphrase is the disk's key, and this window has
-        # no page to ask for it until #1942. Without one the service refuses an
-        # encrypted install, so don't offer it.
-        if not blocker and not self.installer.options.get('passphrase'):
-            blocker = _("Encryption needs a passphrase, which this installer "
-                        "can't ask for yet.")
         if blocker:
             encryption.set_active(False)
             encryption.set_sensitive(False)
@@ -487,7 +820,7 @@ class InstallerApp(Adw.Application):
         encryption.connect("notify::active", on_encryption_toggled)
         self.installer.encrypt = encryption.get_active()
         def on_try():
-            # "Install Bluefin" in the app grid opens the installer again.
+            # "Install Krytis" in the app launcher opens the installer again.
             self.quit()
         def on_install():
             self._load_disks()

@@ -7,7 +7,7 @@
     <property name="title" translatable="yes">Installing</property>
     <property name="child">
       <object class="AdwStatusPage" id="StatusPage">
-        <property name="title" translatable="yes">Installing Bluefin</property>
+        <property name="title" translatable="yes">Installing Krytis</property>
         <property name="description" translatable="yes">You can keep using this session while it installs.</property>
         <property name="icon-name">folder-download-symbolic</property>
         <property name="child">
@@ -93,7 +93,7 @@
                 <property name="spacing">12</property>
                 <child>
                   <object class="GtkButton">
-                    <property name="label" translatable="yes">Keep Using Bluefin</property>
+                    <property name="label" translatable="yes">Keep Using Krytis</property>
                     <signal name="clicked" handler="clicked_keep"/>
                     <style>
                       <class name="pill"/>

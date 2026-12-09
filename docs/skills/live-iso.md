@@ -21,9 +21,9 @@ Every Krytis change in Dakota's files is marked with a `Krytis (#1823)` or `Kryt
 comment, so `grep -rn 'Krytis (' files/live-iso` lists the carried delta. The internal
 `dakota-*` names (unit names, the `dakota-live` filesystem label, `/usr/libexec/dakota-live-iso`,
 `dakota-sealed-uki`) are kept on purpose: the label is read by the sprout hook, the live loader
-entry and the installer, and keeping them makes upstream changes apply cleanly. Only
-user-visible strings in `build.py` say Krytis; the installer's screens still say Bluefin
-until #1942 replaces them.
+entry and the installer, and keeping them makes upstream changes apply cleanly. The
+user-visible strings in `build.py`, the installer's screens and its launcher say Krytis
+(#1942).
 
 To pick up upstream changes, diff a fresh projectbluefin/dakota checkout's
 `files/live-iso/` and `elements/iso/` against `3ca251c`, apply, and move the `3ca251c`
@@ -150,7 +150,7 @@ Krytis changes from #1941:
   a key is plugged in), `fido2-pin`, `tpm2` (default false), `user-name`, `real-name`,
   `password`, `keymap`, `timezone`. Everything is checked before the disk is touched.
   `GetEncryptionOptions()` returns whether there is a TPM 2.0 and the security keys
-  plugged in, for #1942's encryption page.
+  plugged in, for the encryption page (§ The installer screens).
 - **The account** is created with `homectl create` and krytis-firstboot's settings
   (`--member-of=wheel --disk-size=35% …`), right after the target disk joins the filesystem
   and the zram device leaves it, while the seed's data is still moving. `--disk-size=35%`
@@ -194,9 +194,6 @@ Krytis changes from #1941:
   more than one key plugged in, and it runs after the disk is erased. `Install` refuses
   FIDO2 enrollment unless exactly one key is present and passes that key's path
   explicitly.
-- **The GTK client offers no encryption yet.** The passphrase is the disk's key and the
-  window has no page to ask for it until #1942, so its encryption switch stays off and
-  greyed out while `Installer.options` has no `passphrase`.
 
 To drive it without the UI (tests, debugging), as root in the live session of a
 disposable test VM. The passphrase and password are command-line arguments here, visible
@@ -214,6 +211,56 @@ ${C}GetStatus
 A root shell on the live ISO's serial port needs no change to the kernel command line:
 the two SMBIOS credentials in [`bootc-vm.md`](bootc-vm.md) § An interactive root shell on
 a sealed install with no account yet work on the live session too.
+
+## The installer screens (`files/live-iso/installer/ui/installer.py`)
+
+Dakota's GTK4/libadwaita window, with Krytis's pages between the disk and the install
+(#1942): welcome → disk (with the encryption switch) → **Keyboard and Time Zone** →
+**Encryption** (only when it is on) → **Your Account** ("Install") → "Erase and Install" →
+progress → result. Each page checks its own fields and keeps its button off with the reason shown;
+the service checks everything again before it erases anything.
+
+- **Encryption:** the passphrase twice; a security key switch, enabled only when exactly
+  one key is plugged in (with a button to look again), and its PIN row once it is on; a
+  TPM switch, shown only when `GetEncryptionOptions()` finds a TPM 2.0, off by default.
+- **Your Account:** full name, user name (filled in from the first word of the full name
+  until the user types their own, with a guard so filling it doesn't re-trigger the
+  handler), password twice. The user name rule is the service's `USER_NAME`.
+- **Keyboard and Time Zone** (first): searchable lists from `localectl list-keymaps` and
+  `timedatectl list-timezones`, defaulting to the live session's `vconsole.conf` and
+  `/etc/localtime`.
+- **Which layout each secret is typed in.** The disk's start-up prompt runs in the sealed
+  initrd, whose keyboard layout is fixed at US (`docs/skills/fido2.md`, #545); the account
+  password is typed at the greeter in the chosen layout (#1957). So the keyboard page
+  comes first, and the live session's layout follows the page: the chosen one everywhere,
+  US on the Encryption page (which says so). It's switched with
+  `umbriel config set input.keyboard.layout '<xkb>'` (and `.variant`), an in-memory
+  override that needs no root and writes nothing. The list offers console keymaps
+  (`localectl list-keymaps`, what the service accepts), so the window maps them to XKB
+  with `/usr/share/systemd/kbd-model-map`, the table systemd-firstboot and localed use
+  (`de-latin1` → `de`, `uk` → `gb`, `dvorak` → `us` + `dvorak`). Raised by the Codacy AI
+  Reviewer on #1983, whose suggested fix (apply the chosen layout before the passphrase)
+  would have broken a non-US passphrase at boot. Making the start-up prompt itself use
+  the chosen keymap is #1989 (an ESP credential or signed add-ons; deferred).
+- **The disk page's header button** says Continue and is visible only on the disk page;
+  the later pages have their own button. On the later pages it would start the flow over.
+- **No Secure Boot switch.** Dakota's switch was about enrolling Dakota's own key. A
+  sealed Krytis image always gets the shim chain and a MOK request (`_finish_sealed`), and
+  the service now reports `mok_queued` for it, so the result page shows "One Secure Boot
+  step is left" with the service's message, which names Krytis's MOK password.
+- **The launcher** (`data/org.projectbluefin.Installer.desktop`, in `/etc/xdg/autostart`)
+  has no `OnlyShowIn=GNOME;` any more; `umbriel-session.target` pulls in
+  `xdg-desktop-autostart.target`, so the window opens when the live session starts.
+
+**Driving the window in a VM.** QEMU's `sendkey` doesn't reach the window under Umbriel
+(Tab moves no focus), and the test VM has no absolute pointer. AT-SPI does work: the live
+image has `gi`'s `Atspi` (there is no `pyatspi`), and the window's widgets are reachable by
+their visible names as the `live` user (`systemd-run --uid=live --pipe` with
+`XDG_RUNTIME_DIR=/run/user/900` and `DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/900/bus`).
+`Atspi.Action.do_action` presses buttons and selects list rows, and
+`Atspi.EditableText.set_text_contents` fills `AdwEntryRow` and `AdwPasswordEntryRow`
+fields; their `changed` handlers run. QEMU's `screendump` gives the screenshots. That is how
+#1942 was clicked through, from the welcome page to "Krytis Is Installed".
 
 ## The install test (`mise run live-iso-install-test`)
 
