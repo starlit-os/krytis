@@ -1,6 +1,6 @@
 # Track Umbriel and Luciole releases
 
-Tracked in [Krytis #1980](https://github.com/starlit-os/krytis/issues/1980). Supersedes the auto-track PRs [#1975](https://github.com/starlit-os/krytis/pull/1975) (umbriel) and [#1971](https://github.com/starlit-os/krytis/pull/1971) (luciole).
+Tracked in [Krytis #1980](https://github.com/starlit-os/krytis/issues/1980). **Status (2026-12-09): done**, except the owner's graphical check on real hardware after merge. Supersedes the auto-track PRs [#1975](https://github.com/starlit-os/krytis/pull/1975) (umbriel) and [#1971](https://github.com/starlit-os/krytis/pull/1971) (luciole).
 
 ## Why
 
@@ -242,7 +242,7 @@ the image is what `main` holds once both PRs land.
   (plus the header example), and `/usr/share/umbriel/config.toml` has upstream's nine
   `workspace-switch --index` binds.
 - **Boot:** `boot-test --image localhost/krytis:gh1980` PASSED 5/5.
-- **Graphical check:** pending, the owner's (see Verification).
+- **Graphical check:** the owner checks on real hardware after merge (decided 2026-12-09).
 
 ## Rollout
 
