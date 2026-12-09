@@ -2,7 +2,7 @@
 
 Tracked in [Krytis #1784](https://github.com/starlit-os/krytis/issues/1784). Found during #1781 step 11 on adora.
 
-**Status: Option B decided by the owner on 2026-12-08** (Decisions). Implemented: steps 0 and 2–9 are done on this branch. The toolchain check, builds, boot-test and adora acceptance (steps 10–14) are still open. entrapta reviewed this plan on 2026-12-08.
+**Status (2026-12-09): done, apart from the adora acceptance.** Option B was decided by the owner on 2026-12-08 (Decisions). Steps 0 and 2–13 and 15–16 are done. Step 14, the hardware acceptance on adora, is the owner's and moved to [#2005](https://github.com/starlit-os/krytis/issues/2005). Step 1 (optional) was not run. entrapta reviewed this plan on 2026-12-08.
 
 ## Why
 
@@ -154,7 +154,7 @@ krytis builds noctalia with `-Dtests=disabled`, so these run in the scratch clon
 ## Steps
 
 - [x] **0. Owner decision (blocking).** **Option B**, debug-level logging, no upstream PR (2026-12-08).
-- [ ] **1. (Optional) Diagnostic only: adora's log from the original wake.** Look at 2026-11-25 22:44:37 (`journalctl --user --since '2026-11-25 22:44:30' --until '2026-11-25 22:44:40'`, or `~/.cache/noctalia/noctalia.log` if not rotated). Record whether `system resumed; rechecking…` appears and where it falls relative to `[session] suspend requested`. This is context for the decision, not a gate. The line is logged before `onSystemResumed()` marks the wake, and one ordering can't settle a race.
+- [ ] **1. (Optional, not run) Diagnostic only: adora's log from the original wake.** Look at 2026-11-25 22:44:37 (`journalctl --user --since '2026-11-25 22:44:30' --until '2026-11-25 22:44:40'`, or `~/.cache/noctalia/noctalia.log` if not rotated). Record whether `system resumed; rechecking…` appears and where it falls relative to `[session] suspend requested`. This is context for the decision, not a gate. The line is logged before `onSystemResumed()` marks the wake, and one ordering can't settle a race.
 - [x] **2. Write the patch in a scratch clone.** Clone `noctalia-dev/noctalia` into `/var/tmp/<branch>-noctalia` at the pinned ref (`git describe` = `v5.6.0`). Apply the existing `launch-apps…` patch first, then implement the chosen option, plus the test file for B. Export with `git diff` into `patches/noctalia/ignore-wake-click-on-session-buttons.patch`, with a short header paragraph covering what, why, and "krytis-only carry; upstream is the owner's call".
 - [x] **3. (Option B) Run the regression test.** In the scratch clone: `mise run heavy-lock -- sh -c 'meson setup build -Dtests=enabled -Djemalloc=disabled && meson test -C build lockscreen_wake_guard'`. Check the load first.
 
@@ -186,13 +186,27 @@ krytis builds noctalia with `-Dtests=disabled`, so these run in the scratch clon
 - [x] **9. Static checks (light):** `mise run patch-inventory-check`, `mise run upstream-policy-check`, `mise run docs-links`.
 
   Result (2026-12-08): `patch-inventory-check` and `docs-links` pass. `upstream-policy-check` fails, but with the same five problems as `origin/main` (MISSING rows for xdg-desktop-portal-umbriel and dakota-iso; STALE rows for xwayland-satellite, gnome-build-meta and xdg-desktop-portal-gtk4). None of them is the noctalia row.
-- [ ] **10. Toolchain cache check, before the first build:** `mise run toolchain-cache-check --pull`. If it lists toolchain artifacts that can't be pulled, stop and ask (Toolchain Gate).
-- [ ] **11. Element build (heavy):** `mise run heavy-lock -- mise run bst --pull build desktop/noctalia.bst`. This proves the patch stages and compiles. Check the load first (swap, other threads' VMs) and say why the run is needed.
-- [ ] **12. Tagged image build (heavy, one locked command):** `mise run heavy-lock -- sh -c 'mise run build --pull && podman tag localhost/krytis:latest localhost/krytis:gh1784'`. From the laptop, `mise run remote-build --tag localhost/krytis:gh1784` instead (it takes the lock itself; don't wrap it). Check `IMAGE_VERSION` against the build log.
-- [ ] **13. Boot gate (heavy, root, Rex pane per `AXEL.md`):** split a pane with `--focus=false` running `mise run heavy-lock -- mise run boot-test --image localhost/krytis:gh1784`, teed to `/var/tmp/1784-ignore-wake-click-on-lockscreen-boot-test.log`. The owner enters the PIN and touches the key. Close the pane after a clean pass.
+- [x] **10. Toolchain cache check, before the first build:** `mise run toolchain-cache-check --pull`. If it lists toolchain artifacts that can't be pulled, stop and ask (Toolchain Gate).
+
+  Result (2026-12-08): `toolchain-cache-check passed: all 67 are in the local cache` (head of `/var/tmp/gh1784-build.log`).
+- [x] **11. Element build (heavy):** `mise run heavy-lock -- mise run bst --pull build desktop/noctalia.bst`. This proves the patch stages and compiles. Check the load first (swap, other threads' VMs) and say why the run is needed.
+
+  Result (2026-12-08): covered by step 12's image build rather than a separate run. In it, both `kind: patch` sources applied with `/usr/bin/patch -p1` (`SUCCESS Applying local patch: patches/noctalia/ignore-wake-click-on-session-buttons.patch`), and `build:desktop/noctalia.bst` (cache key `cbea6dac`) finished `SUCCESS` after 17:55. So the integration hunks in `lock_screen.cpp`, `lock_surface.cpp` and `application_services.cpp` compile.
+- [x] **12. Tagged image build (heavy, one locked command):** `mise run heavy-lock -- sh -c 'mise run build --pull && podman tag localhost/krytis:latest localhost/krytis:gh1784'`. From the laptop, `mise run remote-build --tag localhost/krytis:gh1784` instead (it takes the lock itself; don't wrap it). Check `IMAGE_VERSION` against the build log.
+
+  Result (2026-12-08, melog): `localhost/krytis:gh1784`, image ID `1f1202fae1e7`, `IMAGE_VERSION="26.08.202612082040"`. Every gate passed: `Lint passed`, `umbriel-config-validate`, `cracklib-dict-check`, `portal-routing-check`, `sigpolicy-check` and `swap-audit` (`/var/tmp/gh1784-build.log`). The image's `KRYTIS_COMMIT` (`podman run --rm localhost/krytis:gh1784 grep KRYTIS_COMMIT /usr/lib/os-release`) is `45d7d4b6871bb5df25a7826ed7723b53511181be`, the last commit that changes image inputs; later commits on the branch touch only this plan.
+
+  Size: compared file by file with `localhost/krytis:gh1833`, built from the same `origin/main` base (`fe1a9376`) without this change, the only changed file in `/usr` besides `/usr/manifest.json` is `/usr/bin/noctalia`, 33,451,368 → 33,460,568 bytes (+9,200 bytes). No files are added or removed.
+- [x] **13. Boot gate (heavy, root, Rex pane per `AXEL.md`):** split a pane with `--focus=false` running `mise run heavy-lock -- mise run boot-test --image localhost/krytis:gh1784`, teed to `/var/tmp/1784-ignore-wake-click-on-lockscreen-boot-test.log`. The owner enters the PIN and touches the key. Close the pane after a clean pass.
+
+  Result (2026-12-09): `boot-test --image localhost/krytis:gh1784` **PASSED** 5/5 (`/var/tmp/gh1784-boot-test.log`): system state `running`, every health assertion passed, and the first-boot wizard reached its keymap prompt.
 - [ ] **14. Acceptance on adora (owner, hardware).** See the procedure below, and record the results in this plan.
-- [ ] **15. PR** with `Closes #1784`. The body gives the evidence from steps 3–14 and says upstream was not proposed (Upstream Gate).
-- [ ] **16. Archive:** `git mv docs/plans/2026-12-08-ignore-wake-click-on-lockscreen.md docs/plans/done/` in the same PR, once the acceptance results are recorded.
+
+  Moved (2026-12-09) to [#2005](https://github.com/starlit-os/krytis/issues/2005), "Verify wake click on adora" (`effort:XS`), blocked by this PR's merge and a published image on adora. Its body carries steps 2–6 of the procedure below, with a debug-log drop-in in place of `noctalia-session-try --debug` for a published image. The results go on that issue, because this plan is archived with the PR.
+- [x] **15. PR** with `Closes #1784`. The body gives the evidence from steps 3–14 and says upstream was not proposed (Upstream Gate).
+
+  Before it (2026-12-09), the carry was re-checked against noctalia v5.7.0 (`e0a4374110`), the ref the open bot bump #1987 moves to. After `launch-apps-as-systemd-services-by-default.patch`, `patch -p1 --dry-run` applies this patch with line offsets only and no fuzz, and `git apply --check` passes. Note for #1987: the existing launch-apps patch applies on v5.7.0 only with `Hunk #1 succeeded at 1366 with fuzz 2 (offset -7 lines)` (`git apply --check` refuses it). The hunk still lands on `bool launchAppsAsSystemdServices = false;` in `src/config/config_types.h`.
+- [x] **16. Archive:** `git mv docs/plans/2026-12-08-ignore-wake-click-on-lockscreen.md docs/plans/done/` in the same PR, once the acceptance results are recorded. Archived with the acceptance moved to #2005 instead of recorded here.
 
 ## Verification
 
@@ -218,7 +232,7 @@ krytis builds noctalia with `-Dtests=disabled`, so these run in the scratch clon
 6. **Password entry right after wake.** Wake, and immediately type the password (or the FIDO2 PIN) and press Enter. The unlock works, and no keystroke is lost to the guard.
 7. **Finish** with `mise run noctalia-session-try --revert`. Always do this, even after a reboot, because of the settings-migration trap.
 
-Record the results for steps 2–6 here before archiving.
+Record the results for steps 2–6 here before archiving. (2026-12-09: the results go on #2005 instead, because the plan is archived with the PR.)
 
 ## Risks
 
