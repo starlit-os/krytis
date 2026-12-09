@@ -1,6 +1,6 @@
 # Track Umbriel and Luciole releases
 
-Tracked in [Krytis #1980](https://github.com/starlit-os/krytis/issues/1980). Supersedes the auto-track PRs [#1975](https://github.com/starlit-os/krytis/pull/1975) (umbriel) and [#1971](https://github.com/starlit-os/krytis/pull/1971) (luciole).
+Tracked in [Krytis #1980](https://github.com/starlit-os/krytis/issues/1980). **Status (2026-12-09): done**, except the owner's graphical check on real hardware after merge. Supersedes the auto-track PRs [#1975](https://github.com/starlit-os/krytis/pull/1975) (umbriel) and [#1971](https://github.com/starlit-os/krytis/pull/1971) (luciole).
 
 ## Why
 
@@ -209,7 +209,7 @@ Order matters: cheap checks first, and the image build last. melog had 15/15 GB 
   `build` also runs `lint`, `umbriel-config-validate`, `cracklib-dict-check`, `portal-routing-check`, `sigpolicy-check` and `swap-audit`. Record the `umbriel-config-validate` and `portal-routing-check` results in the PR body. Routing should be unchanged: the Umbriel portal for ScreenCast/Screenshot/InputCapture/GlobalShortcuts, and `luciole;gnome` for FileChooser.
 - [x] **Headless smokes against the tag:** `mise run compositor-smoke --compositor umbriel --shipped-config --image localhost/krytis:gh1980` and `mise run umbriel-portal-smoke --image localhost/krytis:gh1980`. They show that v1.0.0 starts with krytis's merged config and that the portal path still works.
 - [x] **Boot test in a Rex pane, under the lock:** `mise run heavy-lock -- mise run boot-test --image localhost/krytis:gh1980`. It is a root step, so it can't run in the agent's shell (`AXEL.md` § Root steps run in a Rex pane, not in the agent's shell). Tell the owner first so the PIN/touch prompt is expected, and say if the pane is queued on the lock.
-- [ ] **Graphical check by the owner** (logs don't prove a UI). Use two outputs if possible (two QEMU displays, or real hardware with two monitors), because the noctalia regression only shows when windows are filtered per output.
+- [ ] **Graphical check by the owner** (pending: the owner checks on real hardware after merge, decided 2026-12-09) (logs don't prove a UI). Use two outputs if possible (two QEMU displays, or real hardware with two monitors), because the noctalia regression only shows when windows are filtered per output.
   - At the greeter, Umbriel is preselected and logs in.
   - `Mod+Ctrl+2` moves the focused column to position 2 on the monitor under the pointer. `Mod+2` and `Mod+Shift+2` (upstream defaults) still work.
   - Luciole opens from the dock and as the FileChooser.
@@ -242,17 +242,17 @@ the image is what `main` holds once both PRs land.
   (plus the header example), and `/usr/share/umbriel/config.toml` has upstream's nine
   `workspace-switch --index` binds.
 - **Boot:** `boot-test --image localhost/krytis:gh1980` PASSED 5/5.
-- **Graphical check:** pending, the owner's (see Verification).
+- **Graphical check:** the owner checks on real hardware after merge (decided 2026-12-09).
 
 ## Rollout
 
-- [ ] Branch `1980-track-umbriel-and-luciole-releases` in this worktree. Steps 1-4 and 6 (step 5 is deferred), one commit per logical change, signed. Commit messages follow `AGENTS.md` § Commit format.
-- [ ] PR body: the research table above, the two behaviour changes, verification evidence, and "Supersedes #1975 and #1971; they will be closed by hand after this merges" (`bst.md` § Nothing closes a tracking PR…).
-- [ ] **#1975 must not merge on its own.** It would land umbriel ≥ `4a21119a` without the binds fix, and with noctalia v5.6.0. The Umbriel bump has to stay behind both the `--index` binds and a compatible noctalia pin (≥ v5.7.0). The owner settles this through **decision 3**, before #1975's merge window opens (see below for when that is and what holds it).
-- [ ] #1971 (luciole) has no demonstrated workspace blocker. It may merge on its own schedule. If it does, rebase this PR onto it. Only the `track:`/`ref:` lines of `luciole.bst` conflict, and this PR's values win.
-- [ ] After merge, close the superseded PRs with `gh pr close <n> --delete-branch --comment "Superseded by #<this PR>: desktop/<x>.bst now tracks v* release tags."`. That covers #1975 (unless decision 3 already closed it), #1971 (if still open), and any `auto/track-xdg-desktop-portal-umbriel` PR opened in the meantime. Close them only after the merge, otherwise the hourly run reopens them.
-- [ ] After merge, the next scheduled `track-bst-sources` run should leave all three elements unchanged (`has_changes=false`). Check that no new `auto/track-{umbriel,xdg-desktop-portal-umbriel,luciole}` branch appears.
-- [ ] Archive: `git mv docs/plans/2026-12-08-track-umbriel-and-luciole-releases.md docs/plans/done/` in the same PR, after the verification boxes above are ticked with their evidence.
+- [x] Branch `1980-track-umbriel-and-luciole-releases` in this worktree. Steps 1-4 and 6 (step 5 is deferred), one commit per logical change, signed. Commit messages follow `AGENTS.md` § Commit format.
+- [x] PR body (#2015): the research table above, the two behaviour changes, verification evidence, and "Supersedes #1975 and #1971; they will be closed by hand after this merges" (`bst.md` § Nothing closes a tracking PR…).
+- [x] **#1975 must not merge on its own.** (Done: #1975 was closed before its window; its successor #1984 was closed on 2026-12-09 before 19:13Z, and #1987 merged before #2015.) It would land umbriel ≥ `4a21119a` without the binds fix, and with noctalia v5.6.0. The Umbriel bump has to stay behind both the `--index` binds and a compatible noctalia pin (≥ v5.7.0). The owner settles this through **decision 3**, before #1975's merge window opens (see below for when that is and what holds it).
+- [x] #1971 (luciole) (not needed: the owner had it closed with #1984 and #1985 on 2026-12-09) has no demonstrated workspace blocker. It may merge on its own schedule. If it does, rebase this PR onto it. Only the `track:`/`ref:` lines of `luciole.bst` conflict, and this PR's values win.
+- [x] Close the superseded PRs (done before merge instead, on the owner's call: #1984, #1985 and #1971 were closed on 2026-12-09, and none reopened before #2015 merged) with `gh pr close <n> --delete-branch --comment "Superseded by #<this PR>: desktop/<x>.bst now tracks v* release tags."`. That covers #1975 (unless decision 3 already closed it), #1971 (if still open), and any `auto/track-xdg-desktop-portal-umbriel` PR opened in the meantime. Close them only after the merge, otherwise the hourly run reopens them.
+- [x] (Done 2026-12-09: the schedule hadn't fired since 00:42Z, so `track-bst-sources` was dispatched by hand on `main`, runs 48304325038 and 48304336308; the umbriel, portal and luciole jobs succeeded and no `auto/track-*` branch for them exists.) After merge, the next scheduled `track-bst-sources` run should leave all three elements unchanged (`has_changes=false`). Check that no new `auto/track-{umbriel,xdg-desktop-portal-umbriel,luciole}` branch appears.
+- [x] Archive (#2015): `git mv docs/plans/2026-12-08-track-umbriel-and-luciole-releases.md docs/plans/done/` in the same PR, after the verification boxes above are ticked with their evidence.
 
 ## Risks
 
