@@ -25,6 +25,11 @@ Find the modem's control port first: `mmcli -m 0` lists its ports (`cdc-wdm0 (mb
 | Serial fallback | `LPAC_APDU=at LPAC_APDU_AT_DEVICE=/dev/ttyUSBn`. ModemManager may already hold the tty |
 | USB reader or removable eUICC card | `LPAC_APDU=pcsc` (default backend) |
 
+`export` these variables in the shell, for example
+`export LPAC_APDU=mbim LPAC_APDU_MBIM_USE_PROXY=1`, so that every later `lpac` command uses the
+same backend and device. That includes the `notification` commands below. A bare `lpac` without
+them falls back to `pcsc` and doesn't reach the modem.
+
 `LPAC_APDU_MBIM_UIM_SLOT` and `LPAC_APDU_QMI_UIM_SLOT` pick the slot on dual-slot modules
 (default 1). HTTP goes through libcurl (`LPAC_HTTP=curl`, the default).
 
