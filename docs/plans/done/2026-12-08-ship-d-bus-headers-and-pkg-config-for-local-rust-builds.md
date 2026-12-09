@@ -1,9 +1,11 @@
 # Ship D-Bus headers and pkg-config for local Rust builds
 
-**Issue:** #1833 · **Status (2026-12-09): done.** Option 1 was approved, including the
-Breakage Gate. The first step 7 build (`c7cc941c`) failed `devel-exceptions-check` on
-`libsystemd.pc` (§ Step 7, first build). Step 7a added that one file, and the rebuild from
-`55a6bd91` passed every check, including the Axel acceptance (§ Step 7a results). Effort S.
+**Issue:** #1833 · **Status (2026-12-09): step 7b rebuild pending.** Option 1 was approved,
+including the Breakage Gate. The first step 7 build (`c7cc941c`) failed
+`devel-exceptions-check` on `libsystemd.pc` (§ Step 7, first build). Step 7a added that one
+file, and the rebuild from `55a6bd91` passed every check, including the Axel acceptance
+(§ Step 7a results). On review of #2008 the owner chose to ship systemd-libs' whole devel
+split instead of `libsystemd.pc` alone (§ Step 7b). Effort S.
 
 ## Problem
 
@@ -381,6 +383,34 @@ still fails, now at compile or link time instead of at pkg-config. The element h
   `libdbus-sys`'s build script: `pkg_config failed: Could not run … pkg-config --libs
   --cflags dbus-1 'dbus-1 >= 1.6'`, `The pkg-config command could not be found`, exit 101
   (`/var/tmp/gh1833-cargo-control.log`). That is the issue's original failure.
+
+## Step 7b: systemd-libs' whole devel split (2026-12-09)
+
+Codacy's review of #2008 pointed out that a lone `libsystemd.pc` makes `pkg-config --exists
+libsystemd` succeed for a package nothing can compile or link against, so configure-time
+probes that enable optional systemd support would fail instead of falling back. The owner
+chose option (a) from § Step 7, first build: ship all of systemd-libs' devel split.
+
+- `elements/dev/libsystemd-pc.bst` is gone. `elements/dev/systemd-libs-devel.bst` is a
+  `kind: filter` over `freedesktop-sdk.bst:components/systemd-libs.bst` with
+  `include: [devel]`, `exclude: [debug]`, `include-orphans: false` and no runtime-depends,
+  listed in `filesystem.bst` in its place.
+- `exclude: [debug]` is needed: systemd's devel rule `/usr/lib/**/include/**` also matches 81
+  debug-source headers under `/usr/lib/debug/source` (1,374,355 bytes). The compose's own
+  `debug` exclude would drop them too, but the filter's artifact is now exactly the 23 files.
+- `bst show --deps run dev/systemd-libs-devel.bst` lists only the filter. Its built artifact
+  holds the 19 headers, the `libsystemd.so -> libsystemd.so.0` and `libudev.so ->
+  libudev.so.1` symlinks, `libsystemd.pc` (560 bytes) and `libudev.pc` (558 bytes): 286,343
+  bytes in all, about 0.27 MiB more than step 7a. Neither `.pc` has a `Requires`.
+- `devel-exceptions-check` now also checks `sd-bus.h`, `libudev.h`, `libudev.pc`, the two new
+  symlinks and `pkg-config --libs --cflags` for `libsystemd` and `libudev`, and compiles,
+  links and runs a probe calling `sd_bus_error_is_set()`.
+- **Checked before the rebuild:** a throwaway image (`gh1833` plus the filter's checked-out
+  artifact, removed afterwards) **PASSED** the updated check. `gh1833` itself fails on
+  exactly the new checks.
+
+- [ ] **7b. Rebuild** from the branch head and re-run `devel-exceptions-check`, `boot-test`
+  and the size comparison.
 
 ## Risks
 

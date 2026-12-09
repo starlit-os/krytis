@@ -34,7 +34,7 @@ mise cracklib-dict-check      # pwscore must reject a dictionary word in the bui
 mise portal-routing-check     # which portal backend serves each interface under Umbriel (#1027)
 mise sigpolicy-check          # the container signature policy hosts enforce: in force, parses, key present (#418)
 mise swap-audit               # swap is zswap + swapfile, no zram, nothing overriding config/swap.bst (#510)
-mise devel-exceptions-check   # standalone, not in build's chain: dbus-1 headers/.pc/.so in the image, a C probe links and runs (#1833)
+mise devel-exceptions-check   # standalone, not in build's chain: dbus-1 and libsystemd headers/.pc/.so in the image, C probes link and run (#1833)
 mise generate-fakecap-manifest --pull # regenerate files/fakecap-manifest.tsv (only when elements change; --pull fetches artifacts the build never downloaded)
 mise chunkify                 # rechunk into composefs-ready component layers
 mise load-image-root          # copy krytis:latest into the ROOT podman store (sudo)

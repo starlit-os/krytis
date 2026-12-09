@@ -1,24 +1,28 @@
 #!/usr/bin/env bash
-#MISE description="Check the image's devel exceptions: pkg-config finds dbus-1 and a C probe against it compiles, links and runs (#1833)"
+#MISE description="Check the image's devel exceptions: pkg-config finds dbus-1 and libsystemd, and C probes against them compile, link and run (#1833)"
 #USAGE flag "--image <tag>" default="localhost/krytis:latest" help="Image to check"
 
 # Why this exists: #1833. oci/krytis/runtime.bst excludes the devel domain for
 # every element, so headers and .pc files reach the host image only through
 # oci/krytis/filesystem.bst: gcc's closure, dev/libdbus-devel.bst and
-# dev/libsystemd-pc.bst. pkgconf
+# dev/systemd-libs-devel.bst. pkgconf
 # comes from stacks/dev-tools.bst. A junction bump or a compose change can drop
 # any of them without failing the build, and `cargo build` of Axel
 # (libdbus-sys) is what breaks then. This probe runs in the built image:
 #
-#   files   dbus.h, dbus-arch-deps.h, dbus-1.pc, libsystemd.pc and the
-#           libdbus-1.so linker symlink exist, and the symlink resolves
+#   files   dbus.h, dbus-arch-deps.h, dbus-1.pc, sd-bus.h, libudev.h,
+#           libsystemd.pc, libudev.pc and the libdbus-1.so, libsystemd.so and
+#           libudev.so linker symlinks exist, and the symlinks resolve
 #   pc      `pkg-config --libs --cflags dbus-1` succeeds. That is the exact
 #           call the pkg-config crate makes for libdbus-sys (no --static).
 #           pkgconf resolves dbus-1.pc's `Requires.private: libsystemd` even
-#           so, which is why dev/libsystemd-pc.bst exists.
-#   probe   a C program calling dbus_get_version() compiles and links, with
-#           the source before the pkg-config flags so the library really
-#           resolves the symbol, and the program runs and exits 0
+#           so, which is why dev/systemd-libs-devel.bst exists. The same
+#           call for libsystemd and libudev succeeds too.
+#   probe   C programs calling dbus_get_version() and libsystemd's
+#           sd_bus_error_is_set() compile and link, with the source before
+#           the pkg-config flags so the library really resolves the symbol,
+#           and run and exit 0. Since `pkg-config --exists libsystemd`
+#           succeeds, building against it has to work as well (#2008)
 #
 # Light: one `podman run`, no VM. Standalone, not part of `mise run build`'s
 # gate chain. See docs/skills/bst.md § Shipping one element's devel split.
@@ -53,14 +57,19 @@ L=/usr/lib/x86_64-linux-gnu
 for f in /usr/include/dbus-1.0/dbus/dbus.h \
          "$L/dbus-1.0/include/dbus/dbus-arch-deps.h" \
          "$L/pkgconfig/dbus-1.pc" \
-         "$L/pkgconfig/libsystemd.pc"; do
+         /usr/include/systemd/sd-bus.h \
+         /usr/include/libudev.h \
+         "$L/pkgconfig/libsystemd.pc" \
+         "$L/pkgconfig/libudev.pc"; do
     if [ -f "$f" ]; then ok "files: $f"; else fail "files: $f missing"; fi
 done
-if [ -L "$L/libdbus-1.so" ] && [ -e "$L/libdbus-1.so" ]; then
-    ok "files: $L/libdbus-1.so -> $(readlink "$L/libdbus-1.so")"
-else
-    fail "files: $L/libdbus-1.so linker symlink missing or dangling"
-fi
+for so in libdbus-1.so libsystemd.so libudev.so; do
+    if [ -L "$L/$so" ] && [ -e "$L/$so" ]; then
+        ok "files: $L/$so -> $(readlink "$L/$so")"
+    else
+        fail "files: $L/$so linker symlink missing or dangling"
+    fi
+done
 
 if ! command -v pkg-config >/dev/null; then
     fail "pc: no pkg-config in the image"
@@ -74,6 +83,13 @@ else
     fail "pc: pkg-config --libs --cflags dbus-1"
     exit 1
 fi
+for m in libsystemd libudev; do
+    if out="$(pkg-config --libs --cflags "$m")"; then
+        ok "pc: pkg-config --libs --cflags $m -> $out"
+    else
+        fail "pc: pkg-config --libs --cflags $m"
+    fi
+done
 
 d="$(mktemp -d)"
 cat >"$d/probe.c" <<EOF
@@ -94,6 +110,21 @@ if cc "$d/probe.c" -o "$d/probe" $flags; then
     if out="$("$d/probe")"; then ok "probe: ran, $out"; else fail "probe: exited non-zero"; fi
 else
     fail "probe: cc failed"
+fi
+
+cat >"$d/sd.c" <<EOF
+#include <systemd/sd-bus.h>
+int main(void) {
+    return sd_bus_error_is_set(NULL);
+}
+EOF
+# Word splitting of the flags is intended.
+# shellcheck disable=SC2046
+if cc "$d/sd.c" -o "$d/sd" $(pkg-config --libs --cflags libsystemd); then
+    ok "probe: libsystemd compiled and linked"
+    if "$d/sd"; then ok "probe: libsystemd ran"; else fail "probe: libsystemd exited non-zero"; fi
+else
+    fail "probe: libsystemd cc failed"
 fi
 rm -rf "$d"
 exit "$status"
