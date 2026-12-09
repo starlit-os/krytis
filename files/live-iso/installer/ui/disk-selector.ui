@@ -3,13 +3,13 @@
   <requires lib="gtk" version="4.0"/>
   <requires lib="libadwaita" version="1.4"/>
   <template class="DiskSelector" parent="AdwNavigationPage">
-    <property name="title" translatable="yes">Install Bluefin</property>
+    <property name="title" translatable="yes">Install Krytis</property>
     <child>
       <object class="AdwPreferencesPage">
         <child>
           <object class="AdwPreferencesGroup">
             <property name="title" translatable="yes">Destination</property>
-            <property name="description" translatable="yes">Bluefin is installed on the disk you choose. Everything on that disk is erased.</property>
+            <property name="description" translatable="yes">Krytis is installed on the disk you choose. Everything on that disk is erased.</property>
             <child>
               <object class="GtkListBox" id="DiskList">
                 <style>
@@ -25,7 +25,7 @@
             <child>
               <object class="AdwSwitchRow" id="EncryptionRow">
                 <property name="title" translatable="yes">Disk Encryption</property>
-                <property name="subtitle" translatable="yes">Unlocked automatically by this computer's security chip. You get a recovery key at the end of the install.</property>
+                <property name="subtitle" translatable="yes">Protected by a passphrase you choose next, and optionally a security key or this computer's security chip.</property>
                 <property name="active">True</property>
                 <child type="prefix">
                   <object class="GtkImage">

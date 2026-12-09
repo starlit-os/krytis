@@ -93,7 +93,8 @@ boot setup** behind a VM test while bootc is asked for a command that does it (#
    service creates the account and applies the step 7 encryption options
    ([`docs/skills/live-iso.md`](../skills/live-iso.md) § The installer service).
 4. **Installer screens:** passphrase, security key, TPM, the account page, keymap and
-   timezone; Dakota's `.desktop` is `OnlyShowIn=GNOME`.
+   timezone. Done in #1942 ([`live-iso.md`](../skills/live-iso.md) § The installer
+   screens), including the launcher under Umbriel.
 5. **Signed live UKI** with a slim initramfs (decision B). Done in #1943: signed at
    publish next to fisherman's live UKI, 146.6 MB, ESP 152 MiB
    ([`live-iso.md`](../skills/live-iso.md) § The signed live UKI). The ISO build itself is

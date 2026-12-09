@@ -12,7 +12,7 @@
             <property name="spacing">12</property>
             <child>
               <object class="GtkButton">
-                <property name="label" translatable="yes">Try Bluefin</property>
+                <property name="label" translatable="yes">Try Krytis</property>
                 <signal name="clicked" handler="clicked_try"/>
                 <style>
                   <class name="pill"/>
@@ -21,7 +21,7 @@
             </child>
             <child>
               <object class="GtkButton">
-                <property name="label" translatable="yes">Install Bluefin</property>
+                <property name="label" translatable="yes">Install Krytis</property>
                 <signal name="clicked" handler="clicked_install"/>
                 <style>
                   <class name="pill"/>
@@ -33,7 +33,7 @@
         </property>
         <property name="description" translatable="yes">Try it for as long as you like, or install it now.
 Nothing is saved until you install.</property>
-        <property name="title" translatable="yes">Welcome to Bluefin</property>
+        <property name="title" translatable="yes">Welcome to Krytis</property>
         <property name="icon-name">computer-symbolic</property>
       </object>
     </property>
