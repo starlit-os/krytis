@@ -432,30 +432,71 @@ there is no local `:latest` (the `--payload-image` release-validation case).
 | dracut messages, then `dracut-initqueue timeout` | Squashfs/label mismatch — check `LiveOS/squashfs.img` and `krytis/live_label` |
 | `Permission denied (publickey)` in the harness | ISO built without `--debug` |
 
-### Live media want `dracut --omit shutdown` (2026-09-24, upstream dakota-iso `8ff32cc0`)
+### Live media want `dracut --omit shutdown` (2026-09-24, upstream dakota-iso `8ff32cc0`; fixed #1806)
 
-**What:** the dracut `shutdown` module re-execs into the initramfs at poweroff/reboot. On a
-read-only live root that hangs the shutdown transaction instead of powering the machine off.
-Upstream added `--omit "shutdown"` to its Debian cross-build with a comment that the flag
-"applies to every ISO, not only test builds" — a production-media fix that a CI gate merely
-happened to surface, not a CI workaround.
+**What:** the dracut `shutdown` module is the return to the initramfs at poweroff/reboot.
+systemd-shutdown pivots into `/run/initramfs` and runs its `/shutdown` script whenever that
+script exists. Upstream added `--omit "shutdown"` to its Debian cross-build because, on a
+read-only live root, the return hangs instead of powering off. Its comment says the flag
+"applies to every ISO, not only test builds". It is a production-media fix that a CI gate
+happened to surface, not a CI workaround. krytis's stage 2b (`initramfs-builder` in
+`live/Containerfile`) now passes the same flag (#1806). Stage 2a, the native path for RPM-based
+images that krytis never takes, does not.
 
-**krytis exposure:** `live/Containerfile` stage 2b (107-110) runs `DRACUT_NO_XATTR=1 dracut
--v --force --zstd --reproducible --no-hostonly --add "dmsquash-live" --add-drivers "squashfs
-overlay loop iso9660 sr_mod cdrom"` with no `--omit`; stage 2a's native invocation (70-72)
-has none either.
+**Before #1806 the module was half-installed.** Every `build-iso` logged
+`dracut-install: ERROR: installing 'poweroff'` (also `reboot`, `halt`) and `dracut[E]: FAILED`,
+and carried on. On 2026-12-08, `lsinitrd` of a stage 2b initramfs (Debian dracut 106-6) still
+listed `shutdown` among the dracut modules. It had `/shutdown`, `umount`, `losetup`, `stat`,
+`sleep`, `timeout` and the hook directories, but no `poweroff`, `reboot` or `halt`. The stage
+gets Debian's `systemd` through `dracut-core` → `udev`, but not `systemd-sysv`, the package
+that ships those three as symlinks to `systemctl`. `99shutdown/module-setup.sh` installs them
+with one `inst_multiple`. A missing name fails that call, but the rest of the install continues.
+`/shutdown` ends in `$ACTION -f -n` and then `emergency_shell`. With `poweroff` missing and
+`rd.shell` on the live command line (`live/src/live-cmdline.sh`), the return to the initramfs
+would have ended at an emergency shell.
 
-**Latent rather than observed, and the reason is the interesting part:** krytis's E2E gate
-powers the live VM down through the QEMU monitor and then quits it —
-`scripts/iso-install-fisherman.sh:121-123`, `system_powerdown`, `sleep 5`, `quit` — and that
-`quit` kills QEMU whether or not the guest ever completed its shutdown transaction. The gate
-structurally cannot see this hang. A human powering off real live media would.
+**Whether that path ran depends on the host side.** systemd-shutdown re-enters the initramfs
+only if `/run/initramfs/shutdown` exists. On the live root that file could come only from
+freedesktop-sdk dracut's `dracut-shutdown.service` (enabled in `sysinit.target.wants`). Its
+`ExecStop=dracut-initramfs-restore` runs because Debian's `dmsquash-live-root.sh` calls
+`need_shutdown`. Restore probes, in order:
+`/{efi,boot,boot/efi}/<machine-id>/<kver>/initrd`, `/lib/modules/<kver>/initrd`,
+`/boot/initramfs-<kver>.img`, `/boot/initr*<kver>*`, `/boot/initramfs-linux.img`,
+`/boot/initrd.img` and `/initrd.img`. The live root's initramfs is at
+`/usr/lib/modules/<kver>/initramfs.img`, and in the image inspected on 2026-12-08, `/boot` and
+`/efi` were empty. On that ISO restore finds nothing and exits 1, and
+`dracut-shutdown-onfailure.service` removes any `/run/initramfs/shutdown`. The #1806
+before/after check confirmed it (2026-12-09, two debug ISOs from one base image): on both,
+`/boot` and `/efi` were empty, restore exited 1, no `/run/initramfs/shutdown` appeared, and a
+guest `systemctl reboot` and `systemctl poweroff` both finished cleanly (`reboot: Power down`
+after 16 s and 19 s). So the half-installed module never ran on that ISO. The fix removes the
+build error and the latent hang, not an observed one. On a boot where something mounted at
+`/boot` or `/efi` holds a matching archive, restore unpacks *that* archive instead, and its own
+`/shutdown` decides power-off. `--omit shutdown` in stage 2b does nothing for an archive that
+didn't come from stage 2b.
 
-**Not the same thing as the note at `live/Containerfile:47`.** That comment is about
-*native* dracut failing at **build** time because its shutdown module cannot find
-poweroff/reboot/halt symlinks in a container build context — a build-time symptom, on a path
-krytis never takes. It is also plausibly why the omit was never added to the cross-build:
-the word "shutdown" was already in the file, attached to a different problem.
+**How to check a live session** (no root needed; liveuser's polkit rule allows the stop):
+`systemctl stop dracut-shutdown.service` runs the same restore that shutdown would. Then
+`systemctl show -p ExecStop dracut-shutdown.service` shows its exit status, and
+`ls -a /run/initramfs` shows whether a `shutdown` script appeared. Stopping the unit uses up
+this boot's restore: it doesn't run again at shutdown. So judge power-off on a fresh boot
+where the unit is left alone, as the #1806 check did (inspect on boot 1, `systemctl reboot`,
+then `systemctl poweroff` on boot 2 and read `dracut-shutdown.service` in the serial log).
+
+**krytis's E2E gate can't see a shutdown hang.** It powers the live VM down through the QEMU
+monitor and then quits it: `scripts/iso-install-fisherman.sh`, `system_powerdown`, `sleep 5`,
+`quit`. The `quit` kills QEMU whether or not the guest finished shutting down. To see a hang,
+let the guest power itself off and wait for QEMU to exit on its own.
+
+**Not the same thing as the stage 2a comment** about fc44 images. That comment is about
+*native* dracut failing at **build** time because its shutdown module can't find the
+poweroff/reboot/halt symlinks in a container. It's a build-time symptom, on a path krytis never
+takes. It is plausibly why the omit wasn't added to the cross-build sooner: the word
+"shutdown" was already in the file, attached to a different problem.
+
+**Goes away with `live/`.** The seed-and-migrate ISO (#1939, `mise run build-live-iso`) boots
+the image's own initramfs plus `live.cpio` and never runs Debian dracut. #1947 deletes this
+stage.
 
 ### `iso9660` vs `isofs`, `--filesystems` vs `--add-drivers` (2026-09-24, upstream dakota-iso `8ff32cc0`)
 
