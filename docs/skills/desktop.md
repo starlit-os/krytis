@@ -1078,8 +1078,16 @@ Read it as `mono1, boot, mono2`, and discard the sample on a clock error or when
 `mono2 − mono1` exceeds 5 ms. A single `mono, boot` pair inflates the result by however long
 the thread was preempted between the reads, and that can look like a suspend and swallow a
 deliberate click. The detection floor is 100 ms, which is 40 times the worst valid sampling
-error. A discarded sample keeps the last valid baseline. Each lock takes a fresh one, so a
-suspend while unlocked never counts later.
+error. Each lock takes a fresh baseline, so a suspend while unlocked never counts later.
+
+**A discarded baseline sample must clear the baseline, not keep the old one.** The first
+version kept the last valid baseline when the sample at a wake mark was discarded. Codacy's
+review of #2006 caught the result: the old baseline predates the suspend that was just marked,
+so the next deliberate button press or shortcut, however much later, looked like a missed
+suspend and was ignored. The baseline sample (at lock and at every wake mark) now retries up
+to three times. If every attempt is discarded, the baseline is cleared, which disarms suspend
+detection, and the next valid sample at an input re-arms it. A disarmed fallback only loses
+detection for that window. A stale one swallows a real click.
 
 **A grown offset can't prove the input caused the wake.** It only shows that a suspend
 happened since the baseline. The cost is bounded instead: every resume during a lock
@@ -1087,9 +1095,12 @@ re-baselines, so growth is visible only while the resume callback is still queue
 then marks the wake itself, so it fires once per suspend, and at most one input plus the
 following second is ignored. The decision is a pure function in `lockscreen_wake_guard.cpp`.
 Its test, `tests/lockscreen_wake_guard_test.cpp`, injects the clocks (input before the
-callback, a 200 ms preempted sample, clock errors, the floor, the expiry). krytis builds with
+callback, a 200 ms preempted sample, a discarded resume sample followed by a deliberate input,
+the lock-time retry, clock errors, the floor, the expiry). krytis builds with
 `-Dtests=disabled`, so run that test by hand. It only needs `g++ -std=c++23 -I src -I .` on
-the two files, not the whole meson tree.
+the two files, not the whole meson tree. Build it with noctalia's own warning flags
+(`_noctalia_cpp_args` in its `meson.build`, which include `-Wno-missing-field-initializers`).
+Plain `-Wextra -Werror` fails on the designated initializers in the test.
 
 **Testing it needs hardware.** QEMU has no s2idle or trackpad wake, so use adora with
 `mise run noctalia-session-try --debug`. Ignored actions are logged at debug level, as
