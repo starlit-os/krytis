@@ -1653,7 +1653,8 @@ the first `sbverify` passed, the second failed the build).
   symlink as a symlink. One named `vmlinuz` or `initramfs.img` pointing at
   `keys/db.key` resolves inside the `bst shell` mount, and `ukify` would embed the
   private key in the published UKI (Codacy on #2007). Both live UKI tasks therefore call
-  `require_plain_files "${WORK}"` (`mise/lib/boot-keys.sh`) after the last copy out of
+  `require_plain_files` (`mise/lib/boot-keys.sh`) on the sealed UKI before the host
+  parses its `.uname`, and on all of `${WORK}` after the last copy out of
   the image, including the dracut stage's output, and before the key copy exists. A new
   signing task that copies image files next to a key does the same.
 - **Resolve the payload to its image ID once, and give every tag a per-run name.**

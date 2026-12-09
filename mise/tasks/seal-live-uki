@@ -114,6 +114,8 @@ podman cp "${CTR}:/boot/EFI/Linux/krytis.efi" "${WORK}/krytis.efi" 2>/dev/null |
     echo "==> ERROR: ${IMAGE_REF} has no /boot/EFI/Linux/krytis.efi, so it isn't a sealed build." >&2
     exit 1
 }
+# Checked before the host parses it: a symlink could point it anywhere.
+require_plain_files "${WORK}/krytis.efi"
 UNAME=$(python3 scripts/live-uki-id.py section "${WORK}/krytis.efi" .uname | tr -d '[:space:]')
 [[ "${UNAME}" =~ ^[0-9][A-Za-z0-9._+-]*$ ]] || { echo "==> ERROR: unexpected .uname '${UNAME}'" >&2; exit 1; }
 podman cp "${CTR}:/usr/lib/os-release" "${WORK}/image-os-release"

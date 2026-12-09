@@ -91,6 +91,8 @@ podman cp "${CTR}:/boot/EFI/Linux/krytis.efi" "${WORK}/krytis.efi" 2>/dev/null |
 }
 # Data only from here on: nothing from the payload image is executed (Codacy on
 # #1997). The kernel version is the sealed UKI's own .uname section.
+# Checked before the host parses it: a symlink could point it anywhere.
+require_plain_files "${WORK}/krytis.efi"
 UNAME=$(python3 scripts/live-uki-id.py section "${WORK}/krytis.efi" .uname | tr -d '[:space:]')
 [[ "${UNAME}" =~ ^[0-9][A-Za-z0-9._+-]*$ ]] || { echo "==> ERROR: unexpected .uname '${UNAME}'" >&2; exit 1; }
 podman cp "${CTR}:/usr/lib/os-release" "${WORK}/image-os-release"
