@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #MISE description="Build and sign the live UKI a sealed ISO boots through shim, for one sealed image; --attach publishes it as an OCI referrer of that image's digest (#1822)"
-#USAGE flag "--image <ref>" default="localhost/krytis:sealed" help="The sealed image the ISO will embed as its payload. Its kernel, modules and tools are used"
+#USAGE flag "--image <ref>" default="localhost/krytis:sealed" help="The sealed image the ISO will embed as its payload. Its kernel, modules and dracut are used; the signing tools come from iso/tools.bst"
 #USAGE flag "--output-dir <dir>" default="output" help="Where krytis-live.efi and krytis-live.json go"
 #USAGE flag "--attach" help="Attach krytis-live.efi to ghcr.io/starlit-os/krytis@<digest> as an OCI referrer (publish.yml)"
 #USAGE flag "--digest-file <path>" default="krytis-sealed-digests.env" help="With --attach: the file 'mise run push --sealed' wrote; image_digest= names the manifest to attach to"
@@ -24,6 +24,12 @@
 # image's modules. The live squashfs is built from the unsigned image of the
 # same build, whose kernel and modules are identical (checked 2026-12-04:
 # :latest, :sealed and the live container hash the same, initramfs.img aside).
+#
+# The db key never meets the payload image's code (#1998): the image only
+# supplies files (podman cp) and runs its own dracut and the module-tree digest,
+# with no key mounted. ukify, the EFI stub, systemd-sbsign, sbverify and the SBAT
+# check run in `bst shell iso/tools.bst`, built from this checkout, as in
+# seal-seed-live-uki (#1997).
 
 set -euo pipefail
 
@@ -62,34 +68,80 @@ require_key_pairs files/boot-keys
 source live/src/live-cmdline.sh
 
 podman image exists "${IMAGE}" || { echo "==> ERROR: ${IMAGE} not found locally" >&2; exit 1; }
-if ! podman run --rm "${IMAGE}" sh -c '[ -f /boot/EFI/Linux/krytis.efi ]' 2>/dev/null; then
-    echo "==> ERROR: ${IMAGE} has no /boot/EFI/Linux/krytis.efi, so it isn't a sealed build." >&2
-    exit 1
-fi
-PAYLOAD_CONFIG="sha256:$(podman image inspect --format '{{.Id}}' "${IMAGE}")"
+# Resolved once, as seal-seed-live-uki does: every podman step below uses the
+# immutable ID, so a tag moved mid-run can't make the kernel, the module tree and
+# the recorded identity come from different images (Codacy on #2007).
+IMAGE_REF="${IMAGE}"
+IMAGE="$(podman image inspect --format '{{.Id}}' "${IMAGE_REF}")"
+PAYLOAD_CONFIG="sha256:${IMAGE}"
 
 mkdir -p "${OUT}"
 OUT="$(realpath "${OUT}")"
-WORK="$(mktemp -d -p /var/tmp krytis-live-uki-XXXXXX)"
-trap 'rm -rf "${WORK}"; podman rm -f krytis-live-uki-initramfs >/dev/null 2>&1 || true' EXIT
+# The work directory is inside the checkout whatever --output-dir is, because the
+# signing runs in `bst shell`, which in container mode only sees the checkout (as
+# /src). mktemp makes it 0700; it briefly holds a key copy.
+mkdir -p "${REPO_ROOT}/output"
+WORK="$(mktemp -d -p "${REPO_ROOT}/output" .seal-live-uki.XXXXXX)"
+CONTAINER="${BST_CONTAINER:-false}"
+host_path() {
+    if [ "$CONTAINER" = "true" ]; then
+        echo "/src/${1#"$REPO_ROOT"/}"
+    else
+        echo "$1"
+    fi
+}
+# Per-run names, so two runs at once can't retarget each other's tags.
+RUN="${WORK##*.}"
+RUN="${RUN,,}"
+SOURCE="localhost/krytis:live-uki-source-${RUN}"
+INITRAMFS_IMAGE="localhost/krytis-live-initramfs:${RUN}"
+INITRAMFS_CTR="krytis-live-uki-initramfs-${RUN}"
+CTR=""
+cleanup() {
+    [[ -n "${CTR}" ]] && podman rm -f "${CTR}" >/dev/null 2>&1
+    podman rm -f "${INITRAMFS_CTR}" >/dev/null 2>&1 || true
+    podman rmi "${SOURCE}" >/dev/null 2>&1 || true
+    podman rmi "${INITRAMFS_IMAGE}" >/dev/null 2>&1 || true
+    rm -rf "${WORK}"
+}
+trap cleanup EXIT
+
+# Files only: the payload image supplies the kernel, os-release and its sealed
+# UKI, and none of its code runs near the db key (#1998, as #1997 did for
+# seal-seed-live-uki). The kernel version is the sealed UKI's own .uname section.
+CTR=$(podman create "${IMAGE}" true)
+podman cp "${CTR}:/boot/EFI/Linux/krytis.efi" "${WORK}/krytis.efi" 2>/dev/null || {
+    echo "==> ERROR: ${IMAGE_REF} has no /boot/EFI/Linux/krytis.efi, so it isn't a sealed build." >&2
+    exit 1
+}
+# Checked before the host parses it: a symlink could point it anywhere.
+require_plain_files "${WORK}/krytis.efi"
+UNAME=$(python3 scripts/live-uki-id.py section "${WORK}/krytis.efi" .uname | tr -d '[:space:]')
+[[ "${UNAME}" =~ ^[0-9][A-Za-z0-9._+-]*$ ]] || { echo "==> ERROR: unexpected .uname '${UNAME}'" >&2; exit 1; }
+podman cp "${CTR}:/usr/lib/os-release" "${WORK}/image-os-release"
+podman cp "${CTR}:/usr/lib/modules/${UNAME}/vmlinuz" "${WORK}/vmlinuz"
+podman rm -f "${CTR}" >/dev/null
+CTR=""
+require_plain_files "${WORK}"
 
 # live/Containerfile's stages must be built FROM a localhost/ ref: podman
 # re-pulls a registry-named base in a multistage build (see its SOURCE_IMAGE note).
-SOURCE="localhost/krytis:live-uki-source"
 podman tag "${IMAGE}" "${SOURCE}"
 
-echo "==> [1/4] Building the live initramfs against ${IMAGE} (${PAYLOAD_CONFIG})..."
+echo "==> [1/4] Building the live initramfs against ${IMAGE_REF} (${PAYLOAD_CONFIG})..."
+# This stage runs the image's own Debian dracut. That's fine: no key is near it.
 podman build --target initramfs-builder \
     --build-arg TARGET=krytis \
     --build-arg "SOURCE_IMAGE=${SOURCE}" \
-    -t localhost/krytis-live-initramfs \
+    -t "${INITRAMFS_IMAGE}" \
     "${REPO_ROOT}/live"
-podman create --name krytis-live-uki-initramfs localhost/krytis-live-initramfs true >/dev/null
-podman cp krytis-live-uki-initramfs:/tmp/initramfs.img "${WORK}/initramfs.img"
-podman rm -f krytis-live-uki-initramfs >/dev/null
+podman create --name "${INITRAMFS_CTR}" "${INITRAMFS_IMAGE}" true >/dev/null
+podman cp "${INITRAMFS_CTR}:/tmp/initramfs.img" "${WORK}/initramfs.img"
+podman rm -f "${INITRAMFS_CTR}" >/dev/null
+# The dracut stage ran the image's code: its output gets the same check.
+require_plain_files "${WORK}"
 
 echo "==> [2/4] Recording what the UKI is built for..."
-UNAME=$(podman run --rm "${SOURCE}" sh -c 'ls /usr/lib/modules | sort -V | tail -1')
 podman run --rm -v "${REPO_ROOT}/scripts/live-uki-id.py:/run/live-uki-id.py:ro" "${SOURCE}" \
     python3 /run/live-uki-id.py compute "/usr/lib/modules/${UNAME}" --payload-config "${PAYLOAD_CONFIG}" \
     > "${WORK}/krytis.txt"
@@ -97,52 +149,57 @@ cat "${WORK}/krytis.txt"
 LABEL=$(tr -d '[:space:]' < krytis/live_label)
 TITLE=$(cat krytis/live_title)
 krytis_live_cmdline "${LABEL}" > "${WORK}/cmdline"
-VERSION=$(podman run --rm "${SOURCE}" sh -c '. /usr/lib/os-release; echo "${IMAGE_VERSION:-${VERSION_ID}}"')
+VERSION=$(sed -n 's/^IMAGE_VERSION="\{0,1\}\([^"]*\)"\{0,1\}$/\1/p' "${WORK}/image-os-release")
+[[ -n "${VERSION}" ]] ||
+    VERSION=$(sed -n 's/^VERSION_ID="\{0,1\}\([^"]*\)"\{0,1\}$/\1/p' "${WORK}/image-os-release")
+sed "s/^PRETTY_NAME=.*/PRETTY_NAME=\"${TITLE}\"/" "${WORK}/image-os-release" > "${WORK}/os-release"
 
 echo "==> [3/4] Building and signing krytis-live.efi..."
+# Assembled and signed in `bst shell iso/tools.bst`, built from this checkout:
+# ukify, the EFI stub and systemd-sbsign all come from there (#1998).
 # SOURCE_DATE_EPOCH = db.crt's notBefore, as Containerfile.seal-uki does for the
 # installed UKI, so a rebuild from the same inputs gives the same bytes.
+mise run bst --pull build iso/tools.bst
 EPOCH=$(python3 -c 'import ssl, sys; print(int(ssl.cert_time_to_seconds(sys.argv[1])))' \
     "$(openssl x509 -in files/boot-keys/db.crt -noout -startdate | cut -d= -f2)")
-podman run --rm \
-    -e SOURCE_DATE_EPOCH="${EPOCH}" -e TITLE="${TITLE}" -e UNAME="${UNAME}" \
-    -v "${WORK}:/work" \
-    -v "${REPO_ROOT}/files/boot-keys:/keys:ro" \
-    "${SOURCE}" sh -euc '
-        sed "s/^PRETTY_NAME=.*/PRETTY_NAME=\"${TITLE}\"/" /usr/lib/os-release > /work/os-release
-        cp "/usr/lib/modules/${UNAME}/vmlinuz" /work/vmlinuz
-        ukify build \
-            --linux /work/vmlinuz \
-            --initrd /work/initramfs.img \
-            --uname "${UNAME}" \
-            --cmdline @/work/cmdline \
-            --os-release @/work/os-release \
-            --section .krytis:@/work/krytis.txt \
-            --secureboot-private-key /keys/db.key \
-            --secureboot-certificate /keys/db.crt \
-            --signtool systemd-sbsign \
-            --sign-kernel \
-            --output /work/krytis-live.efi'
+cp files/boot-keys/db.crt "${WORK}/db.crt"
+cp scripts/sbat-check.py "${WORK}/sbat-check.py"
+install -d -m 0700 "${WORK}/keys"
+install -m 0600 files/boot-keys/db.key files/boot-keys/db.crt "${WORK}/keys/"
+mise run bst shell --mount "$(host_path "${WORK}")" /work iso/tools.bst -- -- \
+    env SOURCE_DATE_EPOCH="${EPOCH}" ukify build \
+        --linux /work/vmlinuz \
+        --initrd /work/initramfs.img \
+        --uname "${UNAME}" \
+        --cmdline @/work/cmdline \
+        --os-release @/work/os-release \
+        --section .krytis:@/work/krytis.txt \
+        --secureboot-private-key /work/keys/db.key \
+        --secureboot-certificate /work/keys/db.crt \
+        --signtool systemd-sbsign \
+        --sign-kernel \
+        --output /work/krytis-live.efi
+rm -rf "${WORK}/keys"
 
 echo "==> [4/4] Checking the signed UKI..."
+mise run bst shell --mount "$(host_path "${WORK}")" /work iso/tools.bst -- -- \
+    sh -euc 'sbverify --cert /work/db.crt /work/krytis-live.efi
+             python3 /work/sbat-check.py /work/krytis-live.efi systemd-stub'
+CMDLINE=$(python3 scripts/live-uki-id.py section "${WORK}/krytis-live.efi" .cmdline)
+case " ${CMDLINE} " in
+    *" root=live:LABEL=${LABEL} "*) ;;
+    *) echo "==> ERROR: .cmdline has no root=live:LABEL=${LABEL}: ${CMDLINE}" >&2; exit 1 ;;
+esac
+# The module-tree check reads the image's /usr/lib/modules, so it runs in the
+# image, with only the finished UKI mounted.
 podman run --rm \
-    -v "${WORK}:/work" \
-    -v "${REPO_ROOT}/files/boot-keys/db.crt:/run/db.crt:ro" \
-    -v "${REPO_ROOT}/scripts:/run/scripts:ro" \
-    -e UNAME="${UNAME}" -e LABEL="${LABEL}" -e PAYLOAD_CONFIG="${PAYLOAD_CONFIG}" \
-    "${SOURCE}" sh -euc '
-        sbverify --cert /run/db.crt /work/krytis-live.efi
-        python3 /run/scripts/sbat-check.py /work/krytis-live.efi systemd-stub
-        cmdline=$(python3 /run/scripts/live-uki-id.py section /work/krytis-live.efi .cmdline)
-        case " ${cmdline} " in
-            *" root=live:LABEL=${LABEL} "*) ;;
-            *) echo "FATAL: .cmdline has no root=live:LABEL=${LABEL}: ${cmdline}" >&2; exit 1 ;;
-        esac
-        python3 /run/scripts/live-uki-id.py check /work/krytis-live.efi "/usr/lib/modules/${UNAME}" \
-            --payload-config "${PAYLOAD_CONFIG}"'
+    -v "${WORK}/krytis-live.efi:/run/krytis-live.efi:ro" \
+    -v "${REPO_ROOT}/scripts/live-uki-id.py:/run/live-uki-id.py:ro" \
+    "${SOURCE}" python3 /run/live-uki-id.py check /run/krytis-live.efi "/usr/lib/modules/${UNAME}" \
+        --payload-config "${PAYLOAD_CONFIG}"
 
 cp "${WORK}/krytis-live.efi" "${OUT}/krytis-live.efi"
-python3 - "${WORK}/krytis.txt" "${VERSION}" "${IMAGE}" > "${OUT}/krytis-live.json" <<'PY'
+python3 - "${WORK}/krytis.txt" "${VERSION}" "${IMAGE_REF}" > "${OUT}/krytis-live.json" <<'PY'
 import json, sys
 section, version, image = sys.argv[1:]
 values = dict(line.split("=", 1) for line in open(section).read().splitlines() if "=" in line)
@@ -150,7 +207,6 @@ values.update({"image_version": version, "image": image})
 json.dump(values, sys.stdout, indent=2, sort_keys=True)
 print()
 PY
-podman rmi "${SOURCE}" >/dev/null 2>&1 || true
 echo "==> ${OUT}/krytis-live.efi ($(du -h "${OUT}/krytis-live.efi" | cut -f1)), for ${PAYLOAD_CONFIG}, version ${VERSION}"
 
 if [[ "${ATTACH}" -eq 1 ]]; then
@@ -161,7 +217,7 @@ if [[ "${ATTACH}" -eq 1 ]]; then
     pushed_config=$(oras manifest fetch --format go-template --template '{{.content.config.digest}}' \
         "${REGISTRY}@${image_digest}")
     if [[ "${pushed_config}" != "${PAYLOAD_CONFIG}" ]]; then
-        echo "==> ERROR: ${REGISTRY}@${image_digest} has config ${pushed_config}, not ${IMAGE}'s ${PAYLOAD_CONFIG}" >&2
+        echo "==> ERROR: ${REGISTRY}@${image_digest} has config ${pushed_config}, not ${IMAGE_REF}'s ${PAYLOAD_CONFIG}" >&2
         exit 1
     fi
     TOKEN="${GITHUB_TOKEN:-$(gh auth token)}"

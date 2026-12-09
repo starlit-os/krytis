@@ -43,3 +43,19 @@ require_key_pairs() {
         exit 1
     fi
 }
+
+# $@ = files or directories an image supplied, about to sit next to a key copy.
+# Exit 1 unless every one is only regular files and directories. A symlink
+# copied out of an image (podman cp keeps it) could point at keys/db.key
+# beside it, and ukify would then embed the private key in the published UKI
+# (Codacy on #2007). Call it after the last copy out of the image and before
+# the key is installed.
+require_plain_files() {
+    local bad
+    bad=$(find "$@" ! -type f ! -type d -print 2>&1) || bad="${bad:-find failed}"
+    if [ -n "$bad" ]; then
+        echo "==> ERROR: the image supplied something other than plain files:" >&2
+        printf '%s\n' "$bad" >&2
+        exit 1
+    fi
+}

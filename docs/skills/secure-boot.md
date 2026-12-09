@@ -1637,6 +1637,33 @@ the first `sbverify` passed, the second failed the build).
   --attach` (publish.yml, after cosign signs the sealed digest, before `:sealed` moves)
   attaches `krytis-live.efi` as an OCI referrer of type
   `application/vnd.starlit.krytis.live-uki.v1`, so `build-iso` never needs the db key.
+- **The db key never goes into the payload image's container (#1998).** Until #1998,
+  `seal-live-uki` ran `ukify --secureboot-private-key` inside the image it was signing
+  for, with the boot-keys directory mounted, so a compromised build input could read the
+  production key at publish. Now the image only hands over files (`podman cp` of the
+  sealed UKI, `vmlinuz`, `os-release`; the kernel version is the sealed UKI's `.uname`)
+  and runs two keyless steps: `live/Containerfile`'s dracut stage and
+  `live-uki-id.py compute`/`check` over its module tree. `ukify`, the EFI stub,
+  `systemd-sbsign`, `sbverify` and `sbat-check.py` run in `bst shell iso/tools.bst`,
+  the same split as `seal-seed-live-uki` (#1997). The key copy lives in a 0700
+  `mktemp` under the checkout's `output/` (container-mode `bst shell` only mounts the
+  checkout) and is deleted right after signing. Any new task that signs with the db
+  key follows this pattern: never `podman run <image-being-signed>` with a key mounted.
+- **Files from the image are data, but a symlink is a pointer.** `podman cp` copies a
+  symlink as a symlink. One named `vmlinuz` or `initramfs.img` pointing at
+  `keys/db.key` resolves inside the `bst shell` mount, and `ukify` would embed the
+  private key in the published UKI (Codacy on #2007). Both live UKI tasks therefore call
+  `require_plain_files` (`mise/lib/boot-keys.sh`) on the sealed UKI before the host
+  parses its `.uname`, and on all of `${WORK}` after the last copy out of
+  the image, including the dracut stage's output, and before the key copy exists. A new
+  signing task that copies image files next to a key does the same.
+- **Resolve the payload to its image ID once, and give every tag a per-run name.**
+  `seal-live-uki` used to `podman create`, `podman tag` and `inspect` the `--image`
+  name separately and tag it as a fixed `localhost/krytis:live-uki-source`, so a tag
+  moved mid-run (or a second run) could pair one image's kernel with another's
+  identity (Codacy on #2007). Both tasks now keep `IMAGE_REF` for messages and use the
+  ID everywhere else; `seal-live-uki`'s source tag, initramfs image and container carry
+  the work directory's random suffix and are removed on exit.
 - **A PE section name is at most 8 bytes.** `.krytisid` (9) can't exist; the identity
   section is `.krytis`. Check any new `ukify --section` name's length.
 - **Identify the payload by its config digest, not its manifest digest.** The image ID
