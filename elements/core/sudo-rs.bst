@@ -50,6 +50,7 @@ config:
     password        include         system-auth
     session         include         system-auth
     EOF
+  - "%{install-extra}"
 
 sources:
 - kind: git_repo
