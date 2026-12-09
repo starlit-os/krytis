@@ -1,11 +1,12 @@
 # Ship D-Bus headers and pkg-config for local Rust builds
 
-**Issue:** #1833 · **Status (2026-12-09): step 7b rebuild pending.** Option 1 was approved,
+**Issue:** #1833 · **Status (2026-12-09): done.** Option 1 was approved,
 including the Breakage Gate. The first step 7 build (`c7cc941c`) failed
 `devel-exceptions-check` on `libsystemd.pc` (§ Step 7, first build). Step 7a added that one
 file, and the rebuild from `55a6bd91` passed every check, including the Axel acceptance
 (§ Step 7a results). On review of #2008 the owner chose to ship systemd-libs' whole devel
-split instead of `libsystemd.pc` alone (§ Step 7b). Effort S.
+split instead of `libsystemd.pc` alone. The rebuild from `6c3047fd` passed every check
+(§ Step 7b). Effort S.
 
 ## Problem
 
@@ -409,8 +410,26 @@ chose option (a) from § Step 7, first build: ship all of systemd-libs' devel sp
   artifact, removed afterwards) **PASSED** the updated check. `gh1833` itself fails on
   exactly the new checks.
 
-- [ ] **7b. Rebuild** from the branch head and re-run `devel-exceptions-check`, `boot-test`
+- [x] **7b. Rebuild** from the branch head and re-run `devel-exceptions-check`, `boot-test`
   and the size comparison.
+
+**Step 7b results (2026-12-09, melog):**
+- **Build:** `mise run heavy-lock -- sh -c 'mise run build --pull && podman tag … gh1833 &&
+  mise run devel-exceptions-check --image localhost/krytis:gh1833'`
+  (`/var/tmp/gh1833-7b-build.log`). Every gate passed: `Lint passed`,
+  `umbriel-config-validate`, `cracklib-dict-check`, `portal-routing-check`,
+  `sigpolicy-check` and `swap-audit`. The image's `KRYTIS_COMMIT` is `6c3047fd`.
+- **`devel-exceptions-check` passed**, including `pkg-config --libs --cflags` for
+  `libsystemd` (`-lsystemd`) and `libudev` (`-ludev`) and the libsystemd probe.
+- **Boot:** `mise run heavy-lock -- mise run boot-test --image localhost/krytis:gh1833`
+  **PASSED** 5/5 (`/var/tmp/gh1833-7b-boot-test.log`).
+- **Size:** compared file by file with `localhost/krytis:gh1784`, `gh1833` adds **74 files,
+  788,765 bytes (0.75 MiB)** and removes none: step 7a's 52 files, minus nothing, plus
+  the 22 systemd-libs devel files that step 7a didn't ship. Other changed files:
+  `/usr/manifest.json` (+327 bytes), `/etc/ld.so.cache` (+256 bytes, the two new `.so`
+  links) and `/usr/bin/noctalia` (#1784's change in `gh1784`). Still under the plan's 1 MiB.
+- The Axel acceptance wasn't re-run: dbus-1 resolves the same way, and the files step 7b
+  adds don't change what `libdbus-sys` links.
 
 ## Risks
 
