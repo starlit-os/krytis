@@ -34,3 +34,11 @@ ELEMENT="${usage_element:-oci/krytis/image.bst}"
 # rust/llvm/bootstrap gcc uncached and the first branch that changed a Rust
 # element compiled them from scratch. With --push, everything built is pushed.
 ./mise/tasks/bst ${CONTAINER:-} ${PUSH:-} ${PULL:-} build --deps all --retry-failed "$ELEMENT"
+
+# With --push, also re-register any toolchain strong-key index entry bow lost
+# while its weak one survived: the build's own push skips those (#2013,
+# docs/skills/mise.md § A strong-key index entry evicted while the weak one
+# survives). The check reads oci/krytis/image.bst's closure, so only for that.
+if [ -n "${PUSH:-}" ] && [ "$ELEMENT" = oci/krytis/image.bst ]; then
+    mise run toolchain-cache-check --push --repair
+fi
