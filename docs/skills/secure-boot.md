@@ -1656,6 +1656,13 @@ the first `sbverify` passed, the second failed the build).
   `require_plain_files "${WORK}"` (`mise/lib/boot-keys.sh`) after the last copy out of
   the image, including the dracut stage's output, and before the key copy exists. A new
   signing task that copies image files next to a key does the same.
+- **Resolve the payload to its image ID once, and give every tag a per-run name.**
+  `seal-live-uki` used to `podman create`, `podman tag` and `inspect` the `--image`
+  name separately and tag it as a fixed `localhost/krytis:live-uki-source`, so a tag
+  moved mid-run (or a second run) could pair one image's kernel with another's
+  identity (Codacy on #2007). Both tasks now keep `IMAGE_REF` for messages and use the
+  ID everywhere else; `seal-live-uki`'s source tag, initramfs image and container carry
+  the work directory's random suffix and are removed on exit.
 - **A PE section name is at most 8 bytes.** `.krytisid` (9) can't exist; the identity
   section is `.krytis`. Check any new `ukify --section` name's length.
 - **Identify the payload by its config digest, not its manifest digest.** The image ID

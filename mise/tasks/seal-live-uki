@@ -68,7 +68,12 @@ require_key_pairs files/boot-keys
 source live/src/live-cmdline.sh
 
 podman image exists "${IMAGE}" || { echo "==> ERROR: ${IMAGE} not found locally" >&2; exit 1; }
-PAYLOAD_CONFIG="sha256:$(podman image inspect --format '{{.Id}}' "${IMAGE}")"
+# Resolved once, as seal-seed-live-uki does: every podman step below uses the
+# immutable ID, so a tag moved mid-run can't make the kernel, the module tree and
+# the recorded identity come from different images (Codacy on #2007).
+IMAGE_REF="${IMAGE}"
+IMAGE="$(podman image inspect --format '{{.Id}}' "${IMAGE_REF}")"
+PAYLOAD_CONFIG="sha256:${IMAGE}"
 
 mkdir -p "${OUT}"
 OUT="$(realpath "${OUT}")"
@@ -85,10 +90,18 @@ host_path() {
         echo "$1"
     fi
 }
+# Per-run names, so two runs at once can't retarget each other's tags.
+RUN="${WORK##*.}"
+RUN="${RUN,,}"
+SOURCE="localhost/krytis:live-uki-source-${RUN}"
+INITRAMFS_IMAGE="localhost/krytis-live-initramfs:${RUN}"
+INITRAMFS_CTR="krytis-live-uki-initramfs-${RUN}"
 CTR=""
 cleanup() {
     [[ -n "${CTR}" ]] && podman rm -f "${CTR}" >/dev/null 2>&1
-    podman rm -f krytis-live-uki-initramfs >/dev/null 2>&1 || true
+    podman rm -f "${INITRAMFS_CTR}" >/dev/null 2>&1 || true
+    podman rmi "${SOURCE}" >/dev/null 2>&1 || true
+    podman rmi "${INITRAMFS_IMAGE}" >/dev/null 2>&1 || true
     rm -rf "${WORK}"
 }
 trap cleanup EXIT
@@ -98,7 +111,7 @@ trap cleanup EXIT
 # seal-seed-live-uki). The kernel version is the sealed UKI's own .uname section.
 CTR=$(podman create "${IMAGE}" true)
 podman cp "${CTR}:/boot/EFI/Linux/krytis.efi" "${WORK}/krytis.efi" 2>/dev/null || {
-    echo "==> ERROR: ${IMAGE} has no /boot/EFI/Linux/krytis.efi, so it isn't a sealed build." >&2
+    echo "==> ERROR: ${IMAGE_REF} has no /boot/EFI/Linux/krytis.efi, so it isn't a sealed build." >&2
     exit 1
 }
 UNAME=$(python3 scripts/live-uki-id.py section "${WORK}/krytis.efi" .uname | tr -d '[:space:]')
@@ -111,19 +124,18 @@ require_plain_files "${WORK}"
 
 # live/Containerfile's stages must be built FROM a localhost/ ref: podman
 # re-pulls a registry-named base in a multistage build (see its SOURCE_IMAGE note).
-SOURCE="localhost/krytis:live-uki-source"
 podman tag "${IMAGE}" "${SOURCE}"
 
-echo "==> [1/4] Building the live initramfs against ${IMAGE} (${PAYLOAD_CONFIG})..."
+echo "==> [1/4] Building the live initramfs against ${IMAGE_REF} (${PAYLOAD_CONFIG})..."
 # This stage runs the image's own Debian dracut. That's fine: no key is near it.
 podman build --target initramfs-builder \
     --build-arg TARGET=krytis \
     --build-arg "SOURCE_IMAGE=${SOURCE}" \
-    -t localhost/krytis-live-initramfs \
+    -t "${INITRAMFS_IMAGE}" \
     "${REPO_ROOT}/live"
-podman create --name krytis-live-uki-initramfs localhost/krytis-live-initramfs true >/dev/null
-podman cp krytis-live-uki-initramfs:/tmp/initramfs.img "${WORK}/initramfs.img"
-podman rm -f krytis-live-uki-initramfs >/dev/null
+podman create --name "${INITRAMFS_CTR}" "${INITRAMFS_IMAGE}" true >/dev/null
+podman cp "${INITRAMFS_CTR}:/tmp/initramfs.img" "${WORK}/initramfs.img"
+podman rm -f "${INITRAMFS_CTR}" >/dev/null
 # The dracut stage ran the image's code: its output gets the same check.
 require_plain_files "${WORK}"
 
@@ -185,7 +197,7 @@ podman run --rm \
         --payload-config "${PAYLOAD_CONFIG}"
 
 cp "${WORK}/krytis-live.efi" "${OUT}/krytis-live.efi"
-python3 - "${WORK}/krytis.txt" "${VERSION}" "${IMAGE}" > "${OUT}/krytis-live.json" <<'PY'
+python3 - "${WORK}/krytis.txt" "${VERSION}" "${IMAGE_REF}" > "${OUT}/krytis-live.json" <<'PY'
 import json, sys
 section, version, image = sys.argv[1:]
 values = dict(line.split("=", 1) for line in open(section).read().splitlines() if "=" in line)
@@ -193,7 +205,6 @@ values.update({"image_version": version, "image": image})
 json.dump(values, sys.stdout, indent=2, sort_keys=True)
 print()
 PY
-podman rmi "${SOURCE}" >/dev/null 2>&1 || true
 echo "==> ${OUT}/krytis-live.efi ($(du -h "${OUT}/krytis-live.efi" | cut -f1)), for ${PAYLOAD_CONFIG}, version ${VERSION}"
 
 if [[ "${ATTACH}" -eq 1 ]]; then
@@ -204,7 +215,7 @@ if [[ "${ATTACH}" -eq 1 ]]; then
     pushed_config=$(oras manifest fetch --format go-template --template '{{.content.config.digest}}' \
         "${REGISTRY}@${image_digest}")
     if [[ "${pushed_config}" != "${PAYLOAD_CONFIG}" ]]; then
-        echo "==> ERROR: ${REGISTRY}@${image_digest} has config ${pushed_config}, not ${IMAGE}'s ${PAYLOAD_CONFIG}" >&2
+        echo "==> ERROR: ${REGISTRY}@${image_digest} has config ${pushed_config}, not ${IMAGE_REF}'s ${PAYLOAD_CONFIG}" >&2
         exit 1
     fi
     TOKEN="${GITHUB_TOKEN:-$(gh auth token)}"
