@@ -28,6 +28,16 @@ kind: cmake
 # CMP0170=NEW, and main declares 3.23). When a track PR brings in the FetchContent
 # release, add -DCMAKE_POLICY_DEFAULT_CMP0170=NEW and either a second git_repo source
 # for cJSON with FETCHCONTENT_SOURCE_DIR_CJSON pointed at it, or a desktop/cjson.bst.
+#
+# `lpac version` prints v0.0.0-unknown on v2.3.0, and git in build-depends doesn't help:
+# src/applet/version.c's `#include "version.h"` resolves to src/applet/version.h (same
+# directory first), which includes itself under #pragma once, so the generated
+# src/version.h with the git-describe string is never read (checked 2026-12-09; git
+# describe itself returns v2.3.0 in the sandbox). Upstream main has reworked that header
+# since; recheck `lpac version` on the next bump before adding components/git.bst.
+#
+# CMAKE_SKIP_INSTALL_RPATH: the top-level CMakeLists.txt sets an install RPATH of
+# %{libdir}/lpac for the optional shared libeuicc, which this static build never installs.
 
 build-depends:
 - freedesktop-sdk.bst:public-stacks/buildsystem-cmake.bst
@@ -48,6 +58,7 @@ variables:
     -DLPAC_WITH_APDU_QMI=ON
     -DLPAC_WITH_HTTP_CURL=ON
     -DFETCHCONTENT_FULLY_DISCONNECTED=ON
+    -DCMAKE_SKIP_INSTALL_RPATH=ON
 
 sources:
 - kind: git_repo

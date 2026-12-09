@@ -974,6 +974,11 @@ mise run bst -- artifact checkout --deps none --tar lpac.tar desktop/lpac.bst >/
 mv lpac.tar "$OUTDIR/" && tar -tvf "$OUTDIR/lpac.tar" | grep -v '^d'
 ```
 
+When you check the binary for a stray library path, grep `readelf -d` for `RPATH` as well as
+`RUNPATH`. A CMake install RPATH built in fdsdk's sandbox comes out as `DT_RPATH`: lpac's
+`/usr/lib/x86_64-linux-gnu/lpac` did, and `grep RUNPATH` missed it. `-DCMAKE_SKIP_INSTALL_RPATH=ON`
+drops it when the directory is never installed.
+
 ## `install -Dm###` modes are clamped to 644/755
 
 BuildStream's artifact storage only tracks two regular-file modes, like a git tree object: executable (755) or not (644). `install -Dm440`, `-Dm600`, etc. in `install-commands` are accepted without error but silently clamped to `0644` by the time the file lands in the artifact/image — there's no error or warning at build time. Verify actual perms with `bst artifact checkout --tar <element> --tar out.tar && tar tvf out.tar`; a plain `bst artifact checkout --directory` may also normalize/mangle modes on non-root checkout, so prefer `--tar` when checking this specifically.

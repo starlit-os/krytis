@@ -59,6 +59,13 @@ modem has registered again, and check that `notification list` ends up empty.
 
 `LIBEUICC_DEBUG_APDU=1` and `LIBEUICC_DEBUG_HTTP=1` print the APDU and SM-DP+ traffic.
 
+## `lpac version` prints `v0.0.0-unknown`
+
+That's an upstream `v2.3.0` bug, not a broken package: `src/applet/version.c` includes
+`version.h` and gets `src/applet/version.h` instead of the generated `src/version.h`, so
+the git-describe string never reaches the binary. The element header has the details.
+`lpac driver list` is the check that tells you which build you have.
+
 ## Updating lpac: the cJSON trap
 
 `v2.3.0` vendors cJSON. Upstream `main` fetches it with CMake `FetchContent` instead, which
