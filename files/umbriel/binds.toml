@@ -23,7 +23,7 @@
 #     the other two scratchpad binds remain.
 #
 # Action syntax: `<action> <args...>`, space-separated -- "spawn ghostty",
-# "column-move-to-workspace 1". Upstream e8ab5b00 (2026-10-29) dropped the old
+# "column-move-to-workspace --index 1". Upstream e8ab5b00 (2026-10-29) dropped the old
 # `<action>:<arg>` form outright, with no compatibility parse: a colon-form
 # action is now an unknown action name, the bind is skipped, and
 # `umbriel config validate` fails the whole config. Upstream's
@@ -208,16 +208,20 @@
 "Mod+Shift+U" = "workspace-move-down"
 "Mod+Shift+I" = "workspace-move-up"
 
-# niri: Mod+Ctrl+N move-column-to-workspace N.
-"Mod+Ctrl+1" = "column-move-to-workspace 1"
-"Mod+Ctrl+2" = "column-move-to-workspace 2"
-"Mod+Ctrl+3" = "column-move-to-workspace 3"
-"Mod+Ctrl+4" = "column-move-to-workspace 4"
-"Mod+Ctrl+5" = "column-move-to-workspace 5"
-"Mod+Ctrl+6" = "column-move-to-workspace 6"
-"Mod+Ctrl+7" = "column-move-to-workspace 7"
-"Mod+Ctrl+8" = "column-move-to-workspace 8"
-"Mod+Ctrl+9" = "column-move-to-workspace 9"
+# niri: Mod+Ctrl+N move-column-to-workspace N. `--index N` is position N on
+# the monitor under the pointer (noctalia-dev/umbriel's "Workspace
+# selectors" user guide). Since umbriel 4a21119a (v1.0.0) a bare `N` names a
+# workspace called "N" and fails with `unknown workspace` unless one exists
+# (#1980).
+"Mod+Ctrl+1" = "column-move-to-workspace --index 1"
+"Mod+Ctrl+2" = "column-move-to-workspace --index 2"
+"Mod+Ctrl+3" = "column-move-to-workspace --index 3"
+"Mod+Ctrl+4" = "column-move-to-workspace --index 4"
+"Mod+Ctrl+5" = "column-move-to-workspace --index 5"
+"Mod+Ctrl+6" = "column-move-to-workspace --index 6"
+"Mod+Ctrl+7" = "column-move-to-workspace --index 7"
+"Mod+Ctrl+8" = "column-move-to-workspace --index 8"
+"Mod+Ctrl+9" = "column-move-to-workspace --index 9"
 
 # ── Scroll wheel ─────────────────────────────────────────────────────────────
 # niri binds the vertical wheel to workspaces and the horizontal wheel to
