@@ -22,6 +22,7 @@ Agent entry point. Load only the skill for your current task — do not load eve
 | Find out whether an upstream accepts AI-assisted patches, issues or comments before proposing one (and how its rules treat krytis's `Assisted-by:` trailer), or add a row after a new carry or upstream citation (`mise run upstream-policy-check`) | [`docs/design/upstream-ai-policies.md`](design/upstream-ai-policies.md) |
 | List what krytis adds to the image outside freedesktop-sdk/gnome-build-meta, or update that list after adding/removing an element (`mise run image-inventory`) | [`docs/design/image-inventory.md`](design/image-inventory.md) |
 | Work with greetd / noctalia-greeter / wlroots rendering | [`docs/skills/desktop.md`](skills/desktop.md) |
+| Debug a `mise run dbus-activation-check` failure (two packages claim one D-Bus name), or remove a junction element's activation file without mirroring it | [`docs/skills/desktop.md`](skills/desktop.md) § Two activation files for one D-Bus name |
 | Change which terminal `Mod+Return` opens, or which one runs commands for other apps (`xdg-terminal-exec`, noctalia's `Terminal=true` entries) — they are wired separately | [`docs/skills/desktop.md`](skills/desktop.md) § TerminalEmulator is a category, not a capability |
 | PAM stack, keyring integration, FIDO2 auth flow | [`docs/skills/pam.md`](skills/pam.md) |
 | Understand why krytis runs oo7 rather than gnome-keyring, and what the cutover cost (#84, closed 2026-09-04) | [`docs/design/secrets-service.md`](design/secrets-service.md) |
