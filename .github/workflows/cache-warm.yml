@@ -281,6 +281,24 @@ jobs:
           uv run bst -o x86_64_v3 true --no-interactive build --deps all --retry-failed oci/krytis/image.bst 2>&1 \
             | tee "${RUNNER_TEMP}/bst-build.log"
 
+      # The build's pushes can't heal an evicted strong-key index entry: bst
+      # skips the push when the weak URN still resolves ("already has artifact
+      # … cached"), so cache-warm passed on 2026-12-09 while bow could not
+      # serve bootstrap/symlinks.bst, and publish's Toolchain cache gate failed
+      # (#2013). After a successful --deps all build the local cache holds the
+      # whole toolchain, so --repair can re-register whatever strong entry bow
+      # lost. See docs/skills/mise.md § A strong-key index entry evicted while
+      # the weak one survives.
+      - name: Repair bow's toolchain index
+        env:
+          BUILDBARN_PUSH_TOKEN: ${{ secrets.BUILDBARN_PUSH_TOKEN }}
+        run: |
+          if [ -z "${BUILDBARN_PUSH_TOKEN}" ]; then
+            echo "::warning::BUILDBARN_PUSH_TOKEN not set; skipping the bow index repair"
+            exit 0
+          fi
+          mise run toolchain-cache-check --push --repair
+
       - name: Print disk usage after build
         if: always()
         run: |
