@@ -1902,6 +1902,24 @@ So the X11-socket fix works only when the app's own window is on X11:
 reading the source on 2026-10-15, not from a run; `docs/design/proton-pass-flatpak.md` has
 the citations and the test matrix. It's why native `desktop/proton-pass.bst` stays.
 
+## Command-line clipboard tools use data-control, and only host clients get it
+
+`wl-copy` and `wl-paste` (`gnome-build-meta.bst:freedesktop-sdk-extra.bst:components/wl-clipboard.bst`,
+in `stacks/desktop.bst` since #1961) read and set the clipboard through the `ext`/`wlr`
+data-control protocols when the compositor offers them, so they work from a terminal with no
+surface of their own in focus. Umbriel creates both managers (`src/server/server.cpp`) and
+gives them to every unsandboxed client. A sandboxed client gets them only through a
+`[[security_context_rule]]` with `allow_globals` ([umbriel's security docs](https://github.com/noctalia-dev/umbriel/blob/main/docs/user/security.md),
+as of 2026-12-08). That is the same gate that breaks arboard in Flatpaks (§ above).
+
+A clipboard tool can be tested without a session or VM against a headless Umbriel, run the
+way `mise run compositor-smoke` runs it: `podman run --device /dev/dri`,
+`WLR_BACKENDS=headless`, and `umbriel -c <empty file> -s <probe script>`, where the probe
+writes its results to a file. Check the compositor's exit (0 or 124 from `timeout`) apart from
+the probe's results, and match each result as a whole line (`grep -qx text=hi`), so an empty
+paste can't pass. The #1961 plan (archived under `docs/plans/done/` once merged) has the
+full command, which also checks `--list-types` and a PNG byte comparison.
+
 ## Wine games lock the pointer to their window on umbriel: set `GrabPointer=N`
 
 World of Warcraft and Hearthstone under Faugus keep the pointer inside their window on

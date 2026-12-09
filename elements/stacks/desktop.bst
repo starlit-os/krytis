@@ -197,6 +197,14 @@ depends:
   # xdg-open: opens URLs/files via xdg-desktop-portal (org.freedesktop.portal.OpenURI).
   # Required for ghostty URL links and any app that calls xdg-open.
   - desktop/xdg-utils.bst
+  # wl-clipboard: wl-copy / wl-paste, the command-line Wayland clipboard
+  # (#1961). Axel's terminal composer pastes images with
+  # `wl-paste --list-types` / `--type image/png`, and editors and scripts copy
+  # through wl-copy. Umbriel offers ext/wlr data-control to unsandboxed
+  # clients, so both work from a terminal without a focused surface. wl-copy
+  # guesses MIME types with xdg-mime from desktop/xdg-utils.bst above.
+  # Reused from freedesktop-sdk-extra and kept current by track-core-junctions.
+  - gnome-build-meta.bst:freedesktop-sdk-extra.bst:components/wl-clipboard.bst
   # xdg-terminal-exec: XDG terminal execution spec — allows apps and the desktop
   # to open a terminal without hardcoding a specific emulator. Closes #171.
   - desktop/xdg-terminal-exec.bst

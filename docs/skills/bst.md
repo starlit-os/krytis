@@ -1312,7 +1312,27 @@ If the package already exists in `gnome-build-meta.bst`, no new `.bst` file is n
   the nested elements build against krytis's fdsdk (`mise run validate` resolves it cleanly).
   Its ref moves with gnome-build-meta's, so `track-core-junctions` still covers it.
 
-Check presence: `find .bst/staged-junctions/gnome-build-meta.bst/ -name "<name>.bst"`
+Check presence with `bst show`, not `find`. Check each candidate path with its own
+command: `bst show` stops at the first element it can't find, so one call naming both paths
+fails whenever either is absent.
+
+```shell
+mise run bst show --deps none --format '%{name} %{state}' gnome-build-meta.bst:<dir>/<name>.bst
+mise run bst show --deps none --format '%{name} %{state}' gnome-build-meta.bst:freedesktop-sdk-extra.bst:components/<name>.bst
+```
+
+`Could not find element` means the current junction ref doesn't have that path. Don't use
+`find .bst/staged-junctions/gnome-build-meta.bst/ -name "<name>.bst"` to answer that question:
+`.bst/staged-junctions/` keeps one directory per junction ref ever staged, so `find` also
+matches elements upstream has since deleted or moved. On 2026-12-08 it found eight stale
+`gnomeos-deps/wl-clipboard.bst` copies, though the element had moved to
+`freedesktop-sdk-extra.bst:components/` (#1961). `find` is still useful to *read* an element
+once `bst show` has confirmed it, but only in the directory for the current ref. The
+directory names are not the junction's cache key, so pick by time: right after the
+`bst show` above, the current ref is the most recently staged directory,
+`ls -td .bst/staged-junctions/gnome-build-meta.bst/*/ | head -1` (the nested
+`freedesktop-sdk-extra.bst` tree sits under its own `.bst/staged-junctions/` inside that
+directory, and the same rule applies there). A fresh worktree has only one directory.
 
 ### A junction bump that deletes an element surfaces in the vuln scan first
 
