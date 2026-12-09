@@ -187,8 +187,8 @@ In § Tracking cooldown, the "Nothing closes a tracking PR…" bullet (`:2452`):
 
 Order matters: cheap checks first, and the image build last. melog had 15/15 GB swap in use and a load average of ~15 on 2026-12-08. Before `mise run build`, check `free -g` and other threads' VMs, and prefer a quiet window or `mise run remote-build` from the laptop. Every heavy step runs under `mise run heavy-lock` (`AXEL.md` § Builds and VM runs share the machine with other threads). The image gets its own tag, `localhost/krytis:gh1980`, inside the same locked command as the build, so a queued job can't overwrite `latest` before the tag is taken.
 
-- [ ] **Refs resolve.** `mise run bst show --deps none --format '%{name} %{key}' desktop/umbriel.bst desktop/xdg-desktop-portal-umbriel.bst desktop/luciole.bst`. Expect three new keys (baseline on origin/main: `9a63ad68`, `5dde3bd3`, `43e2f040`).
-- [ ] **Track resolves to the hand-written refs, in a throwaway checkout.** Don't track in this worktree. `bst source track` rewrites `ref:` in place, and restoring by resetting `elements/` and reapplying a whole-tree patch risks the branch's other edits. Instead:
+- [x] **Refs resolve.** `mise run bst show --deps none --format '%{name} %{key}' desktop/umbriel.bst desktop/xdg-desktop-portal-umbriel.bst desktop/luciole.bst`. Expect three new keys (baseline on origin/main: `9a63ad68`, `5dde3bd3`, `43e2f040`).
+- [x] **Track resolves to the hand-written refs, in a throwaway checkout.** Don't track in this worktree. `bst source track` rewrites `ref:` in place, and restoring by resetting `elements/` and reapplying a whole-tree patch risks the branch's other edits. Instead:
   ```sh
   git worktree add --detach /var/tmp/krytis-gh1980-track HEAD   # this branch's committed state
   cd /var/tmp/krytis-gh1980-track
@@ -197,18 +197,18 @@ Order matters: cheap checks first, and the image build last. melog had 15/15 GB 
   cd - && git worktree remove --force /var/tmp/krytis-gh1980-track
   ```
   An empty diff (exit 0) means the glob resolves to exactly the refs from step 1. If upstream has tagged since, the diff shows the newer tag: update step 1 or note it. This is the first `bst source track` run for this issue; none was run during planning. If the throwaway checkout isn't available, restore only the three element files tracked (`git restore -- <those three paths>`), never all of `elements/`.
-- [ ] `mise run update-path-check` passes.
-- [ ] `mise run docs-links` passes.
-- [ ] `mise run build-changed --dry-run` lists the three elements, `config/umbriel-config.bst` and `config/umbriel-skel.bst` (through `files/umbriel/`), and nothing unexpected.
-- [ ] `mise run toolchain-cache-check --pull` passes (Toolchain Gate: the build must not start compiling freedesktop-sdk's toolchain).
-- [ ] **Build and tag under the lock:**
+- [x] `mise run update-path-check` passes.
+- [x] `mise run docs-links` passes.
+- [x] `mise run build-changed --dry-run` lists the three elements, `config/umbriel-config.bst` and `config/umbriel-skel.bst` (through `files/umbriel/`), and nothing unexpected.
+- [x] `mise run toolchain-cache-check --pull` passes (Toolchain Gate: the build must not start compiling freedesktop-sdk's toolchain).
+- [x] **Build and tag under the lock:**
   ```sh
   mise run heavy-lock -- sh -c \
     'mise run build --pull && podman tag localhost/krytis:latest localhost/krytis:gh1980'
   ```
   `build` also runs `lint`, `umbriel-config-validate`, `cracklib-dict-check`, `portal-routing-check`, `sigpolicy-check` and `swap-audit`. Record the `umbriel-config-validate` and `portal-routing-check` results in the PR body. Routing should be unchanged: the Umbriel portal for ScreenCast/Screenshot/InputCapture/GlobalShortcuts, and `luciole;gnome` for FileChooser.
-- [ ] **Headless smokes against the tag:** `mise run compositor-smoke --compositor umbriel --shipped-config --image localhost/krytis:gh1980` and `mise run umbriel-portal-smoke --image localhost/krytis:gh1980`. They show that v1.0.0 starts with krytis's merged config and that the portal path still works.
-- [ ] **Boot test in a Rex pane, under the lock:** `mise run heavy-lock -- mise run boot-test --image localhost/krytis:gh1980`. It is a root step, so it can't run in the agent's shell (`AXEL.md` § Root steps run in a Rex pane, not in the agent's shell). Tell the owner first so the PIN/touch prompt is expected, and say if the pane is queued on the lock.
+- [x] **Headless smokes against the tag:** `mise run compositor-smoke --compositor umbriel --shipped-config --image localhost/krytis:gh1980` and `mise run umbriel-portal-smoke --image localhost/krytis:gh1980`. They show that v1.0.0 starts with krytis's merged config and that the portal path still works.
+- [x] **Boot test in a Rex pane, under the lock:** `mise run heavy-lock -- mise run boot-test --image localhost/krytis:gh1980`. It is a root step, so it can't run in the agent's shell (`AXEL.md` § Root steps run in a Rex pane, not in the agent's shell). Tell the owner first so the PIN/touch prompt is expected, and say if the pane is queued on the lock.
 - [ ] **Graphical check by the owner** (logs don't prove a UI). Use two outputs if possible (two QEMU displays, or real hardware with two monitors), because the noctalia regression only shows when windows are filtered per output.
   - At the greeter, Umbriel is preselected and logs in.
   - `Mod+Ctrl+2` moves the focused column to position 2 on the monitor under the pointer. `Mod+2` and `Mod+Shift+2` (upstream defaults) still work.
@@ -217,7 +217,32 @@ Order matters: cheap checks first, and the image build last. melog had 15/15 GB 
   - **Dock with Active Monitor Only on:** it shows only the windows on the active monitor, and the list follows focus between outputs.
   - Expected result: these pass only with noctalia ≥ v5.7.0 (decision 1). With v5.6.0, the per-output views come up empty. With a single output, only the unfiltered taskbar mode can be checked, so say so in the PR body.
   - Record the results in the PR body.
-- [ ] Image version, in the booted VM: `umbriel --version` reports 1.0.0. `/usr/share/umbriel/config.toml` has `--index` binds.
+- [x] Image version, in the booted VM: `umbriel --version` reports 1.0.0. `/usr/share/umbriel/config.toml` has `--index` binds.
+
+## Verification results (2026-12-09, melog)
+
+Decision 1 went the (b) way without waiting: the build used this branch with #1987
+(noctalia v5.6.0 → v5.7.0, ref-only) merged in, in a throwaway checkout (`837974e1`), so
+the image is what `main` holds once both PRs land.
+
+- **Refs:** `bst show` gives new keys `a07bf3d5` (umbriel), `9e568548` (portal) and `aa78d909`
+  (luciole). In a throwaway checkout, `bst source track` on the three elements left
+  `git diff --exit-code` empty: the glob resolves to exactly the hand-written refs.
+- `update-path-check` and `docs-links` passed. `build-changed --dry-run` listed exactly the
+  three elements, `config/umbriel-config.bst` and `config/umbriel-skel.bst`.
+  `toolchain-cache-check --pull`: 67/67 in the local cache.
+- **Build** (`localhost/krytis:gh1980`, `KRYTIS_COMMIT=837974e1`): every gate passed: lint,
+  `umbriel-config-validate`, `cracklib-dict-check`, `portal-routing-check` (routing files
+  `/etc/xdg/xdg-desktop-portal/umbriel-portals.conf` and the umbriel portal's own),
+  `dbus-activation-check`, `sigpolicy-check` and `swap-audit`.
+- **Smokes:** `compositor-smoke --compositor umbriel --shipped-config` PASSED and
+  `umbriel-portal-smoke` PASSED.
+- **Versions in the image:** `umbriel 1.0.0 (v1.0.0)`, `noctalia v5.7.0`.
+  `/etc/xdg/umbriel/binds.toml` has the nine `column-move-to-workspace --index N` binds
+  (plus the header example), and `/usr/share/umbriel/config.toml` has upstream's nine
+  `workspace-switch --index` binds.
+- **Boot:** `boot-test --image localhost/krytis:gh1980` PASSED 5/5.
+- **Graphical check:** pending, the owner's (see Verification).
 
 ## Rollout
 
