@@ -42,7 +42,7 @@
 # Provisioning follows homed-ssh-fallback-test: SMBIOS credentials only, the
 # installed disk is never mutated, and only generate-disk needs root.
 #
-# --scenario swap (#1752, docs/plans/2026-11-22-oomd-swap-exhaustion.md step 2)
+# --scenario swap (#1752, docs/plans/done/2026-11-22-oomd-swap-exhaustion.md step 2)
 # replaces step 5's hog with ones that have no MemoryHigh=, so they fill RAM and
 # then the image's swapfile (#1750). It is a measurement as much as a test: each
 # run appends one row to --results with which mechanism killed (oomd, or the
