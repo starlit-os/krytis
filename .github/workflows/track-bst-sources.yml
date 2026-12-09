@@ -54,6 +54,7 @@ on:
           - xdg-desktop-portal-umbriel
           - luciole
           - md4c
+          - lpac
           - stb
           - libsodium
           - falcond
@@ -824,6 +825,7 @@ jobs:
       github.event.inputs.group == 'xdg-desktop-portal-umbriel' ||
       github.event.inputs.group == 'luciole' ||
       github.event.inputs.group == 'md4c' ||
+      github.event.inputs.group == 'lpac' ||
       github.event.inputs.group == 'stb' ||
       github.event.inputs.group == 'kmscon' ||
       github.event.inputs.group == 'libtsm' ||
@@ -961,6 +963,10 @@ jobs:
             element: desktop/md4c.bst
             branch: auto/track-md4c
             title: "chore(deps): update md4c"
+          - group: lpac
+            element: desktop/lpac.bst
+            branch: auto/track-lpac
+            title: "chore(deps): update lpac"
           - group: stb
             element: desktop/stb.bst
             branch: auto/track-stb

@@ -136,6 +136,7 @@ element does, its row's text is a review question.
 | `desktop/xdg-terminal-exec.bst` | xdg-terminal-exec. |
 | `config/xdg-terminals-list.bst` | Pins the command-running terminal to ghostty (#1005). |
 | `desktop/ddcutil.bst` | ddcutil, DDC/CI monitor control. |
+| `desktop/lpac.bst` | lpac, eSIM profile manager (LPA) for WWAN modules (#1083). |
 | `config/plymouth-theme.bst` | Plymouth spinner theme with the krytis watermark. |
 | `desktop/game-devices-udev.bst` | Game controller udev rules. |
 | `desktop/solaar.bst` | Solaar library, CLI and Logitech hidraw `uaccess` rule, for the noctalia MX Control plugin. |
