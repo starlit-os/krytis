@@ -41,10 +41,10 @@ ARTIFACT_TYPE="application/vnd.starlit.krytis.seed-live-uki.v1"
 # The El Torito ESP is 256 MiB and also holds shim, MokManager and systemd-boot.
 MAX_BYTES=$((240 * 1024 * 1024))
 
+# shellcheck source=mise/lib/boot-keys.sh
+source "$(dirname "${BASH_SOURCE[0]}")/../lib/boot-keys.sh"
 if [[ -z "${KEY_DIR}" ]]; then
     [[ -f files/boot-keys/db.key ]] || mise run pull-keys
-    # shellcheck source=mise/lib/boot-keys.sh
-    source "$(dirname "${BASH_SOURCE[0]}")/../lib/boot-keys.sh"
     require_key_pairs files/boot-keys
     KEY_DIR=files/boot-keys
 fi
@@ -105,6 +105,8 @@ for dir in lz4 842; do
 done
 podman rm -f "${CTR}" >/dev/null
 CTR=""
+# Before anything reads them on the host (step 3) or beside the key (step 4).
+require_plain_files "${WORK}"
 IMAGE_ID=$(python3 scripts/live-uki-id.py section "${WORK}/krytis.efi" .cmdline |
     grep -oE 'composefs\.digest=v1-sha512-12:[0-9a-f]+' | head -1 | cut -d: -f2)
 [[ -n "${IMAGE_ID}" ]] || { echo "==> ERROR: the sealed UKI's .cmdline names no composefs.digest" >&2; exit 1; }

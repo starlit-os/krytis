@@ -107,6 +107,7 @@ podman cp "${CTR}:/usr/lib/os-release" "${WORK}/image-os-release"
 podman cp "${CTR}:/usr/lib/modules/${UNAME}/vmlinuz" "${WORK}/vmlinuz"
 podman rm -f "${CTR}" >/dev/null
 CTR=""
+require_plain_files "${WORK}"
 
 # live/Containerfile's stages must be built FROM a localhost/ ref: podman
 # re-pulls a registry-named base in a multistage build (see its SOURCE_IMAGE note).
@@ -123,6 +124,8 @@ podman build --target initramfs-builder \
 podman create --name krytis-live-uki-initramfs localhost/krytis-live-initramfs true >/dev/null
 podman cp krytis-live-uki-initramfs:/tmp/initramfs.img "${WORK}/initramfs.img"
 podman rm -f krytis-live-uki-initramfs >/dev/null
+# The dracut stage ran the image's code: its output gets the same check.
+require_plain_files "${WORK}"
 
 echo "==> [2/4] Recording what the UKI is built for..."
 podman run --rm -v "${REPO_ROOT}/scripts/live-uki-id.py:/run/live-uki-id.py:ro" "${SOURCE}" \

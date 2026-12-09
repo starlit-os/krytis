@@ -1649,6 +1649,13 @@ the first `sbverify` passed, the second failed the build).
   `mktemp` under the checkout's `output/` (container-mode `bst shell` only mounts the
   checkout) and is deleted right after signing. Any new task that signs with the db
   key follows this pattern: never `podman run <image-being-signed>` with a key mounted.
+- **Files from the image are data, but a symlink is a pointer.** `podman cp` copies a
+  symlink as a symlink. One named `vmlinuz` or `initramfs.img` pointing at
+  `keys/db.key` resolves inside the `bst shell` mount, and `ukify` would embed the
+  private key in the published UKI (Codacy on #2007). Both live UKI tasks therefore call
+  `require_plain_files "${WORK}"` (`mise/lib/boot-keys.sh`) after the last copy out of
+  the image, including the dracut stage's output, and before the key copy exists. A new
+  signing task that copies image files next to a key does the same.
 - **A PE section name is at most 8 bytes.** `.krytisid` (9) can't exist; the identity
   section is `.krytis`. Check any new `ukify --section` name's length.
 - **Identify the payload by its config digest, not its manifest digest.** The image ID
