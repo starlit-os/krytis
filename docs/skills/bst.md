@@ -2406,6 +2406,13 @@ The switch is mechanical: replace the `tar` source with a `git_repo` source usin
 task if one existed. Drop the "no release tags exist" / "archive regenerates on
 every push" comments — they're no longer true.
 
+The same switch applies to a `git_repo` on a branch (`track: refs/heads/main`), as #1980 did
+for umbriel, its portal and luciole: change `track:` to `v*`, add the pre-release
+`exclude:` list and write the `<tag>-0-g<sha>` ref. Moving from `main` to the first tag is
+usually a step *forward*; check with `gh api repos/<org>/<repo>/compare/<tag>...<pin>`
+(status `behind` means the tag contains the pin). It can still carry behaviour changes that
+the config gates don't parse (`desktop.md` § A bare number became a workspace name).
+
 **The source stanza is mechanical; the dependency surface is not.** A re-pin that
 jumps many commits (noctalia: 99) can change what the upstream build requires.
 Before building, diff the upstream build file between old and new refs:
@@ -2574,7 +2581,7 @@ The cooldown script compares the newest candidate C (the working tree after the 
 - **Nothing closes a tracking PR whose update stops applying. Close it by hand, after the change that stopped it lands.** The table above covers only runs that have a candidate. When `bst source track` produces no diff, the "Check for changes" step sets `has_changes=false`. Both "Apply tracking cooldown" and "Create or update PR" are gated on `has_changes == 'true'`, so the open `auto/track-<name>` PR stays open with nothing left to update it. A PR that changes an element's `track:` so it resolves to the ref already pinned does exactly this. #1600 switched `desktop/oo7.bst` from `refs/heads/main` to release tags. That left #1580, a pending bump along `main`, open with no way to close itself.
   - **Timing.** Close the PR only after the replacing PR has merged. Before that, `main` still tracks the old way, so the next hourly run reopens a branch for it. The table's "closed PR" row then gives it `First-Seen: now` and a fresh 12h draft.
   - **Don't merge it instead.** It changes the same `ref:` line, so whichever lands second conflicts.
-  - `gh pr close <n> --delete-branch --comment "Superseded by #<m>: …"`. #1580 was closed this way on 2026-11-11, after #1600 merged.
+  - `gh pr close <n> --delete-branch --comment "Superseded by #<m>: …"`. #1580 was closed this way on 2026-11-11, after #1600 merged. #1980 did the same for umbriel and luciole (#1975, #1971).
 - **First-party sources are exempt.** The guard is against a hijacked third-party release. A changed file skips the cooldown only when it is a `.bst` whose first `url:` is under `kitten-lily/` or `starlit-os/` (today `desktop/noctalia.bst` and `desktop/presence-bridge.bst`). Every other changed file cools, including non-element files and noctalia-dev's `umbriel`/`noctalia-greeter`. An exempt candidate is never held back. The commit carries `Tracking-Cooldown: exempt (first-party source)`.
 - **Testing it:** `TRACKING_COOLDOWN_SECONDS` overrides the 43200s draft window, and `TRACKING_MERGE_AFTER_SECONDS` the 86400s merge window. The live smokes below ran with the 86400s draft window of the time.
   - **Live smoke.** On 2026-10-15, throwaway draft PR #1285 (branch `smoke/1271-cooldown`, outside `auto/`) changed only `README.md`, with a 90s window. It ran the three scripts against the real API and passed four checks:

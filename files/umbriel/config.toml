@@ -7,8 +7,9 @@
 #
 # Why an overlay (krytis#980). This file used to be all 836 lines of
 # noctalia-dev/umbriel's examples/config.toml, vendored once on 2026-09-10
-# (#775) with two edits applied. desktop/umbriel.bst tracks refs/heads/main and
-# is ref-bumped daily by .github/workflows/track-bst-sources.yml, so upstream's
+# (#775) with two edits applied. desktop/umbriel.bst tracked refs/heads/main then
+# (release tags since #1980) and was ref-bumped daily by
+# .github/workflows/track-bst-sources.yml, so upstream's
 # 2026-09-16 renames silently invalidated six settings here while nothing in
 # the tree noticed. `bst source track` cannot re-vendor a data file, so a full
 # copy is structurally guaranteed to rot against the binary beside it.

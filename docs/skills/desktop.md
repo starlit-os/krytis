@@ -159,8 +159,9 @@ Lookup picks exactly one file, and *then* that file's `[include]` list is
 expanded and deep-merged before any field is read — so a tier-2 file can pull
 tier 3 in by hand and layer onto it after all.
 
-Why it mattered: `desktop/umbriel.bst` uses `track: refs/heads/main` and is
-ref-bumped **daily** by `track-bst-sources.yml`, while `files/umbriel/config.toml`
+Why it mattered: `desktop/umbriel.bst` used `track: refs/heads/main` and was
+ref-bumped **daily** by `track-bst-sources.yml` (until #1980 moved it to release tags;
+a release bump can rename keys just the same), while `files/umbriel/config.toml`
 is a `kind: local` data file that `bst source track` cannot touch. A full copy
 is therefore structurally guaranteed to drift from the binary shipped beside
 it. It did, on 2026-09-16, six days after the vendor: upstream renamed
@@ -479,12 +480,11 @@ krytis's `/etc/xdg/xdg-desktop-portal/umbriel-portals.conf` (`default=umbriel;gn
 plus pins, #1029) shadows it for every interface those backends implement. See
 § xdg-desktop-portal routing.
 
-**Tracking caveat**: as of #774/#775, neither `noctalia-dev/umbriel` nor
-`noctalia-dev/xdg-desktop-portal-umbriel` has tags/releases (checked
-independently — the portal is a separate, younger repo). Both use
-`kind: git_repo`, `track: refs/heads/main` (same branch-tracking pattern as
-`desktop/stb.bst` below) until upstream cuts a first release each, then
-switch to `track: v*`.
+**Tracking**: `noctalia-dev/umbriel` and `noctalia-dev/xdg-desktop-portal-umbriel`
+tag releases `v*` separately (both first released v1.0.0 on 2026-12-08), and both
+elements track `v*` with the pre-release excludes (#1980; `refs/heads/main` before that).
+Because the two release on their own schedules, a portal feature that needs a new umbriel
+protocol lands only once both have released it.
 
 ## Umbriel is the default session (#1566)
 
@@ -1530,7 +1530,7 @@ Needs **no GPU, no seat and no root** — validation only parses — so unlike `
 it runs anywhere the image does, including CI.
 
 It exists because nothing previously connected `files/umbriel/` to the binary that
-reads it: `desktop/umbriel.bst` tracks `refs/heads/main` and is ref-bumped daily, and
+reads it: `desktop/umbriel.bst` tracks release tags (`refs/heads/main` until #1980), and
 `bst source track` cannot re-vendor a `kind: local` data file. Run it after any
 `chore(deps): update umbriel` bump, **before merging it**: PR checks never run this gate
 (`docs/skills/ci-runner.md` § PR build gate: `build-changed.yml`, blind spot 4), so #1450
@@ -1552,6 +1552,15 @@ none, and the config fails validation. It broke the 2026-11-02 scheduled publish
 `umbriel-config-validate` after the `cd09f82` ref bump. The same rename applies to `umbriel msg`
 and `[events]` command lines (`output-disable eDP-1`); `docs/user/actions.md` upstream lists
 every action's argument shape.
+
+**A bare number became a workspace name.** Upstream `4a21119a` (2026-12-07, in v1.0.0,
+`feat(workspace): add global workspace identity and home outputs`) made every workspace
+selector a name unless it is written `--index N`, which is position N on the monitor under the
+pointer. `"column-move-to-workspace 1"` still parses, so `umbriel-config-validate` passes, but
+at runtime it fails with `unknown workspace: 1`. Krytis's `Mod+Ctrl+1..9` binds went to
+`--index` in #1980. The same commit made workspace IDs independent of the output, which broke
+noctalia v5.6.0's per-output taskbar and dock filtering (noctalia-dev/noctalia#5693, fixed in
+v5.7.0). Read an umbriel bump's `docs/user/actions.md` diff, not just the validator's result.
 
 **`[input.focus] follows_mouse` became an enum.** Upstream `fabf40018f` (2026-11-12,
 `feat(input)!: add sloppy and always follows_mouse modes`) replaced the boolean with `"off"`,
