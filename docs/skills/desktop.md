@@ -609,7 +609,7 @@ The first one is `hide-single-session-selector.patch` (#1588).
 ## noctalia (shell) build dependencies
 
 `desktop/noctalia.bst` also uses `git_repo` with `track: v*` against upstream
-`noctalia-dev/noctalia`, plus one krytis patch (`docs/design/carried-patches.md`). So
+`noctalia-dev/noctalia`, plus krytis patches (`docs/design/carried-patches.md`). So
 upstream releases arrive as ordinary `auto/track-noctalia` PRs. From 2026-08 to 2026-11 it
 was instead pinned to the `kitten-lily/noctalia` fork's `feat/system-prompter` branch, for
 the native `org.gnome.keyring.SystemPrompter` oo7 needs. Upstream declined that
@@ -1041,6 +1041,70 @@ of the lock and unlock animations. The key is
 nothing. `[lockscreen] monitors = [...]` does not help either: when none of the listed
 connectors is present (e.g. undocked), `LockScreen::isInteractiveOutput()` falls back to
 treating every output as interactive, so the built-in panel gets the full animated lock.
+
+### A wake click must not press a lock-screen button
+
+*Source: #1784, seen on adora on 2026-11-25 during #1781. noctalia read at v5.6.0.*
+
+**What went wrong.** Suspend from the lock screen's Suspend button leaves the pointer resting
+on that button. Waking the laptop with a trackpad click then delivered the click to the lock
+surface as a press of Suspend, 8 ms after the resume, and the laptop went straight back to
+sleep. Upstream guards only lock-screen shortcut *keys* (`tryActionShortcut()`, 1 s after a
+wake mark). The session buttons' `onClick` called `invoke()` unguarded.
+
+**Reusing the key guard for clicks is not enough.** That guard starts at `markOutputsWoke()`,
+which `onSystemResumed()` calls from logind's `PrepareForSleep(false)` D-Bus callback
+(`src/app/application_services.cpp`). The waking input arrives over Wayland. Nothing orders
+the two event sources, so the input can be dispatched before the callback and pass the guard.
+The callback's info line `system resumed; rechecking…` is logged *before*
+`onSystemResumed()` marks the wake, so a log ordering shows when the callback started, not
+when the guard armed. One observed ordering can't settle a race.
+
+**What krytis carries** (`patches/noctalia/ignore-wake-click-on-session-buttons.patch`,
+`docs/design/carried-patches.md`): one predicate, `LockScreen::inWakeGuard()`, gates buttons
+and shortcuts. It is true in any of these cases:
+
+- **Outputs off**, as before.
+- **A resume is pending**: between the two `PrepareForSleep` edges, which
+  `application_services.cpp` now reports unconditionally (locked or not). If no resume edge
+  arrives, the flag expires after 30 s of `CLOCK_MONOTONIC`, which doesn't advance while
+  suspended.
+- **Within 1 s of a wake mark**, as before.
+- **Suspended time grew since the last wake mark.** This catches a sleep edge that was never
+  dispatched before the freeze, e.g. with no delay inhibitor held.
+
+**How the clocks are sampled.** `CLOCK_BOOTTIME − CLOCK_MONOTONIC` is the time spent suspended.
+Read it as `mono1, boot, mono2`, and discard the sample on a clock error or when
+`mono2 − mono1` exceeds 5 ms. A single `mono, boot` pair inflates the result by however long
+the thread was preempted between the reads, and that can look like a suspend and swallow a
+deliberate click. The detection floor is 100 ms, which is 40 times the worst valid sampling
+error. Each lock takes a fresh baseline, so a suspend while unlocked never counts later.
+
+**A discarded baseline sample must clear the baseline, not keep the old one.** The first
+version kept the last valid baseline when the sample at a wake mark was discarded. Codacy's
+review of #2006 caught the result: the old baseline predates the suspend that was just marked,
+so the next deliberate button press or shortcut, however much later, looked like a missed
+suspend and was ignored. The baseline sample (at lock and at every wake mark) now retries up
+to three times. If every attempt is discarded, the baseline is cleared, which disarms suspend
+detection, and the next valid sample at an input re-arms it. A disarmed fallback only loses
+detection for that window. A stale one swallows a real click.
+
+**A grown offset can't prove the input caused the wake.** It only shows that a suspend
+happened since the baseline. The cost is bounded instead: every resume during a lock
+re-baselines, so growth is visible only while the resume callback is still queued. Detection
+then marks the wake itself, so it fires once per suspend, and at most one input plus the
+following second is ignored. The decision is a pure function in `lockscreen_wake_guard.cpp`.
+Its test, `tests/lockscreen_wake_guard_test.cpp`, injects the clocks (input before the
+callback, a 200 ms preempted sample, a discarded resume sample followed by a deliberate input,
+the lock-time retry, clock errors, the floor, the expiry). krytis builds with
+`-Dtests=disabled`, so run that test by hand. It only needs `g++ -std=c++23 -I src -I .` on
+the two files, not the whole meson tree. Build it with noctalia's own warning flags
+(`_noctalia_cpp_args` in its `meson.build`, which include `-Wno-missing-field-initializers`).
+Plain `-Wextra -Werror` fails on the designated initializers in the test.
+
+**Testing it needs hardware.** QEMU has no s2idle or trackpad wake, so use adora with
+`mise run noctalia-session-try --debug`. Ignored actions are logged at debug level, as
+`ignoring lock-screen button "…"` or `ignoring lock-screen shortcut for "…"`.
 
 ### Trying a noctalia build in the running session
 
