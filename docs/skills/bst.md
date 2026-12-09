@@ -1632,7 +1632,7 @@ Every element must have a defined update path. **`bst source track` is a no-op o
 | Source kind | Update mechanism |
 |---|---|
 | `git_repo` with `track:` glob | Add a matrix entry to the `track` job in `.github/workflows/track-bst-sources.yml` |
-| `kind: tar` / `kind: remote` (tarball-pinned) | Add a row to `TARGETS` in `mise/tasks/tarball-update` and the name to the `track-tarball` matrix. Write a bespoke `<name>-update` task only when the element genuinely does not fit a provider — `ghostty-update` (33 Zig deps), `falcond-update`, and `tailscale-update` (two arch-conditional tarballs plus signature verification, § Verify the vendor's own signature in a bespoke update task) are the standing examples |
+| `kind: tar` / `kind: remote` / `kind: zip` (archive-pinned) | Add a row to `TARGETS` in `mise/tasks/tarball-update` and the name to the `track-tarball` matrix. `bst source track` is a no-op on `zip` too. For a monorepo with per-family release tags and `.zip` assets, use the `github-release-family` provider (`desktop/noto-sans-symbols2.bst`, #1950). Write a bespoke `<name>-update` task only when the element genuinely does not fit a provider — `ghostty-update` (33 Zig deps), `falcond-update`, and `tailscale-update` (two arch-conditional tarballs plus signature verification, § Verify the vendor's own signature in a bespoke update task) are the standing examples |
 | `kind: anitya` (release tarball listed on release-monitoring.org) | Add a matrix entry to the `track` job, the same as `git_repo`. `bst source track` resolves it. `anitya` must be registered in `project.conf` first; see § `kind: anitya` tracks release tarballs |
 
 ### Verify the vendor's own signature in a bespoke update task
@@ -2118,7 +2118,15 @@ fetch, with `{tag}`/`{ver}` placeholders. It prints the newest non-draft, non-pr
 release that carries all of them, and that release can be older than the newest one.
 `--current <ver>` stops the walk at the pinned release, so an updater never moves
 backwards and never fails just because newer releases lack the files.
-`--strip-suffix` handles tags like libsodium's `1.0.22-RELEASE`. Updaters that download
+`--strip-suffix` handles tags like libsodium's `1.0.22-RELEASE`. `--tag-prefix <prefix>` is
+for monorepos that tag one release stream per package, such as notofonts/symbols
+(`NotoSansSymbols2-v2.008` beside `NotoSansSymbols-v2.003`). Without it, a `{tag}.zip`
+template matches the sibling family's asset too, and the updater would switch fonts the
+day the sibling releases. In prefix mode, other tags are invisible: they are neither chosen
+nor matched against `--current`, even at the same version number. `{ver}` is the tag minus
+the prefix, and the walk pages through all releases (`per_page=100`), not just the newest
+30, because siblings can crowd those out (#1950). `mise run github-release-assets-test`
+covers both modes with fixture release lists. Updaters that download
 the tag archive (`archive/refs/tags/<tag>.tar.gz`, which exists for every tag) do not
 need it: `falcond-update`, `scx-loader-update` and `tarball-update`'s `github-tag`
 provider still read `releases/latest`.

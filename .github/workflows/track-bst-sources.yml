@@ -2524,6 +2524,7 @@ jobs:
           - buildstream-plugins
           - buildstream-plugins-community
           - zig-0.16
+          - noto-sans-symbols2
     env:
       BRANCH: auto/track-${{ matrix.name }}
     steps:

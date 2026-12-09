@@ -161,6 +161,10 @@ depends:
   # DejaVu: broad Unicode coverage fallback (Dingbats U+2700–U+27BF, geometric
   # shapes, etc.) — fills gaps in MonoLisaCode outside Nerd Font PUA ranges.
   - freedesktop-sdk.bst:components/dejavu-fonts.bst
+  # Noto Sans Symbols 2: Misc Technical / Geometric Shapes / arrows fallback
+  # (⏵ U+23F5 and friends) for terminal UIs. Rex Rune's fixed symbol-family
+  # list names it (#1950).
+  - desktop/noto-sans-symbols2.bst
   # Adwaita fonts: GNOME system UI font.
   - gnome-build-meta.bst:sdk/adwaita-fonts.bst
 

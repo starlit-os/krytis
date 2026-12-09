@@ -2348,6 +2348,23 @@ Add one `<alias>` block per distinct family name:
 
 The variable family name can be found with `fc-list | grep -i "monolisa"` on the booted image.
 
+### Apps with a fixed symbol-family list need that family installed
+
+Fontconfig's charset fallback finds any installed font that covers a codepoint, but some
+renderers skip it for script-less symbols. Rex Rune's `rune-text` serves those only from a
+fixed list: DejaVu Sans, Noto Sans, Noto Sans Symbols 2, Noto Sans Symbols, DejaVu Sans Mono
+and Noto Color Emoji. U+23F5 (⏵, in Claude Code's status line) was tofu there although Adwaita
+Mono covers it, because Adwaita Mono isn't on the list. krytis ships
+`desktop/noto-sans-symbols2.bst` for that reason (#1950). Before blaming an app, check which
+installed families cover the codepoint:
+
+```shell
+fc-list ':charset=23f5' family
+```
+
+If the covering families are all missing from the app's list, the fix is a font the app
+asks for by name, not a fontconfig alias.
+
 ## Diagnostic Commands (run on the booted image)
 
 ```bash
