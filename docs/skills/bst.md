@@ -3253,13 +3253,21 @@ mirror the target layout exactly. zirconium-hawaii had to restructure for this:
 - `adwaita.theme` was renamed to `index.theme`.
 - Presets were split into `system-preset/` and `user-preset/`.
 
-Everything in the directory ships, including a stray README. Modes come from the repo
+Everything in the directory ships, including a stray README, and everything in it is
+part of the cache key, ignored files included. A host-side `python3` that imports a
+module from the directory writes `__pycache__/` there and changes the key of the element
+and of everything depending on it. `seal-seed-live-uki` hit this mid-run (#2004): it
+built `iso/tools.bst`, then imported `files/live-iso/build.py` on the host, and its next
+`bst shell iso/tools.bst` refused to start because the key it had just built no longer
+existed. A task that runs Python from a `kind: local` source path exports
+`PYTHONDONTWRITEBYTECODE=1`. Modes come from the repo
 file's executable bit (§ `install -Dm###` modes are clamped to 644/755). `depends:` and
 `runtime-depends:` still work: the import plugin forbids neither, and zirconium-hawaii's
 plymouth element keeps one.
 
-**Krytis has no `kind: import` element today** (`grep -rn 'kind: import' elements`,
-2026-10-14), and 35 of the 36 `elements/config/*.bst` are `kind: manual`.
+**Krytis has one `kind: import` element, `iso/live-tools.bst`** (#1940), and 45 of the
+46 `elements/config/*.bst` are `kind: manual` (`git grep -l 'kind: import' -- elements`
+and `git grep -c 'kind: manual' -- 'elements/config/*.bst'`, 2026-12-09).
 
 - **Candidates:**
   - `config/bootc.bst` is the exact zirconium-hawaii case: a `kind: local` source

@@ -29,6 +29,11 @@ set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 cd "${REPO_ROOT}"
+# Step 3 imports files/live-iso/build.py, and files/live-iso is iso/live-tools.bst's
+# `kind: local` source: a __pycache__ written there changes iso/tools.bst's cache
+# key between step 2's build and step 4's `bst shell`, which then refuses to start
+# ("Elements need to be built or downloaded", #2004).
+export PYTHONDONTWRITEBYTECODE=1
 
 IMAGE="${usage_image:-localhost/krytis:sealed}"
 OUT="${usage_output_dir:-output}"
