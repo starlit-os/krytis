@@ -127,6 +127,65 @@ melog, 2026-12-07, from the published `:sealed` image at level 3:
 
 That is 4.65 GB, under fisherman's 4.84 GB sealed ISO.
 
+## The signed live UKI (`mise run seal-seed-live-uki`, #1943)
+
+With Secure Boot on, the ISO boots shim → Krytis-signed systemd-boot → a signed live
+UKI, as the fisherman sealed ISO does (owner decisions on #1823 step 6 and #1943). The
+sealed image's own UKI can't boot the live session: its command line is frozen and has
+no `root=LABEL=dakota-live`, no `dakota.live` and no live hook.
+
+- **What's in it:** the sealed image's kernel; `iso/live-initramfs.bst`, which is
+  `core/initramfs.bst`'s dracut configuration rebuilt without the NVIDIA and nouveau
+  drivers (122.7 MiB against the image's 231.8 MiB on 2026-12-08, most of the difference
+  being GSP firmware; the GPU driver loads from the live root after switch-root);
+  Dakota's `live.cpio` hook as a second initrd; and the live command line, with the boot
+  image ID read from the sealed UKI's own signed `.cmdline`. Hook and command line come
+  from `build.py`'s `live_hook()` and `live_options()` through
+  `files/live-iso/live-uki-parts.py`, so the signed and unsigned live boots can't
+  drift. The UKI is 146.6 MB, and the ISO's ESP 152 MiB of the 256 MiB El Torito cap.
+- **Bound to the exact kernel:** the element records the SHA-256 of the `vmlinuz` it was
+  built against (`vmlinuz-<uname>.sha256`), and the signing task refuses an image whose
+  kernel has another hash, even with the same version string. The task resolves the
+  image to its immutable ID once and uses that for every podman step.
+- **The payload image's code never runs:** it only supplies files (`podman cp`: kernel,
+  zram modules, kargs, `os-release`, the sealed UKI, whose `.uname` gives the kernel
+  version). `ukify`, the EFI stub and `systemd-sbsign` all come from `bst shell
+  iso/tools.bst`, built from the checkout, which assembles and signs the UKI with the key
+  (Codacy on #1997). `build.py` also refuses a UKI whose signed `.krytis` section names
+  another config digest than the input layout's (the original one: `fix-layout.py` may
+  rewrite the config). The work directory is a 0700 `mktemp` inside `--output-dir`, which must be in the
+  checkout so `bst shell` can mount it in container mode.
+- **`--attach` refuses a foreign signature:** it only publishes a UKI signed with the
+  certificate the image itself carries (`krytis-db.cer`), so a test key can't reach the
+  registry and `--live-uki auto` never picks a UKI the ISO build would reject.
+- **Where it's signed:** `publish.yml`, right after `seal-live-uki`, with the same db key,
+  attached to the `:sealed` manifest as an `application/vnd.starlit.krytis.seed-live-uki.v1`
+  referrer annotated with the image's config digest. The live initramfs is named for its
+  kernel (`initramfs-<uname>.img`), and the task refuses an image with another kernel.
+- **How the ISO gets it:** `mise run build-live-iso --live-uki auto` (the default) looks
+  the referrer up for the input image's manifest and config digest; a file path uses
+  that file; `none`, or no referrer (with a warning), builds the unsigned live entry,
+  which needs Secure Boot off. With a UKI, `build.py` checks that its `.cmdline` names
+  the seed's boot image, lays out shim as `BOOTX64.EFI`, the image's signed
+  systemd-boot as `grubx64.efi`, MokManager, and the UKI as `EFI/Linux/krytis-live.efi`,
+  which systemd-boot lists by itself. `build.py` refuses a UKI that `sbverify` doesn't
+  accept against the image's `krytis-db.cer`. It also puts `Enroll Krytis Secure Boot
+  key.cer` on the ESP, as the fisherman sealed ISO does: on a machine with only
+  Microsoft's keys shim can't verify systemd-boot and opens MokManager, whose "Enroll key
+  from disk" finds it. The installer deletes the UKI and that file from the target ESP.
+  `--live-uki auto` falls back to the unsigned entry only when the referrer lookup
+  succeeds and finds none; a missing `oras`, an auth or registry error stops the build.
+  Several referrers for one image (a re-seal) pick the newest
+  `org.opencontainers.image.created`, the digest breaking ties.
+- **Testing without the real key:** `mise run seal-seed-live-uki --key-dir <dir>` signs
+  with a throwaway `db.key`/`db.crt`, `mise run build-live-iso --live-uki <efi>
+  --live-uki-cert <dir>/db.crt` accepts that signature, and `mise run live-iso-install-test
+  --live-secure-boot --extra-mok <dir>/db.cer` boots the live ISO with Secure Boot on,
+  Microsoft's keys, and both Krytis's and the throwaway certificate in MokList.
+  The installer then finds Krytis's certificate already trusted and queues no MOK
+  request (`krytis-secure-boot enroll --if-needed` says `trusted`), so the test checks
+  for no `MokNew` in that mode and for exactly Krytis's certificate otherwise.
+
 ## The installer service (`files/live-iso/installer/daemon.py`)
 
 Dakota's service (`org.gnome.Installer1` on the system bus, `dakota-installer.service`) with
@@ -299,9 +358,9 @@ label instead (CodeQL `py/clear-text-logging-sensitive-data` on #1962). Needs KV
 
 ## Known limits (tracked elsewhere)
 
-- **No signed live UKI.** The live entry boots the image's kernel and initramfs unsigned,
-  so the ISO boots only with Secure Boot off. #1943. The ESP is close to the 256 MiB El
-  Torito cap (kernel + initramfs ≈ 249 MiB, #1823 step 3).
+- **The signed live UKI depends on publish.** Without a `seed-live-uki` referrer (an image
+  published before #1943, or a local build) the ISO falls back to the unsigned live
+  entry, which boots only with Secure Boot off (§ The signed live UKI).
 - **A disc boot may attach the medium twice (not verified on Krytis as of 2026-12-08).**
   The hybrid GPT is written for 512-byte sectors, so on a 2048-byte optical drive the
   kernel finds no partitions, and udev's `blkid` builtin pulls in

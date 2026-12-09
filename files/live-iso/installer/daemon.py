@@ -925,10 +925,14 @@ class Installer:
             os.unlink(f'{WORK}/fs/{SEALED_MARKER}')
         finally:
             quiet('umount', f'{WORK}/fs')
-        # The live kernel and initramfs: the UKI carries its own.
+        # The live kernel and initramfs: the UKI carries its own. The ISO has
+        # either an unsigned live entry's directory or, since #1943, the signed
+        # live UKI, which systemd-boot would otherwise list on the installed system.
         for d in os.listdir(f'{e}/EFI/Linux'):
             if d.startswith('bootc_composefs-'):
                 shutil.rmtree(f'{e}/EFI/Linux/{d}')
+        if os.path.exists(f'{e}/EFI/Linux/krytis-live.efi'):
+            os.unlink(f'{e}/EFI/Linux/krytis-live.efi')
         with open(entry, 'w') as f:
             f.write(f'title {rel.get("PRETTY_NAME", rel.get("NAME", "Linux"))}\n'
                     f'version {version}\n'
@@ -1092,13 +1096,19 @@ class Installer:
         run('mount', esp, f'{WORK}/esp')
         try:
             e = f'{WORK}/esp'
-            bootdir = next(d for d in os.listdir(f'{e}/EFI/Linux')
-                           if d.startswith('bootc_composefs-'))
-            for junk in (f'{e}/loader/entries/dakota-live.conf',
-                         f'{e}/EFI/Linux/{bootdir}/live.cpio',
-                         f'{e}/Enroll Dakota Secure Boot key.cer'):
-                if os.path.exists(junk):
-                    os.unlink(junk)
+            # Krytis (#1943): an ISO with the signed live UKI has no unsigned live
+            # entry and no kernel directory, only EFI/Linux/krytis-live.efi.
+            bootdir = next((d for d in os.listdir(f'{e}/EFI/Linux')
+                            if d.startswith('bootc_composefs-')), None)
+            junk = [f'{e}/loader/entries/dakota-live.conf',
+                    f'{e}/Enroll Dakota Secure Boot key.cer',
+                    f'{e}/Enroll Krytis Secure Boot key.cer']
+            if bootdir:
+                junk.append(f'{e}/EFI/Linux/{bootdir}/live.cpio')
+            for path in junk:
+                if os.path.exists(path):
+                    os.unlink(path)
+            os.makedirs(f'{e}/loader/entries', exist_ok=True)
             rel = os_release()
             os_id = rel.get('ID', 'bluefin').replace('-', '_')
             version = rel.get('VERSION_ID', '0')
@@ -1108,6 +1118,9 @@ class Installer:
                 # bootc install does for a sealed image.
                 self._finish_sealed(e, esp, target, digest, entry, rel, os_id, version)
             else:
+                if not bootdir:
+                    raise RuntimeError('The install media has no kernel for an unsealed '
+                                       'image: its ESP holds only a signed live UKI.')
                 with open(entry, 'w') as f:
                     f.write(f'title {rel.get("NAME", "Krytis")}\n'
                             f'version {version}\n'

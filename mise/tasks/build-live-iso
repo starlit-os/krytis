@@ -6,6 +6,8 @@
 #USAGE flag "--zstd-level <n>" default="3" help="zstd level for the btrfs seed (1-15). Higher is smaller and slower"
 #USAGE flag "--pull" help="Pull iso/tools.bst's dependencies from krytis's bow cache (mise run bst --pull; BUILDBARN_PULL_TOKEN or fnox)"
 #USAGE flag "--keep-work" help="Keep the work directory (the copied image and the seed tree) after the build"
+#USAGE flag "--live-uki <file|auto|none>" default="auto" help="The signed live UKI to boot through shim (#1943). auto: the image's published referrer from mise run seal-seed-live-uki, if there is one; a file: that one (mise run seal-seed-live-uki --output-dir); none: the unsigned live entry, which needs Secure Boot off"
+#USAGE flag "--live-uki-cert <file>" help="Tests only: the certificate the --live-uki file is signed with, instead of the image's krytis-db.cer (mise run seal-seed-live-uki --key-dir)"
 #USAGE flag "--allow-unsealed" help="Accept an image without a signed UKI (development builds from an unsealed image). Default: fail unless the image is sealed"
 
 # The second Krytis ISO, next to fisherman's (`mise run build-iso`), until it
@@ -38,6 +40,8 @@ ZSTD_LEVEL="${usage_zstd_level:-3}"
 KEEP_WORK="${usage_keep_work:-false}"
 REQUIRE_SEALED_UKI=1
 [ "${usage_allow_unsealed:-false}" = "true" ] && REQUIRE_SEALED_UKI=0
+LIVE_UKI="${usage_live_uki:-auto}"
+LIVE_UKI_CERT="${usage_live_uki_cert:-}"
 BST_PULL=()
 [ "${usage_pull:-false}" = "true" ] && BST_PULL=(--pull)
 # The date written into the filesystems, so the same input gives the same ISO.
@@ -69,7 +73,7 @@ case "$OUTPUT_DIR/" in
         ;;
 esac
 WORK="$(mktemp -d "${OUTPUT_DIR}/live-iso-work.XXXXXX")"
-mkdir -p "$WORK/build" "$WORK/out" "$WORK/containers"
+mkdir -p "$WORK/build" "$WORK/out" "$WORK/containers" "$WORK/live-uki"
 cleanup() {
     if [ "$KEEP_WORK" != "true" ]; then
         rm -rf "$WORK"
@@ -121,6 +125,74 @@ cp files/container-sigpolicy/krytis.yaml "$WORK/containers/registries.d/"
 skopeo --policy "$POLICY" --registries.d "$WORK/containers/registries.d" \
     copy --preserve-digests --remove-signatures "$IMAGE" "oci:${WORK}/image:${ORIGIN}"
 
+# The signed live UKI (#1943). It hangs on the image's manifest as a referrer of
+# type seed-live-uki, annotated with the image's config digest, which is what
+# `mise run seal-seed-live-uki --attach` signed it for.
+LIVE_UKI_FILE=""
+case "$LIVE_UKI" in
+    none) ;;
+    auto)
+        read -r MANIFEST CONFIG < <(python3 -I - "$WORK/image" <<'PY'
+import json, sys
+layout = sys.argv[1]
+manifest = json.load(open(f"{layout}/index.json"))["manifests"][0]["digest"]
+config = json.load(open(f"{layout}/blobs/sha256/{manifest.split(':')[1]}"))["config"]["digest"]
+print(manifest, config)
+PY
+)
+        # The referrer hangs on the image's own repository: the input's for a
+        # registry image, else the --origin repository it updates from.
+        case "$IMAGE" in
+            docker://*) REPO="${IMAGE#docker://}" ;;
+            *) REPO="$ORIGIN" ;;
+        esac
+        REPO="${REPO%%@*}"
+        case "${REPO##*/}" in *:*) REPO="${REPO%:*}" ;; esac
+        REF="${REPO}@${MANIFEST}"
+        # Only a lookup that worked and found nothing falls back to the unsigned
+        # entry; a missing oras, a registry or an auth failure stops the build.
+        command -v oras >/dev/null 2>&1 || {
+            echo "ERROR: --live-uki auto needs oras (mise install oras), or pass --live-uki none" >&2
+            exit 1
+        }
+        if ! REFERRERS=$(oras discover --format json \
+                --artifact-type application/vnd.starlit.krytis.seed-live-uki.v1 "$REF"); then
+            echo "ERROR: looking up the live UKI referrer of ${REF} failed (above)." >&2
+            exit 1
+        fi
+        # Newest creation time first, the digest as the tie-break, so reruns agree
+        # when an image was sealed more than once.
+        FOUND=$(printf '%s' "$REFERRERS" | python3 -I -c '
+import json, sys
+config = sys.argv[1]
+found = [r for r in json.load(sys.stdin).get("referrers") or []
+         if r.get("annotations", {}).get("dev.starlit.krytis.seed-live-uki.payload-config") == config]
+found.sort(key=lambda r: (r["annotations"].get("org.opencontainers.image.created", ""), r["digest"]))
+print(found[-1]["digest"] if found else "")
+' "$CONFIG")
+        if [ -n "$FOUND" ]; then
+            echo "==> signed live UKI: ${REPO}@${FOUND}"
+            oras pull --output "$WORK/live-uki" "${REPO}@${FOUND}"
+            LIVE_UKI_FILE="$WORK/live-uki/krytis-seed-live.efi"
+        else
+            echo "==> WARNING: no signed live UKI for ${REF} (${CONFIG}); the ISO's live session" >&2
+            echo "    boots only with Secure Boot off. Sign one: mise run seal-seed-live-uki" >&2
+        fi
+        ;;
+    *)
+        [ -f "$LIVE_UKI" ] || { echo "ERROR: --live-uki ${LIVE_UKI} not found" >&2; exit 1; }
+        cp "$LIVE_UKI" "$WORK/live-uki/krytis-seed-live.efi"
+        LIVE_UKI_FILE="$WORK/live-uki/krytis-seed-live.efi"
+        ;;
+esac
+LIVE_UKI_ENV=()
+[ -n "$LIVE_UKI_FILE" ] && LIVE_UKI_ENV=(LIVE_UKI=/live-uki/krytis-seed-live.efi)
+if [ -n "$LIVE_UKI_CERT" ]; then
+    [ -n "$LIVE_UKI_FILE" ] || { echo "ERROR: --live-uki-cert needs a --live-uki file" >&2; exit 1; }
+    cp "$LIVE_UKI_CERT" "$WORK/live-uki/test-cert"
+    LIVE_UKI_ENV+=(LIVE_UKI_CERT=/live-uki/test-cert)
+fi
+
 echo "==> [2/4] building iso/tools.bst"
 mise run bst "${BST_PULL[@]}" build iso/tools.bst
 
@@ -140,12 +212,13 @@ mise run bst "${BST_PULL[@]}" shell \
     --mount "$(host_path "$WORK/image")" /image \
     --mount "$(host_path "$WORK/build")" /build \
     --mount "$(host_path "$WORK/out")" /out \
+    --mount "$(host_path "$WORK/live-uki")" /live-uki \
     iso/tools.bst -- -- \
     unshare --map-root-user \
     env WORK=/build ROOT_WORK=/build TMPDIR=/build \
         SOURCE_DATE_EPOCH="$SOURCE_DATE_EPOCH" \
         SEED_ZSTD_LEVEL="$ZSTD_LEVEL" \
-        REQUIRE_SEALED_UKI="$REQUIRE_SEALED_UKI" \
+        REQUIRE_SEALED_UKI="$REQUIRE_SEALED_UKI" "${LIVE_UKI_ENV[@]}" \
         python3 /usr/libexec/dakota-live-iso/build.py /image /out "$ORIGIN"
 
 echo "==> [4/4] output"

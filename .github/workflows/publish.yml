@@ -509,6 +509,17 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: mise run seal-live-uki --attach --digest-file krytis-sealed-digests.env
 
+      - name: Sign the seed-and-migrate live UKI and attach it to the sealed digest
+        # The seed-and-migrate ISO (build-live-iso.yml) boots shim → systemd-boot
+        # → this one (#1943): the sealed image's kernel, iso/live-initramfs.bst and
+        # Dakota's live hook, with the seed's live command line. Same key and the
+        # same reason as the step above; build-live-iso finds it by the payload's
+        # config digest.
+        if: env.PUBLISH_SEALED == 'true'
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: mise run seal-seed-live-uki --attach --digest-file krytis-sealed-digests.env
+
       - name: Promote :sealed to the verified image
         if: env.PUBLISH_SEALED == 'true'
         env:

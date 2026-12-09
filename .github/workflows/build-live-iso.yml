@@ -56,7 +56,8 @@ jobs:
           version: 2026.12.5
           experimental: true
           # docs/skills/ci-runner.md § CI installs only the mise tools a job runs.
-          install_args: python uv
+          # oras: build-live-iso looks up the signed live UKI referrer (#1943).
+          install_args: python uv oras
           # krytis-vps only; see build-iso.yml's step of this name (#1127).
           cache: false
 

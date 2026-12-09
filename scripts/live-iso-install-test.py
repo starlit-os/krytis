@@ -179,6 +179,7 @@ class VM:
         self.qemu = executable("qemu-system-x86_64")
         self.fw_vars = executable("virt-fw-vars")
         self.cert = None
+        self.live_secure_boot = False
 
     def path(self, name):
         return os.path.join(self.w, name)
@@ -255,6 +256,11 @@ def options(**kw):
 
 def live(vm, ser, encrypt):
     ser.root_prompt()
+    if vm.live_secure_boot:
+        st, out = ser.sh("mokutil --sb-state; bootctl status 2>/dev/null | grep -E 'Stub:|Current Entry'")
+        check("live session booted with Secure Boot enforcing", "SecureBoot enabled" in out,
+              out.strip()[:200])
+        check("live session booted the signed live UKI", "krytis-live.efi" in out, out.strip()[:200])
     st, out = ser.sh("gdbus introspect --system -d org.gnome.Installer1 "
                      "-o /org/gnome/Installer | grep -E 'Get|Install'")
     check("service answers introspection", st == 0 and "GetEncryptionOptions" in out)
@@ -332,15 +338,28 @@ def live(vm, ser, encrypt):
     # boot stands in for the user enrolling it (MokNew dropped, MokList set).
     # MokNew is an EFI_SIGNATURE_LIST sequence: compare the certificate bytes and count
     # the X.509 entries, rather than trusting a fingerprint.
-    st, out = ser.sh(f"base64 -w0 /sys/firmware/efi/efivars/MokNew-{SHIM_LOCK_GUID}", show=False)
-    try:
-        mok_new = base64.b64decode(re.sub(r"\s", "", out))[4:]  # drop the attribute word
-    except ValueError:
+    var = f"/sys/firmware/efi/efivars/MokNew-{SHIM_LOCK_GUID}"
+    st, out = ser.sh(f"if [ -e {var} ]; then base64 -w0 {var}; else echo ABSENT; fi", show=False)
+    if st == 0 and out.strip() == "ABSENT":
         mok_new = b""
-    x509_lists = mok_new.count(EFI_CERT_X509)
-    check("MOK request queued for Krytis's certificate",
-          st == 0 and vm.cert is not None and vm.cert in mok_new and x509_lists == 1,
-          f"{len(mok_new)} bytes, {x509_lists} X.509 list(s)")
+    else:
+        # Present: it has to be readable and decodable, or the check fails.
+        try:
+            mok_new = base64.b64decode(re.sub(r"\s", "", out), validate=True)[4:] if st == 0 else None
+        except ValueError:
+            mok_new = None
+        if not mok_new:
+            mok_new = None
+    x509_lists = (mok_new or b"").count(EFI_CERT_X509)
+    if vm.live_secure_boot:
+        # Krytis's certificate is already in MokList (--live-secure-boot), so the
+        # installer must see the machine as trusted and queue nothing.
+        check("no MOK request: Krytis's certificate is already trusted",
+              mok_new == b"", "absent" if mok_new == b"" else "present or unreadable")
+    else:
+        check("MOK request queued for Krytis's certificate",
+              mok_new and vm.cert is not None and vm.cert in mok_new and x509_lists == 1,
+              f"{len(mok_new or b'')} bytes, {x509_lists} X.509 list(s)")
     ser.send("sync; systemctl poweroff\r")
     return True
 
@@ -429,6 +448,12 @@ def main():
     p.add_argument("--code", required=True)
     p.add_argument("--vars", required=True)
     p.add_argument("--encrypt", action="store_true")
+    # #1943: boot the live ISO through shim with Secure Boot on. MOK holds Krytis's
+    # db certificate (for systemd-boot) and any --extra-mok, such as the throwaway
+    # certificate a test live UKI was signed with.
+    p.add_argument("--live-secure-boot", action="store_true")
+    p.add_argument("--krytis-cert", default="")
+    p.add_argument("--extra-mok", action="append", default=[])
     args = p.parse_args()
     vm = VM(args)
     mode = "encrypted" if args.encrypt else "plain"
@@ -436,8 +461,16 @@ def main():
     with open(vm.path("target.raw"), "wb") as f:
         f.truncate(40 << 30)
     try:
-        print("==> live boot (Secure Boot off)", flush=True)
-        vm.vars("--set-false", "SecureBootEnable")
+        if args.live_secure_boot:
+            print("==> live boot (Secure Boot enforcing, Microsoft keys, Krytis MOK)", flush=True)
+            moks = []
+            for cert in [args.krytis_cert, *args.extra_mok]:
+                moks += ["--add-mok", SHIM_LOCK_GUID, regular_file(cert)]
+            vm.vars("--enroll-microsoft", "--sb", *moks)
+            vm.live_secure_boot = True
+        else:
+            print("==> live boot (Secure Boot off)", flush=True)
+            vm.vars("--set-false", "SecureBootEnable")
         if live(vm, vm.start("live", True), args.encrypt):
             vm.wait_off()
             print("==> installed boot (Secure Boot enforcing, Microsoft keys, Krytis MOK)", flush=True)
