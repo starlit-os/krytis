@@ -213,6 +213,15 @@ hits, runs `bst artifact push` for candidates, then registers the strong URN
 only after confirming that bow storage holds the matching local Artifact proto.
 It rechecks those artifacts for pullability.
 
+`cache-warm.yml` runs that repair after every build (#2013), and so does
+`mise run warm-cache --push` for the default `oci/krytis/image.bst` target. Its
+`--deps all` build leaves the whole toolchain in the local cache, which is what
+repair needs. Before that, cache-warm run 48273250356 passed on 2026-12-09 while
+its push of `bootstrap/symlinks.bst` was skipped as “already has artifact
+bbd9ac44 cached”, and the publish after it failed its Toolchain cache gate on
+`bootstrap/symlinks.bst (not in index)`. A passing cache-warm therefore means bow
+can serve the toolchain, not only that the build pushed what it built.
+
 When you stop a build, make sure its sandbox stops too. Killing only the `bst` client
 can leave `buildbox-run`/`bwrap` compiling under `systemd --user` with nobody to collect
 the result. Find them with `ps -eo pid,ppid,etimes,args | grep buildbox`; a `buildbox-*`
