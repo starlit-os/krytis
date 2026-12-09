@@ -1,6 +1,8 @@
 # Live initramfs dracut `shutdown` module error
 
-Tracked in [Krytis #1806](https://github.com/starlit-os/krytis/issues/1806).
+Tracked in [Krytis #1806](https://github.com/starlit-os/krytis/issues/1806). **Status (2026-12-09): done.**
+The owner chose to fix now and approved `--omit shutdown` with unsigned debug ISOs only
+(no `seal-live-uki` or `live-shim-boot-test`). Results: § Verification results.
 
 ## Why
 
@@ -131,7 +133,7 @@ The runtime checks are the same for both ISOs. Over SSH (liveuser/`live`, port 2
   `reboot: Restarting system` followed by a new boot banner. If polkit refuses liveuser, run it in
   the owner's Rex pane.
 
-- [ ] **Step 1, the baseline (old guest).** Use an existing debug fisherman ISO only if its
+- [x] **Step 1, the baseline (old guest).** Use an existing debug fisherman ISO only if its
       provenance is known: the commit it was built from and the base image ID, matching
       `gh1806-base`. (The ISOs in `output/` on melog as of 2026-12-08 are seed-and-migrate
       `krytis-live-seed.iso`, which doesn't qualify.) Otherwise, run
@@ -140,32 +142,61 @@ The runtime checks are the same for both ISOs. Over SSH (liveuser/`live`, port 2
       the baseline module list from that same build:
       `lsinitrd` of the stage 2b image (or of `images/pxeboot/initrd.img` on the ISO). Use this
       baseline for the comparison, not the 2026-12-05 count in Findings 1.
-- [ ] **Step 2, the patched stage.** Run
+- [x] **Step 2, the patched stage.** (Covered by Step 3's ISO build: the same stage, same base, and `lsinitrd` of its installer image.) Run
       `mise run heavy-lock -- podman build --target initramfs-builder --build-arg TARGET=krytis --build-arg SOURCE_IMAGE=localhost/krytis:gh1806-base -t localhost/krytis-live-initramfs:gh1806 live/`.
       The log must have no `dracut-install: ERROR` and no `dracut[E]: FAILED`. The `lsinitrd`
       module list must equal Step 1's list minus `shutdown`, and `/shutdown` must be absent.
-- [ ] **Step 3, the patched ISO.** On the branch, run `mise run build-iso --debug` against
+- [x] **Step 3, the patched ISO.** On the branch, run `mise run build-iso --debug` against
       `gh1806-base`, then the locked `iso-boot-live` script (AXEL.md § `iso-boot-live` the same way).
       Run (a)–(c) and save the serial logs.
-- [ ] **Step 4, compare.** Put a before/after table in the PR: restore outcome, power-off result
+- [x] **Step 4, compare.** Put a before/after table in the PR: restore outcome, power-off result
       and time, and reboot result. If the baseline already powered off and rebooted cleanly, the
       PR says the old error didn't matter at runtime on this ISO, and that the change removes the
       build error and the latent hang. If the baseline hung, the PR says the error did matter.
-- [ ] **The sealed path** (`seal-live-uki` → `live-shim-boot-test`) uses the same stage and needs the
+- [ ] **The sealed path** (not run: the owner approved the unsigned test only) (`seal-live-uki` → `live-shim-boot-test`) uses the same stage and needs the
       signing keys (`pull-keys`). See Decision 3.
 
 ## Steps
 
-- [ ] Owner: Decisions 1–3.
-- [ ] Edit `live/Containerfile` stage 2b.
-- [ ] Update `docs/skills/krytis-live-config.md` in the same commit.
-- [ ] `mise run docs-links`
-- [ ] Verification steps 1–4 (baseline first), each heavy step under `heavy-lock`. Paste the serial-log excerpts into the PR.
-- [ ] Open the PR. The body says why image gates don't apply and links the evidence. `Closes #1806`.
-- [ ] `git mv docs/plans/2026-12-08-investigate-live-initramfs-dracut-error.md docs/plans/done/` in the same PR, after the evidence is recorded.
+- [x] Owner: Decisions 1–3.
+- [x] Edit `live/Containerfile` stage 2b.
+- [x] Update `docs/skills/krytis-live-config.md` in the same commit.
+- [x] `mise run docs-links`
+- [x] Verification steps 1–4 (baseline first), each heavy step under `heavy-lock`. Paste the serial-log excerpts into the PR.
+- [x] Open the PR. The body says why image gates don't apply and links the evidence. `Closes #1806`.
+- [x] `git mv docs/plans/2026-12-08-investigate-live-initramfs-dracut-error.md docs/plans/done/` in the same PR, after the evidence is recorded.
 - [ ] Cleanup report: the `localhost/krytis-live-initramfs:gh1806` and `localhost/krytis:gh1806-base` tags, both ISOs (baseline and patched),
       `/var/tmp/krytis-install.img`, `/var/tmp/krytis-scratch.img` and
       `/var/tmp/krytis-qemu-live-vars.fd` if this run created them, with `du` sizes. Offer to delete them.
+
+## Verification results (2026-12-09, melog)
+
+- **Base image:** one image for both ISOs, `localhost/krytis:gh1806-base` = image ID
+  `680369b37296`, `IMAGE_VERSION="26.08.202612091015"`, built from `6c3047fd` (#2008's
+  head, gated and boot-tested). It changes nothing under `live/` against `fe1a9376`.
+- **ISOs:** `mise run build-iso --debug` under `heavy-lock`. Baseline from a detached
+  `fe1a9376` worktree, patched from `c66657e4`. SHA-256 `b8a988b9…` (baseline) and
+  `d203afdb…` (patched).
+- **Build log:** the baseline has the four lines (`dracut-install: ERROR: installing
+  'poweroff'`, `'reboot'`, `'halt'`, `dracut[E]: FAILED: … umount poweroff reboot halt losetup
+  stat sleep timeout`). The patched build has none.
+- **Module list** (`lsinitrd --mod` of each installer image's initramfs): the baseline has 34
+  modules, the patched one 33. `diff` is exactly `< shutdown`. `/shutdown` is in the baseline
+  only, and neither has `poweroff`, `reboot` or `halt`.
+- **Runtime** (`iso-boot-live`, SSH as liveuser):
+
+  | | baseline (`fe1a9376`) | patched (`c66657e4`) |
+  |---|---|---|
+  | `/boot`, `/efi` | empty, not mounted | empty, not mounted |
+  | `/run/initramfs` before | `.need_shutdown live livedev log squashfs` | same |
+  | restore (stop `dracut-shutdown`) | `status=1`, no `shutdown` appears | same |
+  | guest `systemctl reboot` | `reboot: Restarting system`, second boot, SSH back | same |
+  | guest `systemctl poweroff` | QEMU exited by itself after 16 s, `reboot: Power down` | after 19 s, same |
+  | emergency shell / `failed!` in serial | none | none |
+
+**Conclusion.** The old error didn't matter at runtime on this ISO: restore found no archive,
+so systemd-shutdown never re-entered the initramfs. The change removes the build error and the
+latent hang that a restored stage 2b archive would have hit.
 
 ## Risks
 

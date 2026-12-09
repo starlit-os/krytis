@@ -464,9 +464,13 @@ freedesktop-sdk dracut's `dracut-shutdown.service` (enabled in `sysinit.target.w
 `/boot/initramfs-<kver>.img`, `/boot/initr*<kver>*`, `/boot/initramfs-linux.img`,
 `/boot/initrd.img` and `/initrd.img`. The live root's initramfs is at
 `/usr/lib/modules/<kver>/initramfs.img`, and in the image inspected on 2026-12-08, `/boot` and
-`/efi` were empty. On that ISO, restore should find nothing and exit 1, and
-`dracut-shutdown-onfailure.service` removes any `/run/initramfs/shutdown`. That ISO's
-before/after runtime check is recorded in the #1806 PR. On a boot where something mounted at
+`/efi` were empty. On that ISO restore finds nothing and exits 1, and
+`dracut-shutdown-onfailure.service` removes any `/run/initramfs/shutdown`. The #1806
+before/after check confirmed it (2026-12-09, two debug ISOs from one base image): on both,
+`/boot` and `/efi` were empty, restore exited 1, no `/run/initramfs/shutdown` appeared, and a
+guest `systemctl reboot` and `systemctl poweroff` both finished cleanly (`reboot: Power down`
+after 16 s and 19 s). So the half-installed module never ran on that ISO. The fix removes the
+build error and the latent hang, not an observed one. On a boot where something mounted at
 `/boot` or `/efi` holds a matching archive, restore unpacks *that* archive instead, and its own
 `/shutdown` decides power-off. `--omit shutdown` in stage 2b does nothing for an archive that
 didn't come from stage 2b.
