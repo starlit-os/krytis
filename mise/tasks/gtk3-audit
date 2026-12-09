@@ -47,13 +47,11 @@ FLAGGED = re.compile(
     r"^lib(gtk-3|gdk-3|gailutil-3|handy-1|canberra-gtk3|portal-gtk3|gnome-desktop-3)\.so"
 )
 
-# Removal tags: "floor" = stays until the app itself moves off GTK3, or #181
-# replaces xdg-desktop-portal-gtk. "#NNNN" = the #641 sub-issue whose PR must
-# delete the row.
+# Removal tags: "floor" = stays until the app itself moves off GTK3.
+# "#NNNN" = the #641 sub-issue whose PR must delete the row.
 ELEMENTS = {
     "desktop/zen-browser.bst": ("floor", "prebuilt Firefox build"),
     "desktop/proton-pass.bst": ("floor", "prebuilt Electron app"),
-    "gnome-build-meta.bst:core-deps/xdg-desktop-portal-gtk.bst": ("floor", "Inhibit/Notification/Email backend, #181"),
     "desktop/solaar.bst": ("floor", "diversion.py imports Gdk 3.0 at load; no ELF, typelib only"),
     "desktop/gnome-disk-utility.bst": ("#1033", "46.1 is GTK3; 51 is GTK4"),
     "gnome-build-meta.bst:core-deps/libhandy.bst": ("#1033", "only consumer is gnome-disks 46.1"),
@@ -76,7 +74,6 @@ FILES = {
     # Prebuilt apps.
     "/usr/lib/zen-browser/*": ("floor", "zen-browser"),
     "/usr/lib/proton-pass/Proton Pass": ("floor", "proton-pass"),
-    "/usr/libexec/xdg-desktop-portal-gtk": ("floor", "xdg-desktop-portal-gtk, #181"),
     # Removable.
     "/usr/bin/gnome-disks": ("#1033", "gnome-disk-utility 46.1"),
     "/usr/bin/gnome-disk-image-mounter": ("#1033", "gnome-disk-utility 46.1"),
