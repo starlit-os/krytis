@@ -3,13 +3,13 @@
 #USAGE flag "--image <tag>" default="localhost/krytis:latest" help="Image to validate out of"
 
 # Why this exists: krytis#980. elements/config/umbriel-config.bst ships a
-# system Umbriel config, and desktop/umbriel.bst tracks refs/heads/main and is
-# ref-bumped daily by .github/workflows/track-bst-sources.yml. Nothing tied the
-# two together, so upstream's 2026-09-16 config renames invalidated six
-# settings in the shipped file and no check in the tree noticed for twelve
-# days. `mise run compositor-smoke --compositor umbriel` could not catch it
-# either: it deliberately runs with UMBRIEL_CONFIG=/dev/null so a broken config
-# cannot mask a renderer failure.
+# system Umbriel config, and desktop/umbriel.bst follows upstream release tags
+# (refs/heads/main until #1980) through .github/workflows/track-bst-sources.yml.
+# Nothing tied the two together, so upstream's 2026-09-16 config renames
+# invalidated six settings in the shipped file and no check in the tree
+# noticed for twelve days. `mise run compositor-smoke --compositor umbriel`
+# could not catch it either: it deliberately runs with UMBRIEL_CONFIG=/dev/null
+# so a broken config cannot mask a renderer failure.
 #
 # Needs no GPU, no seat and no root -- `umbriel validate` only parses. That is
 # what makes this runnable anywhere the image is, unlike compositor-smoke.

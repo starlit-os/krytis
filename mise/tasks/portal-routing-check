@@ -6,7 +6,7 @@
 Routing decides which backend serves each org.freedesktop.impl.portal.*
 interface, and a wrong answer is invisible until a Flatpak misbehaves. Two
 inputs move it without anyone touching krytis:
-desktop/xdg-desktop-portal-umbriel.bst tracks main and ships
+desktop/xdg-desktop-portal-umbriel.bst tracks upstream release tags and ships
 umbriel-portals.conf, and a backend that grows an interface claims it through
 `default=`.
 
