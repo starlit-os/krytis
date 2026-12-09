@@ -1,9 +1,9 @@
 # Ship D-Bus headers and pkg-config for local Rust builds
 
-**Issue:** #1833 · **Status (2026-12-08): option 1 approved, including the Breakage Gate.
-Steps 0–6 are done. The first step 7 build (`c7cc941c`) failed `devel-exceptions-check` on
-`libsystemd.pc` (§ Step 7, first build); step 7a adds that one file. Waiting for the
-coordinator's rebuild.** Effort S.
+**Issue:** #1833 · **Status (2026-12-09): done.** Option 1 was approved, including the
+Breakage Gate. The first step 7 build (`c7cc941c`) failed `devel-exceptions-check` on
+`libsystemd.pc` (§ Step 7, first build). Step 7a added that one file, and the rebuild from
+`55a6bd91` passed every check, including the Axel acceptance (§ Step 7a results). Effort S.
 
 ## Problem
 
@@ -224,7 +224,7 @@ That would mean removing gcc as well, which is a separate decision.
     devel exception)" → that section.
   - Grep `docs/` and the open issues for "devel" claims that become false, such as "no
     headers on the host" (`gh issue list --state open --search 'devel in:body'`).
-- [ ] **7. Verify** (a heavy job: take `heavy-lock`, check load first, and tag the image):
+- [x] **7. Verify** (a heavy job: take `heavy-lock`, check load first, and tag the image):
   - First run `mise run toolchain-cache-check --pull`. It confirms that fdsdk's toolchain
     is cached, so the build won't compile it (Toolchain Gate). If it fails, stop and ask.
   - `mise run heavy-lock -- sh -c 'mise run build --pull && podman tag localhost/krytis:latest localhost/krytis:gh1833'`,
@@ -243,10 +243,13 @@ That would mean removing gcc as well, which is a separate decision.
     A fresh target directory means a cached `libdbus-sys` build script result can't hide
     the result. It must get past `libdbus-sys`. Paste the tail on #1833, then delete the
     target directory.
-- [ ] **8. PR.** Body says `Closes #1833`, lists the size delta and the gate results, and
+
+  Result: the first build failed `devel-exceptions-check` (§ Step 7, first build). The
+  rebuild passed every check (§ Step 7a results).
+- [x] **8. PR.** Body says `Closes #1833`, lists the size delta and the gate results, and
   notes the Design Gate decision. Watch CI and Codacy to green (3-round cap). The owner
   merges.
-- [ ] **9. Archive:** `git mv` this plan into `docs/plans/done/` in the same PR.
+- [x] **9. Archive:** `git mv` this plan into `docs/plans/done/` in the same PR.
 
 ## If the owner picks option 2 instead
 
@@ -318,9 +321,66 @@ still fails, now at compile or link time instead of at pkg-config. The element h
 - The probe now runs exactly the crate's call, `pkg-config --libs --cflags dbus-1` (no
   `--static`), checks `libsystemd.pc`, and puts the source before the flags.
 
-- [ ] **7a. Rebuild** (coordinator) from the branch head, then re-run step 7 in full:
+- [x] **7a. Rebuild** (coordinator) from the branch head, then re-run step 7 in full:
   `devel-exceptions-check`, `boot-test`, size, the filter's and `libsystemd-pc`'s built
   contents, and the Axel acceptance.
+
+## Step 7a results (2026-12-08 to 2026-12-09, melog)
+
+- **Toolchain:** `mise run toolchain-cache-check --pull` passed (67/67 in the local cache)
+  before the build.
+- **Build:** `mise run heavy-lock -- sh -c 'mise run build --pull && podman tag … gh1833'`.
+  `localhost/krytis:gh1833` is image ID `2dd837054d41`, `IMAGE_VERSION="26.08.202612082120"`
+  (`/var/tmp/gh1833-build.log`). Every gate passed: `Lint passed`,
+  `umbriel-config-validate`, `cracklib-dict-check`, `portal-routing-check`,
+  `sigpolicy-check` and `swap-audit`. The log has no `overlaps` warning.
+- **Image commit:** `podman run --rm localhost/krytis:gh1833 grep KRYTIS_COMMIT
+  /usr/lib/os-release` gives `55a6bd912801a972baa033e542223d5aa83b2367`, the last commit
+  that changes image inputs. The commit after it only records these results and archives
+  this plan.
+- **Built contents** (`mise run bst artifact list-contents --long`):
+  - `dev/libdbus-devel.bst` holds exactly the 22 planned files: the 17 headers under
+    `usr/include/dbus-1.0/dbus/`, `dbus-1.0/include/dbus/dbus-arch-deps.h`,
+    `pkgconfig/dbus-1.pc`, `cmake/DBus1/DBus1Config{,Version}.cmake` and the
+    `libdbus-1.so -> libdbus-1.so.3` symlink. No runtime `.so.3*`.
+  - `dev/libsystemd-pc.bst` holds only `usr/lib/x86_64-linux-gnu/pkgconfig/libsystemd.pc`
+    (560 bytes).
+- **`mise run devel-exceptions-check --image localhost/krytis:gh1833` passed.**
+  `pkg-config --libs --cflags dbus-1` gives `-I/usr/include/dbus-1.0
+  -I/usr/lib/x86_64-linux-gnu/dbus-1.0/include -ldbus-1`. The probe compiled, linked and
+  ran, printing libdbus 1.16.4.
+- **Boot:** `mise run heavy-lock -- mise run boot-test --image localhost/krytis:gh1833`
+  **PASSED** 5/5 on 2026-12-09 (`/var/tmp/gh1833-boot-test.log`).
+- **Size:** `localhost/krytis:gh1784` was built from the same `origin/main` base
+  (`fe1a9376`) without this change. Compared with it file by file (`find /usr /etc -printf
+  '%s %p'` in both images), `gh1833` adds **52 files, 522,213 bytes (0.50 MiB)**: the
+  libdbus devel files, pkgconf (`pkgconf`, the `pkg-config` link, `bomtool`, `pccritic`,
+  `spdxtool`, `libpkgconf.so.8`, docs, man pages, licenses) and `libsystemd.pc`. It removes
+  none. `/usr/manifest.json` grows by 327 bytes for pkgconf's entry. The only other
+  changed file, `/usr/bin/noctalia`, is #1784's change in `gh1784`. `podman image inspect`
+  sizes (6,888,708,552 against 6,888,149,961 bytes) agree.
+- **Axel acceptance: passed.** The image has no Rust toolchain, so the build ran in a
+  rootless `podman run` of `localhost/krytis:gh1833` with `--network=none`, under
+  `heavy-lock` and `nice -n 10`. Mounts:
+  - the host's Rust 1.99.1 toolchain (`~/.rustup/toolchains/1.99.1-x86_64-unknown-linux-gnu`,
+    the version Axel's `rust-toolchain.toml` pins), read-only;
+  - a scratch `git worktree` of `~/Projects/axel` at `ee7c38f`, read-only;
+  - a fresh `CARGO_HOME`, filled on the host by `cargo fetch --locked`. That also keeps
+    the host's `~/.cargo/config.toml` out, which sets a `PKG_CONFIG` wrapper;
+  - a fresh `CARGO_TARGET_DIR` (`mktemp -d`).
+
+  `cargo build --offline --locked -j 8` compiled 269 crates and finished
+  (cargo's `Finished` line for the dev profile says 46.02 s, exit 0). `libdbus-sys` 0.2.7's build script
+  emitted `cargo:rustc-link-search=native=/usr/lib/x86_64-linux-gnu` and
+  `cargo:rustc-link-lib=dbus-1`. The linked `axel` binary ran in the image
+  (`axel 0.3.0`, `libdbus-1.so.3 => /usr/lib/x86_64-linux-gnu/libdbus-1.so.3`).
+  Logs: `/var/tmp/gh1833-cargo-build.log`. The worktree, registry and target dirs were
+  removed afterwards.
+- **Negative control:** the same container setup on `localhost/krytis:gh1784` (same base,
+  without this change), with `cargo build --offline --locked -p libdbus-sys`, fails at
+  `libdbus-sys`'s build script: `pkg_config failed: Could not run … pkg-config --libs
+  --cflags dbus-1 'dbus-1 >= 1.6'`, `The pkg-config command could not be found`, exit 101
+  (`/var/tmp/gh1833-cargo-control.log`). That is the issue's original failure.
 
 ## Risks
 
