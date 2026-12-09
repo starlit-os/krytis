@@ -478,7 +478,10 @@ didn't come from stage 2b.
 **How to check a live session** (no root needed; liveuser's polkit rule allows the stop):
 `systemctl stop dracut-shutdown.service` runs the same restore that shutdown would. Then
 `systemctl show -p ExecStop dracut-shutdown.service` shows its exit status, and
-`ls -a /run/initramfs` shows whether a `shutdown` script appeared.
+`ls -a /run/initramfs` shows whether a `shutdown` script appeared. Stopping the unit uses up
+this boot's restore: it doesn't run again at shutdown. So judge power-off on a fresh boot
+where the unit is left alone, as the #1806 check did (inspect on boot 1, `systemctl reboot`,
+then `systemctl poweroff` on boot 2 and read `dracut-shutdown.service` in the serial log).
 
 **krytis's E2E gate can't see a shutdown hang.** It powers the live VM down through the QEMU
 monitor and then quits it: `scripts/iso-install-fisherman.sh`, `system_powerdown`, `sleep 5`,
