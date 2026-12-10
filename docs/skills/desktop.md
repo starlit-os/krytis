@@ -2232,6 +2232,25 @@ unsupported. Supporting facts:
   checked headlessly through `umbriel windows`: a new window must appear and the call stay
   pending, and `Request.Close` must answer `2`. Nobody can click Allow in a headless run, so
   the grant path stays a live check (#1928).
+- **Live checks through the portal frontend** (#1928, the commands and outputs are in its
+  2026-12-10 comment). Three things to know when you drive them from a script in a logged-in
+  session:
+  - **A frontend method that returns a Request needs a client that stays connected.** For
+    example `FileChooser.OpenFile` and `Print.PreparePrint`. xdp closes the request when its
+    caller leaves the bus. `gdbus call` gets the handle back, exits, and no dialog ever
+    appears. Subscribe to `org.freedesktop.portal.Request.Response` on the handle (pass a
+    `handle_token`) and keep the main loop running until it fires.
+  - **A host process has no app id unless it registers one.** Call
+    `org.freedesktop.host.portal.Registry.Register` first, with a matching `.desktop` file
+    in `~/.local/share/applications`. Otherwise an `app.` notification button has no app for
+    the gtk4 backend to send `ActivateAction` to.
+  - **A real sandbox without a suitable app.** Run the same script as
+    `flatpak run --filesystem=<dir>:ro --command=python3 <app-id> <dir>/script.py`, using an
+    app whose runtime ships PyGObject. GNOME runtime apps such as `org.gnome.Calculator` do.
+    The caller is then sandboxed with that app id, and it can own the app's bus name to
+    receive `ActivateAction` at `/<app/id/as/path>`. As of 2026-12-10, no installed Flatpak
+    that notifies through the portal on melog added buttons you could trigger easily. The
+    only one was GNOME Boxes, on "box installed" while unfocused.
 
 **Resolving routing headlessly** — no session, GPU, seat or root needed:
 
