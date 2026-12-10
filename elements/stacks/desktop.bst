@@ -121,8 +121,8 @@ depends:
 
   # ── Files ───────────────────────────────────────────────────────────────
   - gnome-build-meta.bst:core/nautilus.bst
-  # Luciole: noctalia-dev's file manager (#1649), on trial as Umbriel's
-  # default (#1845). Nautilus stays installed as the fallback.
+  # Luciole: noctalia-dev's file manager (#1649), Umbriel's default
+  # (#1845). Nautilus stays installed as the fallback.
   - desktop/luciole.bst
   - config/file-manager-default.bst
   # gvfs-daemon: GIO volume monitor runtime plugins via D-Bus. Without it Nautilus

@@ -1,8 +1,8 @@
 kind: manual
 
-# Luciole as Umbriel's default file manager: the trial of #1845, planned in
-# docs/plans/2026-12-01-luciole-default-trial.md. Everything that makes
-# Luciole the default lives in one commit, together with desktop/luciole.bst
+# Luciole as Umbriel's default file manager, adopted after the #1845 trial
+# (docs/plans/done/2026-12-01-luciole-default-trial.md). Everything that makes
+# Luciole the default landed in one commit, together with desktop/luciole.bst
 # (FileManager1 activation file kept), files/xdg-desktop-portal/
 # umbriel-portals.conf (FileChooser=luciole;gnome), files/umbriel/binds.toml
 # (Mod+E) and mise/tasks/portal-routing-check. Revert that commit to return
@@ -19,12 +19,14 @@ kind: manual
 #    either (docs/skills/desktop.md § Two activation files for one D-Bus name).
 #    Only that file goes: org.gnome.Nautilus.service and Nautilus's desktop
 #    entry stay, so Nautilus keeps working, and a running Nautilus still
-#    requests FileManager1 at runtime.
+#    requests FileManager1 at runtime. Started before anything activates
+#    Luciole, it takes the name, and reveals (ShowItems, portal OpenDirectory)
+#    land in Nautilus while it runs. #1845 accepted that.
 #
 #    An integration command rather than a mirror of gnome-build-meta's
 #    core/nautilus.bst: the mirror would rebuild Nautilus in krytis's project
 #    scope and need its own drift check, update-path entry and inventory row
-#    for a one-file deletion in a trial. Integration commands run when
+#    for a one-file deletion. Integration commands run when
 #    oci/krytis/runtime.bst composes the stack, after every element is staged,
 #    and the compose drops files an integration command removes. Plain `rm`,
 #    not `rm -f`: if gnome-build-meta renames the file, the build fails here
