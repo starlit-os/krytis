@@ -83,11 +83,11 @@ sources:
   filename: pangolin-cli
   (?):
   - arch == "x86_64":
-      url: github_files:fosrl/cli/releases/download/0.24.1/pangolin-cli_linux_amd64
-      ref: 1d667375cb9dae3ca61d3597ddc22ae16dc38e858645dd64780bd57849874f85
+      url: github_files:fosrl/cli/releases/download/0.24.2/pangolin-cli_linux_amd64
+      ref: 725858fc9365d0e2a8ba539a40a267927d45f9b4bdbd5d8e4c46f16c451af8de
   - arch == "aarch64":
-      url: github_files:fosrl/cli/releases/download/0.24.1/pangolin-cli_linux_arm64
-      ref: 5c9721a55f2471e39912fea1df87c16699c463552b68d1a3fc13e3000ce4a88d
+      url: github_files:fosrl/cli/releases/download/0.24.2/pangolin-cli_linux_arm64
+      ref: 891905a03b618677fef79ec8a829332d5f96a0d65a67b1e3a32a67435099a084
 
 build-depends:
 - freedesktop-sdk.bst:public-stacks/runtime-gnu.bst
