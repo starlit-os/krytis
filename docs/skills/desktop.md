@@ -2132,7 +2132,7 @@ coming from the lower file. Two traps:
 |---|---|
 | `/usr/share/…/umbriel-portals.conf` | `desktop/xdg-desktop-portal-umbriel.bst` (umbriel upstream) |
 | `/etc/xdg/xdg-desktop-portal/umbriel-portals.conf` | `config/xdg-desktop-portal-routing.bst` (krytis, from `files/xdg-desktop-portal/`) |
-| `portals/gnome.portal`, `portals/gtk.portal` | gnome-build-meta core-deps (xdg-desktop-portal-gnome / -gtk); nothing routes to `gtk` since #1889 |
+| `portals/gnome.portal` | gnome-build-meta core-deps (xdg-desktop-portal-gnome). xdg-desktop-portal-gtk and its `gtk.portal` left the image in #1889 |
 | `portals/gtk4.portal` | `desktop/xdg-desktop-portal-gtk4.bst`, krytis-written: four interfaces, not upstream's file (§ A feature-limited backend needs its own `.portal`) |
 | `portals/umbriel.portal` | `desktop/xdg-desktop-portal-umbriel.bst` |
 | `portals/oo7-portal.portal` | `desktop/oo7.bst` (oo7's `portal/` sub-project) |
@@ -2232,6 +2232,25 @@ unsupported. Supporting facts:
   checked headlessly through `umbriel windows`: a new window must appear and the call stay
   pending, and `Request.Close` must answer `2`. Nobody can click Allow in a headless run, so
   the grant path stays a live check (#1928).
+- **Live checks through the portal frontend** (#1928, the commands and outputs are in its
+  2026-12-10 comment). Three things to know when you drive them from a script in a logged-in
+  session:
+  - **A frontend method that returns a Request needs a client that stays connected.** For
+    example `FileChooser.OpenFile` and `Print.PreparePrint`. xdp closes the request when its
+    caller leaves the bus. `gdbus call` gets the handle back, exits, and no dialog ever
+    appears. Subscribe to `org.freedesktop.portal.Request.Response` on the handle (pass a
+    `handle_token`) and keep the main loop running until it fires.
+  - **A host process has no app id unless it registers one.** Call
+    `org.freedesktop.host.portal.Registry.Register` first, with a matching `.desktop` file
+    in `~/.local/share/applications`. Otherwise an `app.` notification button has no app for
+    the gtk4 backend to send `ActivateAction` to.
+  - **A real sandbox without a suitable app.** Run the same script as
+    `flatpak run --filesystem=<dir>:ro --command=python3 <app-id> <dir>/script.py`, using an
+    app whose runtime ships PyGObject. GNOME runtime apps such as `org.gnome.Calculator` do.
+    The caller is then sandboxed with that app id, and it can own the app's bus name to
+    receive `ActivateAction` at `/<app/id/as/path>`. As of 2026-12-10, no installed Flatpak
+    that notifies through the portal on melog added buttons you could trigger easily. The
+    only one was GNOME Boxes, on "box installed" while unfocused.
 
 **Resolving routing headlessly** — no session, GPU, seat or root needed:
 
@@ -2247,8 +2266,8 @@ interface it can serve — that line *is* the routing decision. An interface wit
 logs `Found '<x>' in configuration for …` but no `Using` line. Backends fail to activate in
 the container, and that is harmless for routing, but it is not free. xdp registers the
 portals one by one, and each registration activates its backend *synchronously* before the
-next `Using` line is written. Every xdg-desktop-portal-gtk activation spawns a process that
-dies with `cannot open display`. On an idle host the whole run takes ~1 s. With a build and
+next `Using` line is written. Each activation of a GTK backend such as xdp-gnome spawns a
+process that dies with `cannot open display`. On an idle host the whole run takes ~1 s. With a build and
 a QEMU guest running, it once took more than 4 s.
 
 **End the probe on xdp's bus name, not on a clock.** xdp registers every portal in its

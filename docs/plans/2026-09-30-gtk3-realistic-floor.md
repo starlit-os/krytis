@@ -3,16 +3,18 @@
 **Issue:** #641 · **Status (2026-11-15): in progress.** Done:
 - step 0 (#1030), step 1 (#1031) and step 2 (#1032), all on 2026-10-01;
 - step 4's libportal and gnome-desktop half (#1074) and step 5a's libdecor half (#1075), both on 2026-10-06 in #1115;
-- step 5a's plymouth half (#1035), `elements/overrides/plymouth.bst`, once its PR clears the Breakage Gate.
+- step 5a's plymouth half (#1035), `elements/overrides/plymouth.bst`, once its PR clears the Breakage Gate;
+- step 6 (#181): #1889 adopted xdg-desktop-portal-gtk4 for Access, Notification, Inhibit and Email (#1927), then removed xdg-desktop-portal-gtk from the image.
 
-Step 3 (#1033) is deferred (decision 2026-10-15): no beta and no `main` snapshot. It waits for the first non-beta GTK4 release of Disks, or for gnome-build-meta to ship the GTK4 version, whichever comes first (§ Step 3). That keeps step 4's libcanberra half (#1034) blocked. Steps 5b (#1036) and 6 (#181) are open.
+Step 3 (#1033) is deferred (decision 2026-10-15): no beta and no `main` snapshot. It waits for the first non-beta GTK4 release of Disks, or for gnome-build-meta to ship the GTK4 version, whichever comes first (§ Step 3). That keeps step 4's libcanberra half (#1034) blocked. Step 5b (#1036) is open.
 
 GTK3 ships in the image for 15 different reasons (#641 has the full map). Three of them krytis
 cannot change today: zen-browser, Proton Pass and `xdg-desktop-portal-gtk`. Native Equibop
 was a fourth until #1194 replaced it with a flatpak.
 Steps 0–5 remove every other one, after which GTK3 ships *only* because of those three.
 Step 6 investigates replacing xdg-desktop-portal-gtk, the only one of the three that krytis
-controls.
+controls. It is done: #1889 replaced it with xdg-desktop-portal-gtk4, so the floor is now
+zen-browser, Proton Pass and Solaar.
 
 Solaar (#1220) joined the floor on 2026-10-14 by a Design Gate decision, not because krytis
 can't change it. It has a known exit, a small carried patch, which is deliberately not taken
@@ -446,6 +448,11 @@ accepts the change, skip this step.
 
 ## Step 6 — Evaluate xdg-desktop-portal-gtk alternatives · #181
 
+**Outcome:** xdg-desktop-portal-gtk4, a four-interface build of upstream
+(`desktop/xdg-desktop-portal-gtk4.bst`). #1927 routed Access, Notification, Inhibit and Email
+to it, and the follow-up PR of #1889 removed xdg-desktop-portal-gtk and its `gtk3-audit` rows.
+The text below is the evaluation as written.
+
 Research, then a decision. Find a non-GTK3 backend for every interface xdp-gtk serves on
 krytis (see [Why xdg-desktop-portal-gtk stays](#why-xdg-desktop-portal-gtk-stays)).
 
@@ -501,8 +508,8 @@ gap was found later; #181's own table adds an Access column for each candidate.
 ## Step 7 — Floor reached
 
 - Step 0's allowlist equals the floor:
-  - **elements:** `desktop/zen-browser.bst`, `desktop/proton-pass.bst`,
-    `gnome-build-meta.bst:core-deps/xdg-desktop-portal-gtk.bst`, `desktop/solaar.bst`;
+  - **elements:** `desktop/zen-browser.bst`, `desktop/proton-pass.bst`, `desktop/solaar.bst`
+    (`core-deps/xdg-desktop-portal-gtk.bst` left in #1889);
   - **files:** those apps' ELF files (Solaar has none), plus gtk+-3's own (`libgtk-3`,
     `libgailutil-3`, `immodules/*`, `printbackends/*`, `gtk-launch`, `gtk-query-*`,
     `gtk-encode-symbolic-svg`, `broadwayd`).

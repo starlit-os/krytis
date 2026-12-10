@@ -62,12 +62,9 @@ depends:
 
   # ── XDG portals ────────────────────────────────────────────────────────
   # The portal service itself, which the backends below plug into. Declared
-  # (#1890) rather than left to xdp-gnome/xdp-gtk's runtime deps, so removing
-  # a backend (#1889 drops xdp-gtk) can't take it out.
+  # (#1890) rather than left to a backend's runtime deps, so removing a
+  # backend (#1889 dropped xdp-gtk) can't take it out.
   - freedesktop-sdk.bst:components/xdg-desktop-portal.bst
-  # xdp-gtk (GTK3) stays installed, unrouted, until PR 2 of #1889 removes it,
-  # so rolling back the gtk4 routing is a config revert.
-  - gnome-build-meta.bst:core-deps/xdg-desktop-portal-gtk.bst
   - gnome-build-meta.bst:core-deps/xdg-desktop-portal-gnome.bst
   # Access/Notification/Inhibit/Email backend, a four-interface GTK4 build
   # (#1889, #181).
@@ -134,7 +131,7 @@ depends:
   # ── Flatpak ────────────────────────────────────────────────────────────
   # Flatpak itself: config/flatpak-preinstall.bst installs Bazaar and the
   # system apps with it. Declared (#1890); it used to arrive only as a runtime
-  # dep of xdp-gnome/xdp-gtk.
+  # dep of the xdp-gnome and xdp-gtk portal backends.
   - freedesktop-sdk.bst:components/flatpak.bst
   # flathub-config adds the Flathub remote to /usr/share/flatpak/remotes.d/ so it is
   # available system-wide without a post-boot manual setup step.
