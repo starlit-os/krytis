@@ -47,7 +47,7 @@ The skel file is copied only once, and the gsetting lives in each user's dconf. 
 
 ## Check melog and adora
 
-Run on each machine before and after the change. Melog's pre-change state is recorded here. Adora was offline on 2026-12-05.
+Run on each machine before and after the change. Melog's pre-change state is recorded here. Adora was offline on 2026-12-05, so its column is its first check, on 2026-12-10, already on an image with the change (`26.08.202612091740`).
 
 ```sh
 grep -A1 '^\[plugins\]' ~/.local/state/noctalia/settings.toml
@@ -58,19 +58,27 @@ flatpak remote-ls --user --updates
 systemctl --user list-timers starlit-update-user.timer
 ```
 
-| Check | melog (2026-12-05) | adora |
+| Check | melog (2026-12-05) | adora (2026-12-10) |
 | --- | --- | --- |
-| `bazaarsearch` enabled | no (`mx-control`, `tailnet`, `xwayland`) | pending |
-| Bazaar `auto-update` | `true` | pending |
-| Autostart file | absent | pending |
-| `bazaar-daemon` running | yes (session spawn) | pending |
-| Pending `--user` updates | Heroic | pending |
-| `starlit-update-user.timer` | enabled, last ran 00:57 | pending |
+| `bazaarsearch` enabled | no (`mx-control`, `tailnet`, `xwayland`) | yes (`bazaarsearch`, `tailnet`, `battery-threshold`). Cold activation returned 17 ids, so it stays. |
+| Bazaar `auto-update` | `true` | `true` |
+| Autostart file | absent | absent |
+| `bazaar-daemon` running | yes (session spawn) | no |
+| Pending `--user` updates | Heroic | none |
+| `starlit-update-user.timer` | enabled, last ran 00:57 | enabled, last ran 01:40 |
 
 Record each machine's state before changing any account setting. After the change, also confirm the two points that differ per account:
 
 - If the autostart file is present, delete it and confirm that `pgrep -af bazaar-daemon` is empty after the next login.
 - If `bazaarsearch` is enabled, run the cold-activation `busctl` call above. Keep the plugin only if it returns results.
+
+## Result
+
+Both machines passed on 2026-12-10, on image `26.08.202612091740` (#1911 and #1912 included). The full outputs are in #1921: [melog](https://github.com/starlit-os/krytis/issues/1921#issuecomment-7598565308) and [adora](https://github.com/starlit-os/krytis/issues/1921#issuecomment-7599979132).
+
+- **`bazaar-daemon`:** not running after login on either machine. Neither has an autostart file.
+- **`starlit-update-user.service`**, started by hand on AC power and unmetered: `Result=success` on both, with no condition skip and no error in the invocation's journal. Melog's two pending `--user` updates (OpenTubeX and GNOME Platform nightly) were applied, and `remote-ls --user --updates` was empty afterwards. Adora had none pending. On melog, `flatpak update --user` also installed a user copy of `org.gtk.Gtk3theme.adw-gtk3-dark`, as an automatic related ref of a user runtime. That's harmless, but it duplicates the pinned system copy.
+- **`starlit-update.service`**, started as root: `Result=success` on both. bootc reported no new image. `flatpak uninstall --system --unused` removed melog's six unused refs and adora's seven, plus adora's GNOME Platform 49, which the Platform 51 update left unused. On both machines a re-run then listed nothing, and the pinned runtimes were still installed.
 
 ## Verify
 
