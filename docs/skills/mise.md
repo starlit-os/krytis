@@ -450,6 +450,19 @@ To keep your own image:
      echo "$id $(podman run --rm --entrypoint sh "$id" -c 'grep IMAGE_VERSION /usr/lib/os-release')"
    done
    ```
+5. **When you're done, remove only your own tag:**
+   `podman untag localhost/krytis:gh<issue> localhost/krytis:gh<issue>`, or
+   `podman rmi localhost/krytis:gh<issue>`. Both remove just that name, and `rmi` deletes the
+   image only when no other name points at it. **Never run `podman untag` with just the image.**
+   `podman untag localhost/krytis:gh<issue>` reads its argument as the image, not as the tag to
+   remove, and with no tag given it strips *every* name from that image (podman-untag(1)). On
+   melog (2026-12-11, #1845), that removed `localhost/krytis:latest` along with `gh1845`,
+   because no build had replaced `latest` since, so it still pointed at the same image.
+   `podman events --filter type=image` showed both `untag` events in the same second.
+   If that happens, tag the image ID back, but only while `latest` is still missing, so that
+   you can't move the tag off a newer build that loaded in the meantime. Run it under the lock,
+   so no build can load between the check and the tag:
+   `mise run heavy-lock -- sh -c 'podman image exists localhost/krytis:latest || podman tag <id> localhost/krytis:latest'`.
 
 The gates inside `mise run build` read `latest` again for each gate. A replacement at any
 point from your `podman load` to your last gate can make one or more of them check the
