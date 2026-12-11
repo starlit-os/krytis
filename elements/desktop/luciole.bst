@@ -1,7 +1,7 @@
 # Luciole -- native Wayland file manager from noctalia-dev (C++23, direct
 # Wayland + OpenGL ES, a static in-tree copy of Noctalia's UI library, no
-# Qt/GTK). Shipped next to Nautilus for evaluation (#1649), and on trial as
-# Umbriel's default file manager (#1845, config/file-manager-default.bst).
+# Qt/GTK). Shipped next to Nautilus for evaluation (#1649), and Umbriel's
+# default file manager since #1845 (config/file-manager-default.bst).
 #
 # Update-path gate: upstream noctalia-dev/luciole tags releases v* (v1.0.0
 # 2026-12-03, v1.1.0 2026-12-08). kind: git_repo, track: v*, the same as
@@ -40,7 +40,7 @@
 # - FileChooser: Luciole installs luciole.portal and the activation file
 #   for org.freedesktop.impl.portal.desktop.luciole. krytis's /etc/xdg
 #   umbriel-portals.conf (config/xdg-desktop-portal-routing.bst) routes
-#   FileChooser=luciole;gnome for the #1845 trial; its default=umbriel;gnome;gtk
+#   FileChooser=luciole;gnome (#1845); its default=umbriel;gnome;gtk
 #   alone would resolve to xdp-gnome. mise run portal-routing-check asserts it.
 # - org.freedesktop.FileManager1: Luciole's
 #   dev.noctalia.luciole.FileManager1.service (`luciole --file-manager-service`)

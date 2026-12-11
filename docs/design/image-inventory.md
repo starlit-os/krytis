@@ -125,8 +125,8 @@ element does, its row's text is a review question.
 | `desktop/krytis-prompter.bst` | Standalone D-Bus-activated `org.gnome.keyring.SystemPrompter` for oo7's unlock prompts (#1502). |
 | `config/ssh-agent-env.bst` | fish drop-in pointing `SSH_AUTH_SOCK` at gcr-ssh-agent. |
 | `config/proton-pass-keyring.bst` | Keeps pass-cli's local key in the Secret Service instead of the kernel keyring. |
-| `desktop/luciole.bst` | Luciole, noctalia-dev's native Wayland file manager, shipped next to Nautilus for evaluation (#1649) and on trial as Umbriel's default (#1845). |
-| `config/file-manager-default.bst` | Luciole default trial (#1845): Umbriel's `inode/directory` default and removal of Nautilus's FileManager1 activation file. |
+| `desktop/luciole.bst` | Luciole, noctalia-dev's native Wayland file manager, Umbriel's default file manager since #1845 (evaluated in #1649); Nautilus stays as the fallback. |
+| `config/file-manager-default.bst` | Luciole as default (#1845): Umbriel's `inode/directory` default and removal of Nautilus's FileManager1 activation file. |
 | `desktop/symbols-nerd-font.bst` | Symbols Nerd Font plus fontconfig fallback rules. |
 | `desktop/noto-sans-symbols2.bst` | Noto Sans Symbols 2 (hinted TTF): Miscellaneous Technical, Geometric Shapes and arrow fallback for terminal UIs (#1950). |
 | `desktop/papirus-icon-theme.bst` | Papirus icon theme. |

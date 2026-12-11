@@ -71,7 +71,7 @@ EXPECTED = {
         "Clipboard": ("none", "krytis pin: needs Mutter RemoteDesktop (#1029)"),
         "DynamicLauncher": ("gnome", UMBRIEL_KRYTIS),
         "Email": ("gtk4", "gnome.portal lacks it; gtk4 via default= (#1889)"),
-        "FileChooser": ("luciole", "krytis pin: Luciole default trial, gnome fallback (#1845)"),
+        "FileChooser": ("luciole", "krytis pin: Luciole default, gnome fallback (#1845)"),
         "GlobalShortcuts": ("umbriel", "xdg-desktop-portal-umbriel global shortcuts backend (#1055)"),
         "Inhibit": ("gtk4", "gnome.portal lacks it; gtk4 via default= (#1889)"),
         "InputCapture": ("umbriel", "xdg-desktop-portal-umbriel input capture backend"),

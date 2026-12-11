@@ -38,7 +38,7 @@
 # command-executing one (/etc/xdg/xdg-terminals.list, krytis#1005); it replaced
 # seance here when seance left the image (#1868).
 "Mod+Return" = { action = "spawn ghostty" }
-# Luciole default trial (#1845); rollback restores `spawn nautilus`.
+# Luciole is the default file manager (#1845); rollback restores `spawn nautilus`.
 "Mod+E" = "spawn luciole"
 
 # niri: `Mod+Shift+7 { show-hotkey-overlay; }` -- Mod+Shift+/ on a US layout.
