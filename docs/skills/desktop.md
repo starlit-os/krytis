@@ -1116,6 +1116,27 @@ drop-in, `$XDG_RUNTIME_DIR/systemd/user/noctalia.service.d/90-session-try.conf`.
 reboot removes the drop-in, because the runtime directory goes with the user manager. They do
 **not** undo the settings, so always finish with `--revert`, even after a reboot.
 
+**Restart noctalia only while the session is unlocked.** noctalia draws the lock screen, as the
+`ext-session-lock-v1` client. If that client exits while the session is locked, the protocol
+requires the compositor to keep the session locked, so that a crashing locker never unlocks
+the machine. Nothing is left to draw the prompt or accept a password, so you can't unlock it
+from that seat. On adora (2026-12-10, #2005), a `systemctl --user restart noctalia.service`
+for a debug drop-in, issued over Rex while the screen was locked, left an unusable lock screen.
+Only a reboot recovered it, and the reboot also dropped the runtime drop-in. The same applies
+to `noctalia-session-try` and `--revert`, which both restart the service. Before restarting
+remotely, wait for `LockedHint=no`. Put the check and the restart in one command, so that a lock
+can only slip in during the moment between them:
+
+```sh
+id=$(loginctl show-user "$USER" -p Display --value)
+[ "$(loginctl show-session "$id" -p LockedHint --value)" = no ] \
+  && systemctl --user restart noctalia.service
+```
+
+While noctalia is down, nothing in the session can lock it: noctalia is what handles idle
+timeouts and logind's `Lock` signal. That leaves only the moment before the restart, and
+holding off every lock source for it would cost more than the reboot it prevents.
+
 **A noctalia settings migration is one-way, and going back silently resets the shell.** A
 newer noctalia migrates `~/.local/state/noctalia/settings.toml` on load and writes the new
 `config_version` to disk. v5.3.0 wrote 15 over 14, and its only change for that version is
