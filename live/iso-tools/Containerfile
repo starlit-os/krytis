@@ -9,7 +9,7 @@
 #
 # buildah + xorriso are the tools that drive this container; the rest ride
 # along so the payload-prep and ISO-assembly steps are fully self-contained.
-FROM registry.fedoraproject.org/fedora-minimal:latest@sha256:686eae1775f7f6af54c6a6de838fe512957759ef42fc02f144c4877cdcda5605
+FROM registry.fedoraproject.org/fedora-minimal:latest@sha256:405f122b93a82a1e53b7a216d7f67ff14f4792e76ebc31c3a0acebf07d5d1c91
 
 RUN microdnf install -y --setopt=install_weak_deps=False \
         buildah \
