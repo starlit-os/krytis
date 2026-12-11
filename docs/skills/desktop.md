@@ -1124,7 +1124,18 @@ from that seat. On adora (2026-12-10, #2005), a `systemctl --user restart noctal
 for a debug drop-in, issued over Rex while the screen was locked, left an unusable lock screen.
 Only a reboot recovered it, and the reboot also dropped the runtime drop-in. The same applies
 to `noctalia-session-try` and `--revert`, which both restart the service. Before restarting
-remotely, check `loginctl show-session <id> -p LockedHint` and wait for `LockedHint=no`.
+remotely, wait for `LockedHint=no`. Put the check and the restart in one command, so that a lock
+can only slip in during the moment between them:
+
+```sh
+id=$(loginctl show-user "$USER" -p Display --value)
+[ "$(loginctl show-session "$id" -p LockedHint --value)" = no ] \
+  && systemctl --user restart noctalia.service
+```
+
+While noctalia is down, nothing in the session can lock it: noctalia is what handles idle
+timeouts and logind's `Lock` signal. That leaves only the moment before the restart, and
+holding off every lock source for it would cost more than the reboot it prevents.
 
 **A noctalia settings migration is one-way, and going back silently resets the shell.** A
 newer noctalia migrates `~/.local/state/noctalia/settings.toml` on load and writes the new
