@@ -31,7 +31,7 @@
 - **Timestamp value** is `1321009871` (BuildStream's `SOURCE_DATE_EPOCH`, also used by `mise/tasks/build-live-iso`). Both `seal-uki` phases use the same value. Keep the two-phase build and both composefs digest checks in `verify-composefs-digest` as they are.
 - **Fixed signature-owner GUID** is `aff4e370-a0a3-4462-abe7-cf0e45636859`, stored in `files/secure-boot/owner-guid`. It applies to the entries krytis generates: PK, KEK, and every db entry, including the Microsoft certificates added to db. `dbx.auth` signs `files/microsoft-uefi-certs/dbx.esl` as it is, so its entries keep Microsoft's owner GUIDs. That's unchanged.
 - **Pinned inputs.** `seal-uki` captures `SOURCE_ID` (`podman image inspect --format '{{.Id}}' localhost/krytis-input:latest`) before phase 1, and `BASE_ID` (the ID of the `:sealed-base` it just built) after phase 1. `Containerfile` gets `ARG BASE_IMAGE=localhost/krytis-input:latest` before its first `FROM`, which becomes `FROM ${BASE_IMAGE} AS base`. `Containerfile.seal-uki` gets `ARG SEALED_BASE=localhost/krytis:sealed-base`, used in both `FROM` lines and in the `--mount=type=bind,from=` source. `seal-uki` passes `--build-arg BASE_IMAGE=$SOURCE_ID` and `--build-arg SEALED_BASE=$BASE_ID`. The defaults keep `mise/tasks/lint`'s unsigned build unchanged.
-- **New image label** `org.starlit-os.krytis.seal-inputs`, set on both `seal-uki` phases: the sha256 of a canonical list of everything that changes the seal's output:
+- **New image label** `org.starlit-os.krytis.seal-inputs`, set on both `seal-uki` phases. It replaces the `seal-source` label of an earlier draft; nothing reads `seal-source`, so nothing needs migrating. The label is: the sha256 of a canonical list of everything that changes the seal's output:
   - `SOURCE_ID` (phase 1 builds `FROM` that ID)
   - the resolved `SEAL_EPOCH`
   - the sha256 of each public certificate `files/boot-keys/{PK,KEK,db}.crt`. The certificates identify the keys, and the private keys are never hashed.
@@ -138,10 +138,15 @@
   - Under the lock: seal, then `mise run chunkify --tag localhost/krytis:sealed`, then confirm with `podman inspect` that the `seal-inputs` label survives.
   - Run `./scripts/ensure-sealed-image.sh` and confirm it does **not** re-seal and the image ID is unchanged.
   - Pinning, as a case in `ensure-sealed-image-test` (no keys needed, `SEAL_SECURE_BOOT=false`):
-    - Build two `FROM scratch` images, one holding `/marker-A` and one holding `/marker-B`.
+    - Build two runnable fixture images, A and B. `FROM scratch` won't do, because the real `Containerfile`s have `RUN` steps that need a shell. Each is `busybox` pinned by digest, plus:
+      - `/usr/lib/clock-epoch` holding `1321009871` (the base stage checks it)
+      - an executable `/usr/bin/bootc` stub that exits 0 (the base stage runs `bootc container lint`)
+      - `/marker-A` or `/marker-B`
+
+      With `SEAL_SECURE_BOOT=false`, the sealing `RUN`s in both files are no-ops, so the busybox shell is enough.
     - Tag the B image as both `localhost/krytis-input:latest` and `localhost/krytis:sealed-base`.
     - Build `Containerfile.seal-uki` with `--build-arg SEALED_BASE=<A's ID>` → the result contains `/marker-A` and not `/marker-B`.
-    - Do the same for `Containerfile` with `--build-arg BASE_IMAGE=<A's ID>`.
+    - Do the same for `Containerfile` (`--target sealed`) with `--build-arg BASE_IMAGE=<A's ID>`.
     - These tags are the real shared ones, so the whole test runs in a private podman store: export `CONTAINERS_STORAGE_CONF` pointing at a temporary `storage.conf` with its own `graphroot`/`runroot` under `mktemp -d`, removed on exit. It never touches the tags other threads use, and it needs no heavy lock.
   - `verify-composefs-digest --image localhost/krytis:sealed` passes before and after `chunkify`.
 - [ ] **Step 4: Wire `ensure-sealed-image-test` into Static gates** (`checks.yml`, next to `tracking-scripts-test`). Commit with the `secure-boot.md` and `mise.md` edits: `fix(seal-uki): rewrite timestamps and track sealed freshness by label`
