@@ -338,7 +338,7 @@ observations, and so a single boot yields as many answers as possible.
 mise run build-iso --sealed --payload-image ghcr.io/starlit-os/krytis:sealed \
                    --compression release
 sha256sum output/krytis-live-sealed.iso        # record this
-podman inspect ghcr.io/starlit-os/krytis:sealed --format '{{.Created}}'
+podman inspect ghcr.io/starlit-os/krytis:sealed --format '{{.Digest}}'   # record this
 ```
 
 Bring: the USB, a **second** USB carrying a Microsoft-signed EFI binary (step 5), the
@@ -983,7 +983,7 @@ untested item, which is how #438 stayed invisible for months:
 ```
 machine:        <vendor/model, firmware version>
 ISO sha256:     <from step 0>
-payload:        <image Created + digest>
+payload:        <image digest>
 step 3 prompt:  <verbatim menu text; asked / did not ask>
 step 4 sizes:   PK … KEK … db … dbx …   (before: …)
 step 5 MS bin:  <what you booted> → loaded / refused

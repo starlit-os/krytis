@@ -1,4 +1,8 @@
-FROM localhost/krytis-input:latest AS base
+# `mise run seal-uki` passes the input's image ID, so a load over the tag
+# mid-seal can't change what gets sealed (#1582). The default is what
+# `mise run lint` and a hand-run build use.
+ARG BASE_IMAGE=localhost/krytis-input:latest
+FROM ${BASE_IMAGE} AS base
 
 # systemd's clock epoch on the real root (#1595). After switch-root, PID 1
 # resets the clock to the newest of its 2011 built-in TIME_EPOCH and the mtime

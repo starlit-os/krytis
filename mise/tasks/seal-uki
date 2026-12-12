@@ -1,6 +1,18 @@
 #!/usr/bin/env bash
 #MISE description="Build a signed UKI + signed systemd-boot via the Containerfile"
+#USAGE flag "--no-cache" help="Build both phases without podman's layer cache"
 set -euo pipefail
+
+# Same $@-then-usage_ fallback as chunkify: mise doesn't parse #USAGE for a
+# caller that runs this file directly (scripts/ensure-sealed-image.sh does).
+NO_CACHE=()
+[ "${usage_no_cache:-false}" = true ] && NO_CACHE=(--no-cache)
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --no-cache) NO_CACHE=(--no-cache); shift ;;
+        *) echo "==> ERROR: unknown argument: $1" >&2; exit 1 ;;
+    esac
+done
 
 # Resolve and validate the .auth EFI_TIME first, so a bad value fails before
 # anything else runs (#1582). Sets SEAL_EPOCH; see mise/lib/seal-inputs.sh.
@@ -51,8 +63,44 @@ require_key_pairs files/boot-keys
 # component layers afterwards without touching the digest (#1688); publish.yml
 # does.
 
+# Pin both phases to image IDs (#1582). A load-image or another seal can
+# retag localhost/krytis-input:latest or :sealed-base while this runs; building
+# FROM the IDs captured here keeps what gets sealed, what the label records, and
+# what the UKI digest is computed against the same image.
+SEAL_TMP="$(mktemp -d -p /var/tmp krytis-seal-XXXXXX)"
+UKI_TMP=""
+trap 'rm -rf "${SEAL_TMP}" ${UKI_TMP:+"${UKI_TMP}"}' EXIT
+
+SOURCE_ID=$(podman image inspect --format '{{.Id}}' localhost/krytis-input:latest 2>/dev/null || true)
+if [ -z "${SOURCE_ID}" ]; then
+    echo "==> ERROR: localhost/krytis-input:latest not found — run mise run build first" >&2
+    exit 1
+fi
+
+# Every mtime in both squashed phases is rewritten to SEAL_TIMESTAMP, so the
+# composefs digest baked into the UKI doesn't depend on when the seal ran. It is
+# the epoch in the input's /usr/lib/clock-epoch, not BuildStream's 1321009871:
+# Containerfile's base stage sets that file's mtime to its content for #1595,
+# and a rewrite to any other value would undo it. It is fixed for a given input,
+# so the seal stays reproducible. Both phases take the same value: phase 2
+# computes the digest against sealed-base, so a different rewrite in phase 2
+# would no longer match it. See seal_timestamp in mise/lib/seal-inputs.sh.
+SEAL_TIMESTAMP=$(seal_timestamp "${SOURCE_ID}")
+
+# What the seal is made from, as a label on both phases. scripts/
+# ensure-sealed-image.sh recomputes it to decide whether :sealed is fresh, and
+# chunkify carries it over.
+SEAL_INPUTS=$(seal_inputs "${SOURCE_ID}" "${SEAL_EPOCH}" "${SEAL_TIMESTAMP}")
+SEAL_LABEL="org.starlit-os.krytis.seal-inputs=${SEAL_INPUTS}"
+echo "==> Sealing ${SOURCE_ID:0:12} (SEAL_EPOCH ${SEAL_EPOCH}, timestamp ${SEAL_TIMESTAMP}, seal-inputs ${SEAL_INPUTS:0:12})"
+
 echo "==> [1/3] Building + squashing sealed rootfs -> localhost/krytis:sealed-base..."
 podman build --squash-all --target sealed -t localhost/krytis:sealed-base \
+    "${NO_CACHE[@]}" \
+    --iidfile "${SEAL_TMP}/base.iid" \
+    --timestamp "${SEAL_TIMESTAMP}" \
+    --label "${SEAL_LABEL}" \
+    --build-arg BASE_IMAGE="${SOURCE_ID}" \
     --build-arg SEAL_SECURE_BOOT=true \
     --build-arg SEAL_EPOCH="${SEAL_EPOCH}" \
     --secret id=db_key,src=files/boot-keys/db.key \
@@ -62,6 +110,12 @@ podman build --squash-all --target sealed -t localhost/krytis:sealed-base \
     --secret id=pk_key,src=files/boot-keys/PK.key \
     --secret id=pk_crt,src=files/boot-keys/PK.crt \
     -f Containerfile .
+BASE_ID=$(cat "${SEAL_TMP}/base.iid" 2>/dev/null || true)
+BASE_ID="${BASE_ID#sha256:}"
+if [ -z "${BASE_ID}" ]; then
+    echo "==> ERROR: phase 1 wrote no image ID" >&2
+    exit 1
+fi
 
 # `bootc container ukify` computes the composefs digest through a temporary
 # repository it creates with `tempfile::tempdir_in("/var/tmp")` — hardcoded, so
@@ -82,7 +136,6 @@ podman build --squash-all --target sealed -t localhost/krytis:sealed-base \
 # under /var/tmp so it is on-disk on both CachyOS (btrfs) and the runners (ext4);
 # /tmp is tmpfs on some hosts, which would reintroduce the memory cost.
 UKI_TMP="$(mktemp -d -p /var/tmp krytis-ukify-XXXXXX)"
-trap 'rm -rf "${UKI_TMP}"' EXIT
 
 # Fail here rather than 30 seconds into the build if this filesystem is no better
 # than the one we are working around (e.g. /var/tmp itself on overlayfs).
@@ -98,15 +151,37 @@ except OSError as exc:
     exit 1
 fi
 
-echo "==> [2/3] Building UKI against sealed-base -> localhost/krytis:sealed..."
+echo "==> [2/3] Building UKI against sealed-base ${BASE_ID:0:12} -> localhost/krytis:sealed..."
 podman build --squash-all -t localhost/krytis:sealed \
+    "${NO_CACHE[@]}" \
+    --iidfile "${SEAL_TMP}/sealed.iid" \
+    --timestamp "${SEAL_TIMESTAMP}" \
+    --label "${SEAL_LABEL}" \
+    --build-arg SEALED_BASE="${BASE_ID}" \
     --build-arg SEAL_SECURE_BOOT=true \
     --secret id=db_key,src=files/boot-keys/db.key \
     --secret id=db_crt,src=files/boot-keys/db.crt \
     -v "${UKI_TMP}:/var/tmp" \
     -f Containerfile.seal-uki .
+SEALED_ID=$(cat "${SEAL_TMP}/sealed.iid" 2>/dev/null || true)
+SEALED_ID="${SEALED_ID#sha256:}"
+if [ -z "${SEALED_ID}" ]; then
+    echo "==> ERROR: phase 2 wrote no image ID" >&2
+    exit 1
+fi
+
+# The timestamp rewrite must have left #1595's fix intact: systemd resets the
+# clock to the newest of its built-in epoch and this file's mtime.
+CLOCK=$(podman run --rm --network none --entrypoint /bin/sh "${SEALED_ID}" \
+    -c 'printf "%s %s\n" "$(cat /usr/lib/clock-epoch)" "$(stat -c %Y /usr/lib/clock-epoch)"')
+if [ "${CLOCK% *}" != "${CLOCK#* }" ]; then
+    echo "==> ERROR: /usr/lib/clock-epoch in the sealed image holds ${CLOCK% *} but its mtime is ${CLOCK#* }." >&2
+    echo "    systemd would reset the clock at boot (#1595); the seal's --timestamp must equal the file's content (#1582)." >&2
+    exit 1
+fi
+echo "==> /usr/lib/clock-epoch mtime matches its content (${CLOCK% *}, #1595)"
 
 echo "==> [3/3] Verifying baked composefs digest against the committed image (#528)..."
-./mise/tasks/verify-composefs-digest --image localhost/krytis:sealed
+./mise/tasks/verify-composefs-digest --image "${SEALED_ID}"
 
-echo "==> Sealed image built and verified: localhost/krytis:sealed"
+echo "==> Sealed image built and verified: localhost/krytis:sealed (${SEALED_ID:0:12})"

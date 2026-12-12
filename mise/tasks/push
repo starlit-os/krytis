@@ -30,7 +30,7 @@ if [[ "$SEALED" -eq 1 ]]; then
   DEST_LATEST_TAG="${REGISTRY}:sealed"
 
   # Shared with build-iso --sealed — see scripts/ensure-sealed-image.sh for why
-  # .Created is the staleness signal.
+  # the seal-inputs label, not .Created, is the staleness signal.
   ./scripts/ensure-sealed-image.sh
 else
   SOURCE_TAG="localhost/krytis:latest"

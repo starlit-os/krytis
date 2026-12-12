@@ -495,8 +495,11 @@ jobs:
         # Explicit, so the rechunk below sits between sealing and pushing.
         # `push --sealed` would otherwise run seal-uki itself through
         # scripts/ensure-sealed-image.sh; it skips that here because the
-        # sealed image is newer than :latest (chunkah keeps the source
-        # image's Created timestamp).
+        # org.starlit-os.krytis.seal-inputs label seal-uki writes matches the
+        # inputs it recomputes, and chunkify carries the label over (#1582).
+        # Not `Created`: seal-uki builds with --timestamp set to the epoch in
+        # the input's /usr/lib/clock-epoch, so every seal is reproducible and
+        # keeps that file's mtime, which systemd's boot clock check reads (#1595).
         if: env.PUBLISH_SEALED == 'true'
         run: mise run seal-uki
 

@@ -25,11 +25,15 @@
 #      build the final image FROM sealed-base + cp the UKI in, and squash
 #      THIS too -> localhost/krytis:sealed (single layer, digest matches).
 #
-# The image name is hardcoded (not ARG-parameterized) in the --mount=from=
-# below: ARG expansion inside --mount=from= is untested/unconfirmed with the
-# podman/buildah version krytis pins, so this mirrors exactly what was
-# verified rather than introducing an unverified variant. If the sealed-base
-# tag ever needs to change, update both occurrences below together.
+# SEALED_BASE is the image ID of the sealed-base phase 1 just built, passed by
+# seal-uki, so every stage below reads that exact image even if another seal
+# retags :sealed-base in between (#1582). The default keeps a hand-run build
+# working. The bind mount names the `sealed-base` stage rather than
+# `from=${SEALED_BASE}`: buildah (podman 6.2.1) panics with a nil pointer
+# dereference in getCreatedBy on an ARG inside `--mount=…,from=`. The stage has
+# no instructions, so it is the image itself; every seal checks that, since a
+# different /target would bake a digest verify-composefs-digest rejects.
+# `mise run ensure-sealed-image-test` checks that the FROMs follow the argument.
 #
 # Verified end-to-end: baked digest and a `podman mount`-based post-commit
 # recompute matched exactly, and the resulting image has exactly 1 layer.
@@ -47,11 +51,15 @@
 # certificate krytis-secure-boot enrolls as the MOK. If the two ever differ,
 # sealing fails here instead of producing a UKI that shim refuses on every
 # machine that enrolled the shipped certificate (#1822).
-FROM localhost/krytis:sealed-base AS uki-builder
+ARG SEALED_BASE=localhost/krytis:sealed-base
+
+FROM ${SEALED_BASE} AS sealed-base
+
+FROM ${SEALED_BASE} AS uki-builder
 ARG SEAL_SECURE_BOOT=false
 
 RUN --mount=type=secret,id=db_key --mount=type=secret,id=db_crt \
-    --mount=type=bind,from=localhost/krytis:sealed-base,target=/target \
+    --mount=type=bind,from=sealed-base,target=/target \
     --mount=type=bind,source=scripts/sbat-check.py,target=/run/sbat-check.py \
     if [ "$SEAL_SECURE_BOOT" = "true" ]; then \
         mkdir -p /out && \
@@ -70,7 +78,7 @@ RUN --mount=type=secret,id=db_key --mount=type=secret,id=db_crt \
         python3 /run/sbat-check.py /out/krytis.efi systemd-stub \
     ; fi
 
-FROM localhost/krytis:sealed-base
+FROM ${SEALED_BASE}
 ARG SEAL_SECURE_BOOT=false
 
 RUN --mount=type=bind,from=uki-builder,target=/uki-out \

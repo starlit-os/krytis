@@ -260,9 +260,11 @@ Ordered so each step's failure is cheap and unambiguous.
 13. T4 checklist on at least one physical machine before calling a sealed image
     releasable.
 
-**Order matters at step 2 vs 6:** `mise run lint` rebuilds `:latest`, which makes
-`:sealed` look stale to `scripts/ensure-sealed-image.sh` and triggers a re-seal on the
-next `--sealed` build. Run lint first, or accept the extra 3.5 minutes.
+**Order of steps 2 and 6 doesn't matter any more:** `scripts/ensure-sealed-image.sh` used to
+compare `Created` with `:latest`, so a `mise run lint` after the seal made `:sealed` look
+stale. Since #1582 it compares the seal's `seal-inputs` label with the current
+`krytis-input` and seal inputs, which `lint` doesn't touch (`docs/skills/secure-boot.md`
+§ Sealed-image freshness is a label, not `Created`).
 
 ---
 

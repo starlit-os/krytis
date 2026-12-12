@@ -346,6 +346,8 @@ This needs **two separate `podman build` invocations** — a single Containerfil
 ```bash
 # Phase 1: build + squash just the rootfs-prep stage into a stable reference
 podman build --squash-all --target sealed -t localhost/krytis:sealed-base \
+    --timestamp "$SEAL_TIMESTAMP" --label "org.starlit-os.krytis.seal-inputs=$SEAL_INPUTS" \
+    --build-arg BASE_IMAGE="$SOURCE_ID" \
     --secret id=db_key,src=... [...] -f Containerfile .
 
 # Phase 2 (separate Containerfile.seal-uki): compute the UKI against
@@ -353,12 +355,16 @@ podman build --squash-all --target sealed -t localhost/krytis:sealed-base \
 # build the real final image FROM sealed-base + cp the .efi in, and squash
 # THIS too
 podman build --squash-all -t localhost/krytis:sealed \
+    --timestamp "$SEAL_TIMESTAMP" --label "org.starlit-os.krytis.seal-inputs=$SEAL_INPUTS" \
+    --build-arg SEALED_BASE="$BASE_ID" \
     --secret id=db_key,src=... -f Containerfile.seal-uki .
 ```
 
 `mise/tasks/seal-uki` implements this as its `[1/3]`/`[2/3]` steps (`[3/3]` is the digest verification below). `localhost/krytis:sealed-base` is a legitimate, kept intermediate artifact (not cleaned up) — it's the stable reference the digest was computed against, and rebuilding it before phase 2 would risk a fresh, non-matching squash pass.
 
-`Containerfile.seal-uki` hardcodes the `localhost/krytis:sealed-base` reference in its `--mount=type=bind,from=...` (rather than parameterizing via `ARG`) because ARG-expansion inside `--mount=from=` wasn't verified against the pinned podman/buildah version — if the intermediate tag name ever needs to change, update both `FROM`/`--mount=from=` occurrences together.
+**Both phases are pinned to image IDs (#1582).** `seal-uki` reads `SOURCE_ID` from `localhost/krytis-input:latest` before phase 1 and passes it as `BASE_IMAGE` (`Containerfile`'s first `FROM`), and passes phase 1's ID (from `--iidfile`) as `SEALED_BASE` to phase 2. A `load-image` or another seal that retags either tag mid-seal can't change what gets sealed. The `ARG` defaults keep `mise run lint` and a hand-run build as they were. `Containerfile.seal-uki`'s bind mount reads a `sealed-base` stage (`FROM ${SEALED_BASE} AS sealed-base`, no instructions) instead of `--mount=type=bind,from=${SEALED_BASE}`: buildah in podman 6.2.1 panics (nil pointer dereference in `getCreatedBy`) on an `ARG` inside `--mount=…,from=`, even with the default value. `mise run ensure-sealed-image-test` checks that both `FROM`s follow the argument; the digest check in `[3/3]` covers the mount.
+
+**`--timestamp` makes the digest independent of when the seal ran (#1582).** It rewrites every mtime in the squashed layer, inherited files included, and sets `Created`. The value is the epoch in the input image's `/usr/lib/clock-epoch` (`seal_timestamp` in `mise/lib/seal-inputs.sh`, 1794355200 today), not BuildStream's 1321009871. `Containerfile`'s base stage sets that file's mtime to its content, because systemd resets the clock at boot to the newest of its built-in epoch and that mtime (#1595). Rewriting every mtime to the same value keeps that mtime; 1321009871 would bring #1595 back on every sealed image. The value is fixed for a given input, so the seal stays reproducible. Both phases take the same value, so phase 2's rewrite leaves sealed-base's files as they were when the digest was computed. After phase 2, `seal-uki` fails if `/usr/lib/clock-epoch`'s mtime in `:sealed` differs from its content.
 
 `mise/tasks/lint`'s unsigned build still uses a single `--squash-all` pass with no phase split — that's fine there because the unsigned image has no baked digest to invalidate in the first place.
 
@@ -484,20 +490,17 @@ A sealed/UKI image is installed differently from an unsigned one, but **not** vi
 
 The consequence for tagging is unchanged, and it is the point of this section: silently reusing `:latest` for the sealed variant would hand anyone pulling `:latest` an image whose boot chain only verifies against enrolled keys, when they expected the ordinary one. Keep the tag suffix whenever adding new push variants — and note the same discipline now extends to the ISO (`mise run build-iso --sealed` embeds `…/krytis:sealed` and writes `krytis-live-sealed.iso`, never overwriting the unsigned artifact's name).
 
-## `--squash-all` erases parent/layer provenance — use `.Created` as a content-identity proxy instead
+## Sealed-image freshness is a label, not `Created`
 
-`mise lint` builds `Containerfile` with a single `podman build --squash-all` pass for the unsigned `:latest` image. `mise run seal-uki` also ends up squashed (see § `--composefs-backend` requires a single layer above) but via two separate squash passes across two Containerfiles, not one — the *order* matters there (squash the rootfs-prep stage first, bake the digest against that, squash again for the final image), not just whether squashing happens. Either way, squashing collapses every stage into one layer and drops `.Parent`/`.History` entries that would otherwise reference the `localhost/krytis-input:latest` digest each was built from — `podman inspect --format '{{.Parent}}'` on the result is empty, and `.RootFS.Layers` for `:latest`/`:sealed` share no prefix with `krytis-input`'s own layer list. So there is no queryable link back to "which `krytis-input` build produced this."
+`mise run push --sealed` and `mise run build-iso --sealed` call `scripts/ensure-sealed-image.sh`, which re-runs `seal-uki` unless `localhost/krytis:sealed` was sealed from the current inputs. Since #1582 it decides that with the `org.starlit-os.krytis.seal-inputs` label. `seal-uki` puts that label on `:sealed-base` and `:sealed`: the sha256 of a canonical list of everything that changes the seal's output, computed by `seal_inputs` in `mise/lib/seal-inputs.sh`:
 
-`mise run push --sealed` instead compares each image's `.Created` between `localhost/krytis:latest` and `localhost/krytis:sealed`, auto-running `seal-uki` when `:sealed` is missing or older. The comparison itself lives in `scripts/ensure-sealed-image.sh`, shared with `mise run build-iso --sealed`. This works because podman build is content-addressed: rebuilding `:latest` from byte-identical inputs (same `krytis-input`, same `Containerfile`) reuses the existing image ID and its **original** `Created` timestamp — confirmed by rebuilding twice in a row and seeing an unchanged `Id`/`Created`. Only a genuine content change (new `krytis-input` build, edited `Containerfile`) produces a new image ID with a fresh, current `Created`. That's what makes the comparison a real staleness signal rather than "was the build command merely re-invoked" — don't swap it for wall-clock/`mise run` invocation tracking, which would false-positive on every no-op rebuild.
+- the image ID of `localhost/krytis-input:latest` (what phase 1 builds `FROM`; `load-image` tags it)
+- the resolved `SEAL_EPOCH` and the `--timestamp` value
+- the sha256 of `files/boot-keys/{PK,KEK,db}.crt` (the certificates stand for the keys; private keys are never hashed), `Containerfile`, `Containerfile.seal-uki`, `mise/tasks/seal-uki`, `files/secure-boot/owner-guid`, `files/secure-boot/efi-time-floor` and every file in `files/microsoft-uefi-certs/`
 
-Scope note: this only tracks drift in `:latest`'s content (kernel, base image, etc.), not signing-key freshness — rotating `files/boot-keys/` without any other content change won't trigger an automatic re-seal.
+The script computes the same value now, with the same function, and re-seals when the label is missing (a seal from before #1582) or differs. So rotating a certificate, a new commit (a new `SEAL_EPOCH`), a new floor or an edited `Containerfile.seal-uki` re-seal too, which the old rule missed. A missing certificate is listed as missing, so a check run before `pull-keys` re-seals rather than failing. `seal-uki` refuses `SEAL_EPOCH` from the environment in CI, so the script resolves the epoch in a subshell and never passes it on. `chunkify` keeps the label (chunkah copies the source config and drops only the `ostree.*` labels), so `publish.yml`'s seal → chunkify → `push --sealed` doesn't seal again. `mise run ensure-sealed-image-test` covers each case.
 
-**Read that timestamp out of `--format json`, not `--format '{{.Created}}'`.** The
-template renders Go's `time.String()` (`2026-08-02 16:21:14.125718274 +0000 UTC`),
-which GNU `date -d` rejects outright — while the uutils `date` on the usual
-workstation accepts it, so the breakage only ever appears in CI. `scripts/ensure-sealed-image.sh`
-parses the JSON (RFC3339Nano) instead. Details: `docs/skills/mise.md` § `/usr/bin/date`
-here is uutils, not GNU.
+**Why not `Created`.** Until #1582 the script compared `.Created` of `:sealed` and `:latest`, because `--squash-all` drops `.Parent` and `.History`, so a squashed image has no queryable link back to its `krytis-input`. But `--timestamp` sets `Created` to the seal timestamp (2026-11-11 for today's input, 2011 if it were BuildStream's epoch), so every sealed image would have looked older than `:latest` and been sealed again, and in `publish.yml` the push would have shipped a fresh single-layer seal instead of the chunked, verified one. The old rule also missed every input but the image itself: rotating `files/boot-keys/` didn't re-seal. And it parsed `Created` through `date`, which broke CI once (`docs/skills/mise.md` § `/usr/bin/date` here is uutils, not GNU).
 
 ## A negative test must assert the *rejection*, not just the absence of a boot
 

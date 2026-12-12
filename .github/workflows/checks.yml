@@ -115,6 +115,11 @@ jobs:
         # scripts/tracking-{cooldown,merge,pr}.sh and commit-tracking-update.sh
         # against local git repos and a stubbed gh (#1904). No network.
         run: mise run tracking-scripts-test
+      - name: Sealed-image freshness and pinning tests
+        # scripts/ensure-sealed-image.sh's seal-inputs label rule and seal-uki's
+        # pinning to image IDs, against busybox fixtures (pulled by digest) in a
+        # private podman store (#1582). No keys, root or seal.
+        run: mise run ensure-sealed-image-test
       - name: Release-asset helper tests
         # scripts/github-release-with-assets.sh against fixture release lists and
         # a stubbed gh: plain mode, --current, --strip-suffix and --tag-prefix
