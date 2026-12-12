@@ -993,6 +993,18 @@ any tty other than ttyS0 is invisible there. Reaching it needs a graphical
 backend, which a krytis host does not have (see the next § ) — fall back to HMP
 `screendump`, which that muxed monitor already gives you with no extra socket.
 
+### Emulating TPM 2.0 with QEMU
+
+The dev stack ships `swtpm socket` and `swtpm_setup` alongside QEMU. Krytis tracks
+`dev/libtpms.bst` and `dev/swtpm.bst` locally because freedesktop-sdk-extra 26.08.4
+passes `--disable-hardening` to swtpm. Keep hardening enabled on updates.
+
+For `iso-boot-live --tpm-socket`, pass the Unix control socket of a running
+`swtpm socket --tpm2` process. Restart the emulator for each boot and reuse
+the same state directory to preserve the guest TPM. The automated tasks still
+use Fedora containers. `tpm-install-test` runs the emulator there and uses host
+QEMU, while `tpm-boot-test` also gets QEMU and OVMF from Fedora.
+
 ### `boot-vm` is headless on a krytis host — there is no window to type into
 
 `elements/dev/qemu.bst` deliberately builds qemu with `--disable-gtk

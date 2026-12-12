@@ -33,6 +33,7 @@ depends:
   # why this isn't gnome-build-meta's GTK-enabled qemu recipe.
   - dev/qemu.bst
   - dev/ovmf.bst
+  - dev/swtpm.bst
   - dev/virt-firmware.bst
 
   # ── Local native builds (#1833) ────────────────────────────────────────

@@ -873,6 +873,14 @@ jobs:
             element: core/openssh.bst
             branch: auto/track-openssh
             title: "chore(deps): update openssh"
+          - group: manual-merge
+            element: dev/libtpms.bst
+            branch: auto/track-libtpms
+            title: "chore(deps): update libtpms"
+          - group: manual-merge
+            element: dev/swtpm.bst
+            branch: auto/track-swtpm
+            title: "chore(deps): update swtpm"
           # Secure Boot test tooling (generate-ovmf-vars); no entry until #1621.
           - group: manual-merge
             element: dev/virt-firmware.bst
