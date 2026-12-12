@@ -64,6 +64,7 @@ config:
 
   install-commands:
   - install -Dm755 -t "%{install-root}%{bindir}" sign-efi-sig-list
+  - "%{install-extra}"
 
 sources:
 - kind: git_repo

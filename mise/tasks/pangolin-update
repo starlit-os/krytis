@@ -40,6 +40,12 @@ curl -fsSL --retry 3 --retry-delay 10 "${BASE_URL}/${ARM64_FILE}" -o "${TMPDIR}/
 ARM64_SHA=$(sha256sum "${TMPDIR}/${ARM64_FILE}" | awk '{print $1}')
 echo "    sha256=${ARM64_SHA}"
 
+# The binary assets omit LICENSE. Keep its source on the same release tag.
+curl -fsSL --retry 3 --retry-delay 10 \
+  "https://raw.githubusercontent.com/${REPO}/${LATEST_TAG}/LICENSE" -o "${TMPDIR}/LICENSE"
+LICENSE_SHA=$(sha256sum "${TMPDIR}/LICENSE" | awk '{print $1}')
+grep -Fq "url: github_raw:${REPO}/${CURRENT_VER}/LICENSE" "${ELEMENT}"
+
 CURRENT_AMD64_SHA=$(grep -A2 'x86_64' "${ELEMENT}" | grep 'ref:' | awk '{print $2}')
 CURRENT_ARM64_SHA=$(grep -A2 'aarch64' "${ELEMENT}" | grep 'ref:' | awk '{print $2}')
 
@@ -48,5 +54,11 @@ echo "==> Updating ${ELEMENT}: ${CURRENT_VER} → ${LATEST_TAG}"
 sed -i "s|/download/${CURRENT_VER}/|/download/${LATEST_TAG}/|g" "${ELEMENT}"
 sed -i "s|ref: ${CURRENT_AMD64_SHA}|ref: ${AMD64_SHA}|" "${ELEMENT}"
 sed -i "s|ref: ${CURRENT_ARM64_SHA}|ref: ${ARM64_SHA}|" "${ELEMENT}"
+
+sed -i "/url: github_raw:/ {
+  s|github_raw:${REPO}/${CURRENT_VER}/LICENSE|github_raw:${REPO}/${LATEST_TAG}/LICENSE|
+  n
+  s|ref: .*|ref: ${LICENSE_SHA}|
+}" "${ELEMENT}"
 
 echo "==> Done. Run 'mise run validate' to verify."

@@ -47,8 +47,13 @@ config:
       install -Dm644 "usr/lib/efi/shim/16.1-7/EFI/fedora/$f" \
         "%{install-root}%{indep-libdir}/krytis/secure-boot/$f"
     done
+  - "%{install-extra}"
 
 sources:
 - kind: remote
   url: fedora_koji:shim/16.1/7/x86_64/shim-x64-16.1-7.x86_64.rpm
   ref: 0a119f3488e5da27ca55c1864ee8e131afa5ecf27689385ba09b805eb00dd608
+# The binary RPM has no license payload. Update this with the shim version.
+- kind: remote
+  url: github_raw:rhboot/shim/16.1/COPYRIGHT
+  ref: 15edf527919ddcb2f514ab9d16ad07ef219e4bb490e0b79560be510f0c159cc2

@@ -25,6 +25,12 @@ fi
 TMPDIR=$(mktemp -d)
 trap 'rm -rf "$TMPDIR"' EXIT
 
+# The binary archives omit LICENSE. Pin it to the same upstream release.
+grep -Fq "url: github_raw:zen-browser/desktop/${CURRENT_VER}/LICENSE" "${ELEMENT}"
+curl -fsSL --retry 3 --retry-delay 10 \
+  "https://raw.githubusercontent.com/zen-browser/desktop/${LATEST_VER}/LICENSE" -o "${TMPDIR}/LICENSE"
+LICENSE_SHA=$(sha256sum "${TMPDIR}/LICENSE" | awk '{print $1}')
+
 for ARCH in x86_64 aarch64; do
   URL="https://github.com/zen-browser/desktop/releases/download/${LATEST_VER}/zen.linux-${ARCH}.tar.xz"
   FILE="${TMPDIR}/zen.linux-${ARCH}.tar.xz"
@@ -40,5 +46,11 @@ done
 # Update version variable and release-tag path segment in both URLs
 sed -i "s|version: \"${CURRENT_VER}\"|version: \"${LATEST_VER}\"|" "${ELEMENT}"
 sed -i "s|/download/${CURRENT_VER}/|/download/${LATEST_VER}/|g" "${ELEMENT}"
+
+sed -i "/url: github_raw:/ {
+  s|github_raw:zen-browser/desktop/${CURRENT_VER}/LICENSE|github_raw:zen-browser/desktop/${LATEST_VER}/LICENSE|
+  n
+  s|ref: .*|ref: ${LICENSE_SHA}|
+}" "${ELEMENT}"
 
 echo "==> Done: ${CURRENT_VER} → ${LATEST_VER}. Run 'mise run validate' to verify."

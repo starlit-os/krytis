@@ -53,6 +53,7 @@ config:
     cat > "%{install-root}%{indep-libdir}/systemd/system-preset/71-krytis-scx-loader.preset" <<'EOF'
     enable scx_loader.service
     EOF
+  - "%{install-extra}"
 
 sources:
 - kind: tar

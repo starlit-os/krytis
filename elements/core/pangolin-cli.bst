@@ -88,6 +88,9 @@ sources:
   - arch == "aarch64":
       url: github_files:fosrl/cli/releases/download/0.24.2/pangolin-cli_linux_arm64
       ref: 891905a03b618677fef79ec8a829332d5f96a0d65a67b1e3a32a67435099a084
+- kind: remote
+  url: github_raw:fosrl/cli/0.24.2/LICENSE
+  ref: 73665d27f90553bf864033a96a5fcd075b7016c6a41c03b10c8f1d1e75e7dbc8
 
 build-depends:
 - freedesktop-sdk.bst:public-stacks/runtime-gnu.bst
@@ -110,3 +113,4 @@ config:
     cat > "%{install-root}/etc/sudoers.d/zz-pangolin-cli" <<'EOF'
     %pangolin ALL=(root) NOPASSWD: %{bindir}/pangolin up *
     EOF
+  - "%{install-extra}"

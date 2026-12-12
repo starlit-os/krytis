@@ -1,0 +1,79 @@
+#!/usr/bin/env python3
+#MISE description="Check that elements retain the SDK license harvest"
+"""See docs/skills/bst.md § Overriding install-commands on a buildsystem element."""
+
+import sys
+from pathlib import Path
+
+import yaml
+
+BUILD_SYSTEMS = {"cmake", "autotools", "make", "makemaker", "meson", "pyproject"}
+# Build-only headers and compilers do not ship in the runtime image.
+BUILD_ONLY = {"desktop/stb.bst", "desktop/zig.bst", "desktop/zig-0.16.bst"}
+
+
+def has_external_source(node):
+    if isinstance(node, list):
+        return any(map(has_external_source, node))
+    if isinstance(node, dict):
+        if "kind" in node:
+            return node["kind"] not in {"local", "patch", "patch_queue"}
+        return any(map(has_external_source, node.values()))
+    return False
+
+
+def branches(mapping):
+    """Visit the unconditional mapping and each nested BuildStream override."""
+    yield mapping
+    for condition in mapping.get("(?)", []):
+        for override in condition.values():
+            yield from branches(override)
+
+
+def keeps_harvest(commands, inherited):
+    if commands is None:
+        return inherited
+    if isinstance(commands, list):
+        return "%{install-extra}" in commands
+    # Appending/prepending preserves the inherited commands unless (=) resets them.
+    if "(=)" in commands:
+        inherited = False
+    return inherited or any(
+        "%{install-extra}" in commands.get(key, []) for key in ("(<)", "(=)", "(>)")
+    )
+
+
+def missing_harvest(name, element):
+    kind = element.get("kind")
+    if kind == "manual":
+        if name in BUILD_ONLY or not any(
+            has_external_source(branch.get("sources")) for branch in branches(element)
+        ):
+            return False
+    elif kind not in BUILD_SYSTEMS:
+        return False
+
+    # Require a safe default and check every replacement independently. This
+    # avoids assuming that an option enabled on the CI host is always enabled.
+    base = element.get("config", {}).get("install-commands")
+    if not keeps_harvest(base, kind in BUILD_SYSTEMS):
+        return True
+    return any(
+        not keeps_harvest(config.get("install-commands"), True)
+        for branch in branches(element)
+        for config in branches(branch.get("config", {}))
+    )
+
+
+def main():
+    root = Path("elements")
+    failed = False
+    for path in sorted(root.rglob("*.bst")):
+        if missing_harvest(str(path.relative_to(root)), yaml.safe_load(path.read_text())):
+            print(f'{path}: append - "%{{install-extra}}" to install-commands', file=sys.stderr)
+            failed = True
+    return int(failed)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

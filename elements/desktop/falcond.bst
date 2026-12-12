@@ -167,3 +167,4 @@ config:
       d /var/lib/falcond 0755 root root -
       d /etc/falcond 0755 root root -
       EOF
+    - "%{install-extra}"

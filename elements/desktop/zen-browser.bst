@@ -30,7 +30,7 @@ config:
   install-commands:
   - |
     install -d "%{install-root}/usr/lib/zen-browser"
-    cp -a * "%{install-root}/usr/lib/zen-browser/"
+    cp -a dist/* "%{install-root}/usr/lib/zen-browser/"
 
     install -d "%{install-root}/usr/bin"
     ln -s /usr/lib/zen-browser/zen "%{install-root}/usr/bin/zen"
@@ -65,9 +65,11 @@ config:
       }
     }
     EOF
+  - "%{install-extra}"
 
 sources:
 - kind: tar
+  directory: dist
   (?):
   - arch == "x86_64":
       url: github_files:zen-browser/desktop/releases/download/1.26b/zen.linux-x86_64.tar.xz
@@ -75,3 +77,6 @@ sources:
   - arch == "aarch64":
       url: github_files:zen-browser/desktop/releases/download/1.26b/zen.linux-aarch64.tar.xz
       ref: 15beb0ae577bf3d8338e89cf21c0841a233519b3ad8dd35aa399e52d11409539
+- kind: remote
+  url: github_raw:zen-browser/desktop/1.26b/LICENSE
+  ref: c76f740d1521b9bed9ca7a04ad526c310493c62621b1341d623b431736533b30
