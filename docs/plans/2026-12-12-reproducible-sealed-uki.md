@@ -18,11 +18,13 @@
 
 ## Global Constraints
 
-- **`EFI_TIME` source** is the committer time of `HEAD` (`%ct`, not `%at`). That makes seals reproducible. It is **not** guaranteed to rise between publishes, since git allows equal or backdated committer times. That's acceptable, because the order of published `.auth` times has no effect:
-  - The firmware applies the shipped `.auth` files only at enrollment, in Setup Mode (`loader/keys/auto` is not read once keys are enrolled; G-4 in `docs/design/secure-boot-testing.md`), and Setup Mode skips the UEFI §8.2 newer-timestamp check.
-  - After enrollment, the time stored with each variable is a floor that a later non-append write must beat. A lower shipped time lowers that floor, which is harmless. A higher one raises it.
-  - So the constraint belongs to any future non-append rotation (replacing `db`, `KEK` or `dbx` in User Mode): it must use a time later than every time already enrolled. That includes the wall-clock build times in `.auth` files from images published before this change. Task 4 documents that; nothing enforces it at publish (owner decision, 2026-12-12).
-- **`SEAL_EPOCH` contract.** A git checkout supplies the default (`%ct` of `HEAD`). An explicit `SEAL_EPOCH` (a positive decimal integer) is allowed for local seals from a source archive. In CI (`GITHUB_ACTIONS=true`) an explicit value is refused, so a published seal always uses the commit time. A missing, empty or malformed value fails **before** `pull-keys` and before any `podman build`.
+- **`EFI_TIME` source** is `max(%ct of HEAD, EFI_TIME_FLOOR)`. `%ct` is the committer time, not `%at`, and the owner chose it on 2026-12-12. The floor is a constant committed in `files/secure-boot/efi-time-floor`. Why the order of published times matters:
+  - **Replay.** In User Mode, firmware accepts any correctly signed full (non-append) write whose time is later than the time stored with the variable (UEFI §8.2). Anyone with root can write EFI variables. So a KEK-signed `db.auth` or `dbx.auth` from an *older* image can be replayed over a newer enrollment if its time is later. A replayed old `dbx.auth` rolls the revocation list back. Content must therefore never get older while the time gets later.
+  - **Commit time keeps that order on `main`.** `publish.yml` publishes `main` only, unless a dispatch sets `allow_branch_publish`. `main` takes no direct pushes (ruleset "Main": a `pull_request` rule, merge commits only, no bypass actors; checked with `gh api repos/starlit-os/krytis/rulesets/18107161` on 2026-12-12), so `HEAD` is a merge commit created by GitHub, and its committer time is GitHub's clock at merge. It doesn't go backwards. A backdated commit can't reach `HEAD` of `main`.
+  - **The floor covers the transition.** Images published before this change carry wall-clock build times, a few minutes to days *later* than their commit times. Without a floor, the first commit-time images would carry earlier times than the last wall-clock ones, and those older `.auth` files could be replayed over them. Set `EFI_TIME_FLOOR` to the UTC epoch of the merge day plus 7 days, in the final commit before merge (Task 5). Then every new image's time is at least every legacy time. Images published before the floor passes share the floor value. Equal times aren't "later", so they can't be replayed over each other.
+  - **Appends.** `dbx-append` writes with `EFI_TIME` 2010-03-06 (`mise/tasks/dbx-append`), which never raises the stored time. A future full rotation (`db`, `KEK` or `dbx` in User Mode) must use the current wall-clock time, which is later than every stored time. Task 4 documents this.
+  - **No publish-time ordering check** (owner decision, 2026-12-12). The two points above make it redundant on `main`.
+- **`SEAL_EPOCH` contract.** A git checkout supplies the default, `max(%ct of HEAD, EFI_TIME_FLOOR)`. An explicit `SEAL_EPOCH` (a positive decimal integer) is allowed for local seals from a source archive. In CI (`GITHUB_ACTIONS=true`) an explicit value is refused, so a published seal always uses the commit time. A missing, empty or malformed value fails **before** `pull-keys` and before any `podman build`.
 - **Authenticode signing time** stays as #1576 set it (`SOURCE_DATE_EPOCH` = `db_crt`'s notBefore). Don't touch it.
 - **CI's podman.** PR #2050 moves the publish job to `blacksmith-4vcpu-ubuntu-2604`: **podman 5.7.0 / buildah 1.42.1** per GitHub's runner-image readme (2026-12-12), confirmed by that job's "Record runner size" step. **#2050 must be merged, and one publish on it must have passed, before Task 5's CI run.** Workstations run 6.2. Use `--timestamp`: both engines have it, and it rewrites every nonzero timestamp in the squashed layer, inherited files included, and also sets `Created`. `--rewrite-timestamp` would also work on both now, but switching flags isn't needed.
 - **Timestamp value** is `1321009871` (BuildStream's `SOURCE_DATE_EPOCH`, also used by `mise/tasks/build-live-iso`). Both `seal-uki` phases use the same value. Keep the two-phase build and both composefs digest checks in `verify-composefs-digest` as they are.
@@ -41,7 +43,7 @@
 1. **Every caller of `ensure-sealed-image.sh` must still work:** `push --sealed`, `build-iso --sealed`, and `publish.yml`'s seal → `chunkify` → `push --sealed` sequence. With `--timestamp`, `Created` is 2011, so the old check would re-seal on every run. In `publish.yml` that means pushing a single-layer image instead of the rechunked one that was verified. Task 2 owns this.
 2. **Image tags are mutable**, and another thread can load over `:latest` or `:sealed` mid-test. `seal-repro-test` compares image IDs it captured itself, and holds the heavy lock through both seals. Task 3.
 3. **A comparison can pass when both runs omit the same file.** `seal-repro-test` requires its seven outputs by name and checks that each is nonempty. Task 3.
-4. **Machines enrolled from earlier images** carry wall-clock `EFI_TIME`s, usually minutes to days later than their commit time. A future non-append rotation dated by commit time alone could fall below that floor and be refused. Task 4 documents the rule: such a rotation must prove its time is later than every time already enrolled.
+4. **Legacy images versus new ones.** Images published before this change carry wall-clock times that are later than their commit times. `EFI_TIME_FLOOR` keeps every new time at or above them, so an older `dbx.auth` can't be replayed over a new enrollment. Task 1 tests the floor; Task 5 sets its value.
 5. **CI's engine differs from the workstation's** (5.7 against 6.2). Reproducibility is required on each, not across them. Task 5 runs the comparison on CI.
 
 ---
@@ -50,6 +52,7 @@
 
 **Files:**
 - Create: `files/secure-boot/owner-guid`
+- Create: `files/secure-boot/efi-time-floor` (one decimal epoch; a placeholder until Task 5 sets the real value)
 - Modify: `Containerfile` (`ARG` lines; the comment block and the sealing `RUN`: `GUID=…`, the four `sign-efi-sig-list` calls)
 - Modify: `mise/tasks/seal-uki` (resolve and validate `SEAL_EPOCH` first, pass it as `--build-arg`)
 - Modify: `scripts/parse-efi-auth.py` (add a `--owners` flag that prints each entry's owner GUID)
@@ -71,15 +74,15 @@
     - Bind-mount `files/secure-boot/owner-guid` at `/run/owner-guid`.
     - Under `SEAL_SECURE_BOOT=true`, fail unless `SEAL_EPOCH` matches `^[1-9][0-9]*$`.
     - Set `GUID=$(cat /run/owner-guid)`, set `EFI_TS` from `SEAL_EPOCH` using `time.gmtime`, and pass `-t "$EFI_TS"` to all four `sign-efi-sig-list` calls.
-    - Rewrite the comment block above the `RUN`. Name #1582. Say the commit time is for reproducibility and isn't guaranteed to rise, and why that's harmless for enrollment (Global Constraints). Say why the GUID is fixed: the random one changed every `.auth`, and `dbx-check`, `fetch-microsoft-dbx` and `parse-efi-auth.py` all skip it by default.
+    - Rewrite the comment block above the `RUN`. Name #1582. Say the commit time is for reproducibility and is ordered by GitHub's merge time on `main`, plus the floor for the transition (Global Constraints: replay). Say why the GUID is fixed: the random one changed every `.auth`, and `dbx-check`, `fetch-microsoft-dbx` and `parse-efi-auth.py` all skip it by default.
   - **`seal-uki`:** at the very top, before the `pull-keys` call:
     - If `SEAL_EPOCH` is set and `GITHUB_ACTIONS=true`, fail with `==> ERROR: SEAL_EPOCH can't be overridden in CI (#1582)`.
-    - If `SEAL_EPOCH` is unset (`[ -z "${SEAL_EPOCH+set}" ]`), set it from `git log -1 --format=%ct 2>/dev/null || true`. If it is set, use it as given. An explicitly empty `SEAL_EPOCH=` is therefore validated and fails; it never falls back to the commit time.
+    - If `SEAL_EPOCH` is unset (`[ -z "${SEAL_EPOCH+set}" ]`), set it to the larger of `git log -1 --format=%ct 2>/dev/null` and the value in `files/secure-boot/efi-time-floor`. If the commit time can't be read, leave it empty so it fails below. If it is set, use it as given. An explicitly empty `SEAL_EPOCH=` is therefore validated and fails; it never falls back to the commit time.
     - Validate it against `^[1-9][0-9]*$`. On failure, exit with `==> ERROR: no valid commit time for the .auth EFI_TIME (#1582); run from a git checkout or set SEAL_EPOCH=<seconds>`.
     - Pass `--build-arg SEAL_EPOCH="${SEAL_EPOCH}"` to the phase 1 build.
   - **`parse-efi-auth.py`:** with `--owners`, print the owner GUID of each entry in the payload's signature lists. Without the flag, the output stays as it is (other callers depend on it).
 - [ ] **Step 3: Verify.** Seal again under the lock, then check:
-  - All four `.auth` timestamps equal `python3 -c 'import time;print(time.strftime("%Y-%m-%d %H:%M:%S",time.gmtime(<%ct>)))'`.
+  - All four `.auth` timestamps equal `max(%ct, floor)` formatted with `python3 -c 'import time;print(time.strftime("%Y-%m-%d %H:%M:%S",time.gmtime(<epoch>)))'`. Check once with the placeholder floor below `%ct` (the result is `%ct`), and once with a temporary floor above it (the result is the floor).
   - `--owners` on `PK.auth`, `KEK.auth` and `db.auth` prints only `aff4e370-a0a3-4462-abe7-cf0e45636859`.
   - The payload of `dbx.auth` is byte-identical to `files/microsoft-uefi-certs/dbx.esl`, and its owners are unchanged.
   - Each of these exits 1 with the error above before `pull-keys` runs (no `==> [1/3]` line):
@@ -159,7 +162,7 @@
   - the `.auth` recipe near line 190 (`-t`, the fixed GUID)
   - the `--squash-all` / digest section (`--timestamp` and what it rewrites)
   - the section near line 483 that ties freshness to `Created` (now the label)
-  - the dbx-update section (why the order of shipped `EFI_TIME`s doesn't matter, the floor that enrolled times set, and the rule that a future non-append rotation must beat every enrolled time, including the wall-clock times from images before this change)
+  - the dbx-update section: the replay risk for full writes, why commit time on `main` plus `EFI_TIME_FLOOR` keeps published times ordered, why `allow_branch_publish` breaks that order (a branch's `HEAD` isn't a GitHub merge commit), and that a future full rotation must use the current wall-clock time
 - Modify: `docs/skills/mise.md` (the new tasks, and any freshness wording)
 - Modify: `docs/SKILL.md` (the secure-boot row: `seal-repro-test`)
 - Modify: `docs/design/secure-boot-testing.md` (add the new gates if it lists gates)
@@ -193,6 +196,7 @@
   - `build-iso --sealed` + `iso-install-test --secure` → PASS
 - [ ] **Step 3: Test reproducibility on CI's podman before merge.** Add a `workflow_dispatch` input `repro_test` to `publish.yml`. When it's set, the job runs `pull-keys` and `mise run seal-repro-test`, then stops before any push. Run it on the branch with `gh workflow run publish.yml --ref <branch> -f repro_test=true` → `PASS (7 outputs identical)`, with "Record runner size" showing podman 5.7 (Ubuntu 26.04, PR #2050).
 - [ ] **Step 4: Open the PR.**
+  - In the final commit, set `files/secure-boot/efi-time-floor` to the UTC epoch of the expected merge day plus 7 days. If the merge slips past that day, raise it again before merging.
   - Move the plan to `docs/plans/done/` in the final commit.
   - Open the PR with `Closes #1582`.
   - In the body, include:
@@ -200,7 +204,7 @@
     - the `seal-repro-test` FAIL and PASS runs, both local and CI
     - the five `ensure-sealed-image-test` cases
     - the boot and test results from Steps 1–2
-  - State the **Security Gate** (`EFI_TIME` source and why its order doesn't matter, owner GUID) and the **Breakage Gate** (sealed-image freshness and the publish sequence) for the owner.
+  - State the **Security Gate** (`EFI_TIME` source, `EFI_TIME_FLOOR` and replay, owner GUID) and the **Breakage Gate** (sealed-image freshness and the publish sequence) for the owner.
 - [ ] **Step 5: Watch the PR to green** per AGENTS.md (CI, Codacy, five-round cap). After merge, the first real `publish.yml` run must:
   - keep the rechunked image (`push --sealed` logs no re-seal)
   - pass `verify-composefs-digest`
