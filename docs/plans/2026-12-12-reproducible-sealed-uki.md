@@ -77,7 +77,7 @@
     - Rewrite the comment block above the `RUN`. Name #1582. Say the commit time is for reproducibility and isn't guaranteed to rise (Task 3 enforces that). Say why the GUID is fixed: the random one changed every `.auth`, and `dbx-check`, `fetch-microsoft-dbx` and `parse-efi-auth.py` all skip it by default.
   - **`seal-uki`:** at the very top, before the `pull-keys` call:
     - If `SEAL_EPOCH` is set and `GITHUB_ACTIONS=true`, fail with `==> ERROR: SEAL_EPOCH can't be overridden in CI (#1582)`.
-    - Otherwise set `SEAL_EPOCH="${SEAL_EPOCH:-$(git log -1 --format=%ct 2>/dev/null || true)}"`.
+    - If `SEAL_EPOCH` is unset (`[ -z "${SEAL_EPOCH+set}" ]`), set it from `git log -1 --format=%ct 2>/dev/null || true`. If it is set, use it as given. An explicitly empty `SEAL_EPOCH=` is therefore validated and fails; it never falls back to the commit time.
     - Validate it against `^[1-9][0-9]*$`. On failure, exit with `==> ERROR: no valid commit time for the .auth EFI_TIME (#1582); run from a git checkout or set SEAL_EPOCH=<seconds>`.
     - Pass `--build-arg SEAL_EPOCH="${SEAL_EPOCH}"` to the phase 1 build.
   - **`parse-efi-auth.py`:** with `--owners`, print the owner GUID of each entry in the payload's signature lists. Without the flag, the output stays as it is (other callers depend on it).
@@ -87,6 +87,7 @@
   - The payload of `dbx.auth` is byte-identical to `files/microsoft-uefi-certs/dbx.esl`, and its owners are unchanged.
   - Each of these exits 1 with the error above before `pull-keys` runs (no `==> [1/3]` line):
     - `GIT_DIR=/nonexistent mise run seal-uki`
+    - `SEAL_EPOCH= mise run seal-uki` (set but empty)
     - `SEAL_EPOCH=abc mise run seal-uki`
     - `SEAL_EPOCH=0 mise run seal-uki`
     - `GITHUB_ACTIONS=true SEAL_EPOCH=1 mise run seal-uki`
@@ -156,7 +157,7 @@
 
 **Interfaces:**
 - Consumes: `seal-uki --no-cache` (Task 2).
-- Produces: `mise run seal-repro-test`, which exits 0 when identical and 1 otherwise.
+- Produces: `mise run seal-repro-test [--keep]`, which exits 0 when identical and 1 otherwise. `--keep` keeps `$WORK` on success too and prints its path.
 
 - [ ] **Step 1: Write the task.** `#MISE description="Seal twice with no cache and assert byte-identical signed outputs (#1582)"`.
   - Re-exec under `heavy-lock` if `KRYTIS_HEAVY_LOCK_HELD` isn't set, so both seals and every comparison run under one lock.
@@ -171,10 +172,10 @@
       - `base.dump`, written by `compute-composefs-digest --write-dumpfile-to` with the same read-only image mount, `/var/tmp` bind and `--erofs-version` that `verify-composefs-digest` uses.
   - Fail if any of the seven is missing or empty, or if any extraction or dump command fails.
   - Compare each pair with `sha256sum`. On a mismatch, print the names that differ and `diff a/base.dump b/base.dump | head -40`, keep `$WORK` and print its path, then exit 1.
-  - On success, print `==> seal-repro-test: PASS (7 outputs identical)` and remove `$WORK`.
+  - On success, print `==> seal-repro-test: PASS (7 outputs identical)` and remove `$WORK` unless `--keep` was given.
 - [ ] **Step 2: See it fail without the timestamp rewrite.** At the tip, delete the two `--timestamp 1321009871` arguments from `mise/tasks/seal-uki` in the working tree only. Run the task and expect a FAIL on `krytis.efi` and `base.dump`, with a dump diff showing mtimes only. Restore the file with `git checkout -- mise/tasks/seal-uki`; `git status` must show it clean.
-- [ ] **Step 3: See it pass at the tip.** `mise run seal-repro-test` → `PASS (7 outputs identical)`.
-- [ ] **Step 4: Record what `--timestamp` changed.** Diff `base.dump` from Step 2's failing run against the one from Step 3. Note in `secure-boot.md` whether inherited BuildStream files changed: they shouldn't, because they already carry `1321009871`. Note any path that did.
+- [ ] **Step 3: See it pass at the tip.** `mise run seal-repro-test --keep` → `PASS (7 outputs identical)`. Keep the printed path for Step 4.
+- [ ] **Step 4: Record what `--timestamp` changed.** Diff `base.dump` from Step 2's failing run (kept, because the test failed) against the one from Step 3 (kept by `--keep`). Then delete both work directories. Note in `secure-boot.md` whether inherited BuildStream files changed: they shouldn't, because they already carry `1321009871`. Note any path that did.
 - [ ] **Step 5: Commit** with the doc entry: `test(seal-uki): add seal-repro-test`
 
 ### Task 5: Docs and the open issue bodies
