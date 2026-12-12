@@ -606,6 +606,14 @@ clone checked out at the pinned `ref:`, and `git apply --check` it against the n
 tag before opening the PR, because the next `auto/track-noctalia-greeter` bump has to apply it.
 The first one is `hide-single-session-selector.patch` (#1588).
 
+For the single-session password panel (#2033), `panelPadding` already covers both edges.
+`headerTopPadding` adds space above the avatar in both `headerBlockHeight` and `headerY`.
+Keep it zero when the session row is hidden. Measure with an AccountsService profile
+picture and no status message. The fallback glyph has whitespace inside its 64 px box,
+and a missing greetd socket adds an error row below the password entry.
+At scale 1, compare the [original 24 and 16 px gaps](images/greeter-before.png)
+with the [matching 16 px gaps](images/greeter-after.png).
+
 ## noctalia (shell) build dependencies
 
 `desktop/noctalia.bst` also uses `git_repo` with `track: v*` against upstream
