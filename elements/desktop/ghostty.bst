@@ -640,3 +640,4 @@ config:
         -Dpie=true \
         -Demit-docs=false \
         -Dversion-string=1.4.0
+    - "%{install-extra}"

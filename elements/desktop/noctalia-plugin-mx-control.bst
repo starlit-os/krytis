@@ -42,6 +42,7 @@ config:
   - |
     install -d "%{install-root}%{datadir}/noctalia/plugins"
     cp -r mx-control "%{install-root}%{datadir}/noctalia/plugins/"
+  - "%{install-extra}"
 
 sources:
 - kind: git_repo

@@ -74,6 +74,7 @@ config:
     [Service]
     ExecStartPre=/usr/bin/sh -c 'i=0; while [ ! -S %t/oo7-daemon-login.sock ] && [ $i -lt 50 ]; do sleep 0.01; i=$((i+1)); done; exit 0'
     EOF
+  - "%{install-extra}"
 
 sources:
 - kind: git_repo

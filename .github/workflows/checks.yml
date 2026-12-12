@@ -92,6 +92,9 @@ jobs:
         # reason in the task itself (#1621). Reads the checkout and PyYAML; no network.
         run: mise run update-path-check
 
+      - name: Check license harvesting
+        run: mise run license-harvest-check
+
       - name: Check image inventory
         # Every krytis element reachable from oci/krytis/image.bst (and every junction
         # override target) needs a described row in docs/design/image-inventory.md,

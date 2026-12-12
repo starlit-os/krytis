@@ -278,18 +278,19 @@ config:
     - sed -i '...' "%{install-root}%{indep-libdir}/systemd/system/foo.service"
 ```
 
-**Finding the elements that miss it: parse, don't grep.** Load each element's YAML,
-and flag a buildsystem-kind element whose `config: install-commands` replaces the
-default list without `%{install-extra}`: a plain list, or a `(=):` override mapping. Only
-`(>):` and `(<):` keep the default list, and the harvest with it. Also flag a `kind: manual` element
-with a non-`local` source that lacks it. Or read the expanded command list with
-`bst show --format '%{config}'` as above. A text grep for `install-extra` is not
-enough, because it also matches comments. The 2026-12-08 grep found three elements,
-and `desktop/ananicy-cpp.bst` was a fourth: its comment named `%{install-extra}` (and
-wrongly said fdsdk appended it after the plain list), which hid it from
-`grep -L install-extra`. #1976 fixed all four. The nine `kind: manual` elements that
-still lack the harvest, and a static check that applies this method, are #1981.
+Run `mise run license-harvest-check` to reproduce the Static gates check.
+It parses YAML so a comment naming `%{install-extra}` cannot mask a missing
+command (#1976). A plain list or `(=):` replaces the SDK default, while
+`(>):` and `(<):` preserve it. Manual elements with external sources need
+the command explicitly unless listed as build-only in the task.
 
+The check verifies the command, not the payload. The SDK scans the source
+tree, so extract packages before harvesting. A standalone binary supplies
+no matching license file. When a release omits the license, pin it separately
+at the same upstream tag and update both pins together. Stage archives that
+install with a wildcard in their own directory so the wildcard excludes the
+extra source (see `desktop/zen-browser.bst`). Check for actual files under
+`/usr/share/licenses/krytis/<name>/` in the built image (#1981).
 
 ## `kind: manual` sandbox commands need `runtime-gnu.bst`, not bare `runtime-minimal.bst`
 

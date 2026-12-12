@@ -1,0 +1,59 @@
+#!/usr/bin/env python3
+#MISE description="Check that elements retain the SDK license harvest"
+"""See docs/skills/bst.md § Overriding install-commands on a buildsystem element."""
+
+import sys
+from pathlib import Path
+
+import yaml
+
+BUILD_SYSTEMS = {"cmake", "autotools", "make", "makemaker", "meson", "pyproject"}
+# Build-only headers and compilers do not ship in the runtime image.
+BUILD_ONLY = {"desktop/stb.bst", "desktop/zig.bst", "desktop/zig-0.16.bst"}
+
+
+def has_external_source(node):
+    if isinstance(node, list):
+        return any(map(has_external_source, node))
+    if isinstance(node, dict):
+        if "kind" in node:
+            return node["kind"] not in {"local", "patch", "patch_queue"}
+        return any(map(has_external_source, node.values()))
+    return False
+
+
+def missing_harvest(name, element):
+    kind = element.get("kind")
+    commands = element.get("config", {}).get("install-commands")
+    if kind in BUILD_SYSTEMS:
+        # Extending the SDK default keeps its harvest. Replacing it drops it.
+        if isinstance(commands, dict):
+            commands = commands.get("(=)")
+        if commands is None:
+            return False
+    elif kind == "manual":
+        if name in BUILD_ONLY or not has_external_source(element.get("sources")):
+            return False
+        if isinstance(commands, dict):
+            commands = [
+                command
+                for key in ("(<)", "(=)", "(>)")
+                for command in commands.get(key, [])
+            ]
+    else:
+        return False
+    return "%{install-extra}" not in (commands or [])
+
+
+def main():
+    root = Path("elements")
+    failed = False
+    for path in sorted(root.rglob("*.bst")):
+        if missing_harvest(str(path.relative_to(root)), yaml.safe_load(path.read_text())):
+            print(f'{path}: append - "%{{install-extra}}" to install-commands', file=sys.stderr)
+            failed = True
+    return int(failed)
+
+
+if __name__ == "__main__":
+    sys.exit(main())
