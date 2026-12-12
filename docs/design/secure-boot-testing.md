@@ -62,6 +62,7 @@ T3 needs ~60 GB free on `/var/tmp`
 
 | Gate | Proves | Cannot prove |
 |---|---|---|
+| `mise run ensure-sealed-image-test` | `scripts/ensure-sealed-image.sh` re-seals when the `seal-inputs` label is missing or differs and not otherwise, and both seal `FROM`s follow their build args (busybox fixtures, private podman store, no keys or root; #1582) | that a real seal's label matches what the script computes — only a seal does |
 | `mise run docs-links` | every `docs/…` reference, markdown link, backticked repo-relative path and backticked `mise run <task>` resolves | nothing about behaviour |
 | `scripts/parse-efi-auth.py <f.auth>` | each signature list carries a parseable certificate, and prints its subject | that the firmware will *accept* the file (signature, timestamp ordering, variable name) |
 | `mise run generate-ovmf-vars` | the test varstore's db matches the sealed image's `db.auth` byte count, and refuses to finish when it does not | that either one is *correct* — only that they agree |
@@ -75,6 +76,7 @@ files reported `SignatureSize=16` on all five entries.
 | Gate | Time | Proves | Cannot prove |
 |---|---|---|---|
 | `mise run lint` | ~2 min | the Containerfile builds; `bootc container lint` passes | anything about the sealed stage (`SEAL_SECURE_BOOT=false` there) |
+| `mise run seal-repro-test` | two full seals (long) | two `--no-cache` seals of one tree give byte-identical `krytis.efi`, `systemd-bootx64.efi`, `.auth` files and `:sealed-base` dumpfile (#1582) | that the output is the same on another machine or after an input changes; it also doesn't check the `EFI_TIME` ordering |
 | `mise run seal-uki` | ~3.5 min | the two-phase sealed build succeeds; `systemd-sbsign` signs the loader (signing time pinned to db's notBefore, #1329); `assert_esl` confirms every signature list is non-empty; `bootc container ukify` computes a digest | that the digest *matches at install time* — only T3 checks that |
 
 `assert_esl` is a build-time gate, so a regression of #438 fails here rather than in

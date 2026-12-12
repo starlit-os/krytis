@@ -89,7 +89,7 @@ time from `SOURCE_DATE_EPOCH` instead (`asn1_timestamp()` in systemd v262
   systemd-boot now costs only its own layer. The check is to seal the same commit twice and compare the
   `sha256sum` of `/usr/lib/systemd/boot/efi/systemd-bootx64.efi` and
   `/boot/EFI/Linux/krytis.efi` in the two images. The UKI only matches when its unsigned
-  inputs match too.
+  inputs match too. `mise run seal-repro-test` does that comparison (#1582).
 
 ## `files/boot-keys/` filenames are case-sensitive: `PK`/`KEK` upper, `db` lower
 
@@ -171,15 +171,16 @@ test keys. This mirrors the Containerfile exactly, which is the point — a reci
 different tools than the build is not a test of the build:
 
 ```bash
-podman run --rm -i \
+podman run --rm -i -e SEAL_EPOCH \
     -v "$(pwd)/files/boot-keys:/keys:ro" \
     -v "$(pwd)/files/microsoft-uefi-certs:/ms-certs:ro" \
     -v "$(pwd)/files/secure-boot/owner-guid:/run/owner-guid:ro" \
+    -v "$(pwd)/files/secure-boot/efi-time-floor:/run/efi-time-floor:ro" \
     localhost/krytis:latest bash -s <<'SCRIPT'
 set -ex
 mkdir -p /work/auto && cd /work
 GUID=$(cat /run/owner-guid)
-EFI_TS=$(python3 -c 'import sys, time; print(time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime(int(sys.argv[1]))))' "${SEAL_EPOCH:-1767225600}")
+EFI_TS=$(python3 -c 'import sys, time; print(time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime(int(sys.argv[1]))))' "${SEAL_EPOCH:-$(cat /run/efi-time-floor)}")
 openssl x509 -in /keys/PK.crt -outform DER -out PK.der
 openssl x509 -in /keys/KEK.crt -outform DER -out KEK.der
 openssl x509 -in /keys/db.crt -outform DER -out db.der
@@ -199,7 +200,8 @@ The owner GUID is the fixed one in `files/secure-boot/owner-guid`, and `-t` pins
 `EFI_TIME` to `SEAL_EPOCH` (#1582): a random GUID or the wall clock would change every `.auth`
 on each seal. `seal-uki` resolves `SEAL_EPOCH` as `max(committer time of HEAD,
 files/secure-boot/efi-time-floor)` through `mise/lib/seal-inputs.sh`; set it yourself only to
-test (CI refuses an override). The recipe above takes it from the environment.
+test (CI refuses an override). The recipe above takes `SEAL_EPOCH` from the environment
+and falls back to the floor file, so it needs no edit when the floor is raised.
 
 Sanity-check the result from the host with `scripts/parse-efi-auth.py auto/db.auth`, which walks
 the file and reports every entry's certificate subject (add `--owners` for each entry's owner GUID), exiting non-zero on an empty list. Do
@@ -364,9 +366,12 @@ podman build --squash-all -t localhost/krytis:sealed \
 
 **Both phases are pinned to image IDs (#1582).** `seal-uki` reads `SOURCE_ID` from `localhost/krytis-input:latest` before phase 1 and passes it as `BASE_IMAGE` (`Containerfile`'s first `FROM`), and passes phase 1's ID (from `--iidfile`) as `SEALED_BASE` to phase 2. A `load-image` or another seal that retags either tag mid-seal can't change what gets sealed. The `ARG` defaults keep `mise run lint` and a hand-run build as they were. `Containerfile.seal-uki`'s bind mount reads a `sealed-base` stage (`FROM ${SEALED_BASE} AS sealed-base`, no instructions) instead of `--mount=type=bind,from=${SEALED_BASE}`: buildah in podman 6.2.1 panics (nil pointer dereference in `getCreatedBy`) on an `ARG` inside `--mount=…,from=`, even with the default value. `mise run ensure-sealed-image-test` checks that both `FROM`s follow the argument; the digest check in `[3/3]` covers the mount.
 
-**`--timestamp` makes the digest independent of when the seal ran (#1582).** It rewrites every mtime in the squashed layer, inherited files included, and sets `Created`. The value is the epoch in the input image's `/usr/lib/clock-epoch` (`seal_timestamp` in `mise/lib/seal-inputs.sh`, 1794355200 today), not BuildStream's 1321009871. `Containerfile`'s base stage sets that file's mtime to its content, because systemd resets the clock at boot to the newest of its built-in epoch and that mtime (#1595). Rewriting every mtime to the same value keeps that mtime; 1321009871 would bring #1595 back on every sealed image. The value is fixed for a given input, so the seal stays reproducible. Both phases take the same value, so phase 2's rewrite leaves sealed-base's files as they were when the digest was computed. After phase 2, `seal-uki` fails if `/usr/lib/clock-epoch`'s mtime in `:sealed` differs from its content.
+**`--timestamp` makes the digest independent of when the seal ran (#1582).** It rewrites every mtime in the squashed layer, inherited files included, and sets `Created`. The value is the epoch in the input image's `/usr/lib/clock-epoch` (`seal_timestamp` in `mise/lib/seal-inputs.sh`, 1794355200 today), not BuildStream's 1321009871. `Containerfile`'s base stage sets that file's mtime to its content, because systemd resets the clock at boot to the newest of its built-in epoch and that mtime (#1595). Rewriting every mtime to the same value keeps that mtime; 1321009871 would bring #1595 back on every sealed image. The value is fixed for a given input, so it no longer depends on when the seal ran. Inputs
+that change it (the image, the keys, `SEAL_EPOCH`) still change the output, and so does
+anything else not pinned here, which is why `mise run seal-repro-test` seals twice and
+compares the outputs instead of assuming it. Both phases take the same value, so phase 2's rewrite leaves sealed-base's files as they were when the digest was computed. After phase 2, `seal-uki` fails if `/usr/lib/clock-epoch`'s mtime in `:sealed` differs from its content.
 
-Measured with `mise run seal-repro-test` (#1582): comparing `:sealed-base`'s composefs dumpfile from a seal without `--timestamp` against one with it, both have 237504 entries and differ in mtime only (every other field is equal). Inherited BuildStream files **did** change: without `--timestamp` 237483 entries carried 1321009871, and with it all 237504 carry 1794355200. That is the point of the rewrite, but it means the layer is not the old one with only the seal's own files fixed. Without `--timestamp`, 20 paths had an mtime different from the rest, all written when the seal ran: `/tmp`, `/tmp/microsoft-uefi-certs` and the seven files in it (the Microsoft certificate downloads, with the time of the download), `/usr/lib/bootc/install`, its `secureboot-keys` and `auto` directories and the four `.auth` files, `/usr/lib/systemd/boot/efi` and the signed `systemd-bootx64.efi`, and `/var` and `/var/tmp`. Those are what made two seals differ, in `krytis.efi` too, because the UKI bakes the digest. The twenty-first path, `/usr/lib/clock-epoch`, was already at 1794355200 in both runs, because `Containerfile` sets it (#1595).
+Measured by hand, not by `mise run seal-repro-test` (#1582): `seal-repro-test` seals twice with `--timestamp` and asserts the outputs are identical, but the comparison below, of a seal without `--timestamp` against one with it, was a manual diff of the two kept `base.dump` files (`:sealed-base`'s composefs dumpfile). Both dumps have 237504 entries and differ in mtime only (every other field is equal). Inherited BuildStream files **did** change: without `--timestamp` 237483 entries carried 1321009871, and with it all 237504 carry 1794355200. That is the point of the rewrite, but it means the layer is not the old one with only the seal's own files fixed. Without `--timestamp`, 20 paths had an mtime different from the rest, all written when the seal ran: `/tmp`, `/tmp/microsoft-uefi-certs` and the seven files in it (the Microsoft certificate downloads, with the time of the download), `/usr/lib/bootc/install`, its `secureboot-keys` and `auto` directories and the four `.auth` files, `/usr/lib/systemd/boot/efi` and the signed `systemd-bootx64.efi`, and `/var` and `/var/tmp`. Those are what made two seals differ, in `krytis.efi` too, because the UKI bakes the digest. The twenty-first path, `/usr/lib/clock-epoch`, was already at 1794355200 in both runs, because `Containerfile` sets it (#1595).
 
 `mise/tasks/lint`'s unsigned build still uses a single `--squash-all` pass with no phase split — that's fine there because the unsigned image has no baked digest to invalidate in the first place.
 
@@ -500,7 +505,7 @@ The consequence for tagging is unchanged, and it is the point of this section: s
 - the resolved `SEAL_EPOCH` and the `--timestamp` value
 - the sha256 of `files/boot-keys/{PK,KEK,db}.crt` (the certificates stand for the keys; private keys are never hashed), `Containerfile`, `Containerfile.seal-uki`, `mise/tasks/seal-uki`, `files/secure-boot/owner-guid`, `files/secure-boot/efi-time-floor` and every file in `files/microsoft-uefi-certs/`
 
-The script computes the same value now, with the same function, and re-seals when the label is missing (a seal from before #1582) or differs. So rotating a certificate, a new commit (a new `SEAL_EPOCH`), a new floor or an edited `Containerfile.seal-uki` re-seal too, which the old rule missed. A missing certificate is listed as missing, so a check run before `pull-keys` re-seals rather than failing. `seal-uki` refuses `SEAL_EPOCH` from the environment in CI, so the script resolves the epoch in a subshell and never passes it on. `chunkify` keeps the label (chunkah copies the source config and drops only the `ostree.*` labels), so `publish.yml`'s seal → chunkify → `push --sealed` doesn't seal again. `mise run ensure-sealed-image-test` covers each case.
+The script computes the same value now, with the same function, and re-seals when the label is missing (a seal from before #1582) or differs. So rotating a certificate, a new commit (a new `SEAL_EPOCH`), a new floor or an edited `Containerfile.seal-uki` re-seal too, which the old rule missed. A missing certificate is listed as missing, so a check run before `pull-keys` re-seals rather than failing. `seal-uki` refuses `SEAL_EPOCH` from the environment in CI, so the script resolves the epoch in a subshell and never passes it on. `chunkify` keeps the label (chunkah copies the source config, and `mise/tasks/chunkify` removes only the `ostree.commit` and `ostree.final-diffid` labels), so `publish.yml`'s seal → chunkify → `push --sealed` doesn't seal again. `mise run ensure-sealed-image-test` covers each case.
 
 **Why not `Created`.** Until #1582 the script compared `.Created` of `:sealed` and `:latest`, because `--squash-all` drops `.Parent` and `.History`, so a squashed image has no queryable link back to its `krytis-input`. But `--timestamp` sets `Created` to the seal timestamp (2026-11-11 for today's input, 2011 if it were BuildStream's epoch), so every sealed image would have looked older than `:latest` and been sealed again, and in `publish.yml` the push would have shipped a fresh single-layer seal instead of the chunked, verified one. The old rule also missed every input but the image itself: rotating `files/boot-keys/` didn't re-seal. And it parsed `Created` through `date`, which broke CI once (`docs/skills/mise.md` § `/usr/bin/date` here is uutils, not GNU).
 
@@ -1376,6 +1381,34 @@ result is from the #535 ThinkPad (`21HES06C1G`, UEFI N3QET52W 1.52) on 2026-10-1
   `EFI_TIME` of Microsoft's own appends (`files/microsoft-uefi-certs/dbx.bin`) and so the
   shape every OEM firmware already accepts from Windows Update. Measured: accepted, even
   though the enrollment `.auth` (signed with the 2026 build time) set a later timestamp.
+- **A full write can be replayed, so the sealed `.auth` times must be ordered (#1582).**
+  Since #1582 every sealed `.auth` carries `EFI_TIME` = `max(committer time of HEAD,
+  files/secure-boot/efi-time-floor)` (`resolve_seal_epoch` in `mise/lib/seal-inputs.sh`).
+  Why that is safe, step by step:
+  - In User Mode a full (non-append) write needs a strictly later `EFI_TIME` than the
+    stored one (UEFI §8.2). So an older KEK-signed `db.auth` or `dbx.auth` whose time is
+    later than the stored one's can be written again by anyone who has the file. Nothing
+    else about the old file needs to be valid beyond its signature. A replayed `dbx.auth`
+    rolls back revocations, which is the damaging case.
+  - Commit time on `main` doesn't go backwards. `main` takes only GitHub merge commits, so
+    `HEAD`'s committer time is GitHub's clock at the merge, and the ruleset "Main"
+    requires PRs and has no bypass actors, so nobody can push a commit with an earlier
+    time. A branch's `HEAD` or a re-run of an old commit has no such guarantee.
+  - Only the tip of `main` publishes (the gate job from #2053; `docs/skills/signing.md`),
+    and the `krytis-publish` concurrency group serializes runs. So published times don't
+    go backwards either.
+  - `efi-time-floor` covers the transition. Images published before #1582 were signed
+    with the wall clock of the seal, which is later than their commit time. The floor
+    has to be at least as late as the newest such time, so that a commit-time-stamped image
+    isn't older than one already out. The rotation rule below keeps it so. Equal times can't replay over each other: the write needs
+    a strictly later time.
+  - `dbx-append` is unaffected because it uses the 2010 `APPEND` time above, which the
+    firmware doesn't compare.
+  - **The rotation rule.** When a rotation or a manual signing needs a time that must beat
+    everything published, use `max(wall clock, EFI_TIME_FLOOR, newest published
+    EFI_TIME) + 1`, and the same change must raise `files/secure-boot/efi-time-floor` to
+    the time it used. Otherwise a later seal from an older commit stamps a time below the
+    one you published.
 - **`-g` sets the variable's *vendor* GUID, not the signature owner**, whatever its help
   text says (`str_to_guid(argv[2], &vendor_guid)`). For `PK`/`KEK`/`db`/`dbx` the variable
   name overrides it right after option parsing, so it has no effect. Signing all four with
