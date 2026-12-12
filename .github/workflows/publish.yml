@@ -69,80 +69,17 @@ env:
   PUBLISH_SEALED: ${{ github.event_name == 'schedule' || inputs.publish_sealed }}
 
 jobs:
-  check:
-    # Skip the publish when there is nothing new to publish. The image
-    # version names the last commit that changed the image (mise/tasks/
-    # generate-image-version), so a run with no image-changing merge since
-    # the last publish would rebuild, re-push and re-sign an image that is
-    # already live. `mise run publish-check` says publish=false only when
-    # :<version> is pushed and :latest points at it (and the same for
-    # :<version>-sealed and :sealed when the sealed half runs); a run that
-    # failed before promote, or any registry error, gives publish=true.
-    #
-    # force_publish skips the check, so its output is empty and the publish
-    # job runs. So does a failed check job: see the publish job's `if`.
-    name: Check for an unpublished version
+  gate:
+    name: Gate on ref (only the tip of main may publish)
     runs-on: ubuntu-26.04
-    timeout-minutes: 10
-    outputs:
-      publish: ${{ steps.check.outputs.publish }}
+    timeout-minutes: 5
+    permissions:
+      contents: read
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        # Full history, blobless: the version stamp is the last commit that
-        # changed the image, which a depth-1 clone can't find. It has to be
-        # the stamp the publish job will compute.
-        with:
-          fetch-depth: 0
-          filter: blob:none
-
-      - name: Is this version already published?
-        id: check
-        if: ${{ !inputs.force_publish }}
-        # Raw call: it needs only git, curl and jq, which the runner has, so
-        # no mise setup. A raw call gets no flag parsing; the task reads its
-        # flags from usage_* variables, which `mise run` would set from
-        # `--sealed`, so set the one it needs here.
-        env:
-          usage_sealed: ${{ env.PUBLISH_SEALED }}
-        run: ./mise/tasks/publish-check
-
-  publish:
-    needs: check
-    # Runs unless the check positively said there is nothing to publish.
-    # `!cancelled()` instead of the default `success()` so a failed check job
-    # (empty output) still publishes: a broken check costs a redundant
-    # publish, never a missed one.
-    if: ${{ !cancelled() && needs.check.outputs.publish != 'false' }}
-    # Blacksmith only. Every sealed image this project has published was built
-    # there, and those artifacts are hardware-validated. A force_self_hosted
-    # input used to route this job to any runner with GitHub's default labels;
-    # it was dropped with #1688, because no self-hosted runner may hold the
-    # UEFI signing keys (docs/plans/done/2026-09-25-publish-on-krytis-vps-verification.md).
-    #
-    # 4 vCPU / 16 GB since 2026-10-07, down from 8vcpu, to
-    # measure what the halved core count costs in build time. The parallelism
-    # is unchanged — mise/tasks/bst pins max-jobs 4 with BuildStream's default
-    # builders, so the same 16 compile slots now share 16 GB instead of 32.
-    # Blacksmith may silently bump a 4vcpu job to 8vcpu when it has spare
-    # capacity, so compare runs by the "Record runner size" output, not by
-    # the label. See docs/skills/ci-runner.md § Sizing the `publish.yml` runner.
-    runs-on: blacksmith-4vcpu-ubuntu-2404
-    timeout-minutes: 420
-    env:
-      # The signer identity every verification in this job pins: publish.yml in
-      # THIS repo at THIS ref. The older `@refs/heads/.*` accepted a signature
-      # from any branch, so a check proved "some branch of this repo signed it"
-      # rather than naming one — the run that validated #421 was itself a
-      # branch publish, which is how that was noticed. Pinned to main, the only
-      # ref the gate below lets through: if the gate is ever bypassed, signing
-      # still can't verify under a branch identity.
-      SIGNER_IDENTITY: '^https://github\.com/${{ github.repository }}/\.github/workflows/publish\.yml@refs/heads/main$'
-    steps:
-      - name: Gate on ref (only the tip of main may publish)
-        # FIRST, before build or push. A branch run would push, sign and then
-        # promote :latest under a non-main identity. Refusing here means a
-        # wrong-ref dispatch costs nothing and the error names the actual cause.
+      - name: Refuse anything but the tip of main
+        # Its own job, FIRST: no checkout and no repository code runs before it,
+        # and it holds only contents: read. A branch run would otherwise push,
+        # sign and promote :latest under a non-main identity.
         #
         # There is no branch escape hatch. allow_branch_publish was removed in
         # December 2026: a sealed publish holds the UEFI keys and must stay on
@@ -178,6 +115,82 @@ jobs:
             exit 1
           fi
           echo "::notice::Publishing main at ${RUN_SHA} — signatures will satisfy the strict verification policy"
+
+  check:
+    # Skip the publish when there is nothing new to publish. The image
+    # version names the last commit that changed the image (mise/tasks/
+    # generate-image-version), so a run with no image-changing merge since
+    # the last publish would rebuild, re-push and re-sign an image that is
+    # already live. `mise run publish-check` says publish=false only when
+    # :<version> is pushed and :latest points at it (and the same for
+    # :<version>-sealed and :sealed when the sealed half runs); a run that
+    # failed before promote, or any registry error, gives publish=true.
+    #
+    # force_publish skips the check, so its output is empty and the publish
+    # job runs. So does a failed check job: see the publish job's `if`.
+    name: Check for an unpublished version
+    needs: gate
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    # publish-check reads ghcr anonymously; it needs nothing else.
+    permissions:
+      contents: read
+    outputs:
+      publish: ${{ steps.check.outputs.publish }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        # Full history, blobless: the version stamp is the last commit that
+        # changed the image, which a depth-1 clone can't find. It has to be
+        # the stamp the publish job will compute.
+        with:
+          fetch-depth: 0
+          filter: blob:none
+
+      - name: Is this version already published?
+        id: check
+        if: ${{ !inputs.force_publish }}
+        # Raw call: it needs only git, curl and jq, which the runner has, so
+        # no mise setup. A raw call gets no flag parsing; the task reads its
+        # flags from usage_* variables, which `mise run` would set from
+        # `--sealed`, so set the one it needs here.
+        env:
+          usage_sealed: ${{ env.PUBLISH_SEALED }}
+        run: ./mise/tasks/publish-check
+
+  publish:
+    needs: [gate, check]
+    # Runs unless the check positively said there is nothing to publish.
+    # `!cancelled()` instead of the default `success()` so a failed check job
+    # (empty output) still publishes: a broken check costs a redundant
+    # publish, never a missed one. A failed or skipped gate is different: it
+    # must stop the publish, so its result is checked explicitly.
+    if: ${{ !cancelled() && needs.gate.result == 'success' && needs.check.outputs.publish != 'false' }}
+    # Blacksmith only. Every sealed image this project has published was built
+    # there, and those artifacts are hardware-validated. A force_self_hosted
+    # input used to route this job to any runner with GitHub's default labels;
+    # it was dropped with #1688, because no self-hosted runner may hold the
+    # UEFI signing keys (docs/plans/done/2026-09-25-publish-on-krytis-vps-verification.md).
+    #
+    # 4 vCPU / 16 GB since 2026-10-07, down from 8vcpu, to
+    # measure what the halved core count costs in build time. The parallelism
+    # is unchanged — mise/tasks/bst pins max-jobs 4 with BuildStream's default
+    # builders, so the same 16 compile slots now share 16 GB instead of 32.
+    # Blacksmith may silently bump a 4vcpu job to 8vcpu when it has spare
+    # capacity, so compare runs by the "Record runner size" output, not by
+    # the label. See docs/skills/ci-runner.md § Sizing the `publish.yml` runner.
+    runs-on: blacksmith-4vcpu-ubuntu-2404
+    timeout-minutes: 420
+    env:
+      # The signer identity every verification in this job pins: publish.yml in
+      # THIS repo at THIS ref. The older `@refs/heads/.*` accepted a signature
+      # from any branch, so a check proved "some branch of this repo signed it"
+      # rather than naming one — the run that validated #421 was itself a
+      # branch publish, which is how that was noticed. Pinned to main, the only
+      # ref the gate below lets through: if the gate is ever bypassed, signing
+      # still can't verify under a branch identity.
+      SIGNER_IDENTITY: '^https://github\.com/${{ github.repository }}/\.github/workflows/publish\.yml@refs/heads/main$'
+    steps:
 
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7

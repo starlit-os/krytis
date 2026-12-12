@@ -74,7 +74,9 @@ got "https://github.com/starlit-os/krytis/.github/workflows/publish.yml@refs/hea
 i.e. the published `:latest` had been signed from a feature branch. `publish.yml` now
 refuses to publish from any ref but `refs/heads/main` (the full ref, so a tag named `main`
 doesn't pass), and only when the run's commit is still `main`'s tip, so a re-run of an
-older run can't publish. That gate runs **before** the build. There is
+older run can't publish. That gate is the workflow's first job (`gate`). It runs
+before any checkout or repository code, with only `contents: read`, and `check` and `publish`
+both need it. There is
 no opt-in: the `allow_branch_publish` input was removed in December 2026. The job's
 `SIGNER_IDENTITY` is pinned to `@refs/heads/main` as well, so a run that somehow got past
 the gate couldn't verify its own signatures under a branch identity.
