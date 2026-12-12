@@ -2,6 +2,7 @@
 #MISE description="Assert an encrypted root reaches a passphrase prompt instead of timing out into emergency (#473)"
 #USAGE flag "--image <ref>" default="localhost/krytis:sealed" help="Sealed image whose UKI is booted"
 #USAGE flag "--generic-guid" help="Negative arm: give the LUKS root the generic Linux GUID instead of the discoverable one, which must FAIL to prompt"
+#USAGE flag "--fido2-absent" help="Add a synthetic PIN-required FIDO2 token and require a passphrase prompt without either PIN prompt (#1946)"
 #USAGE flag "--keep" help="Keep the workdir (disk images, serial logs) for inspection"
 
 # The gate that would have caught a LUKS install being unbootable. No other gate
@@ -26,10 +27,11 @@
 
 set -euo pipefail
 
-CLI_IMAGE=""; CLI_GENERIC=""; CLI_KEEP=""
+CLI_FIDO2=""; CLI_IMAGE=""; CLI_GENERIC=""; CLI_KEEP=""
 while [ $# -gt 0 ]; do
     case "$1" in
         --image)        CLI_IMAGE="$2"; shift 2 ;;
+        --fido2-absent) CLI_FIDO2=true; shift ;;
         --generic-guid) CLI_GENERIC=true; shift ;;
         --keep)         CLI_KEEP=true; shift ;;
         *) break ;;
@@ -39,6 +41,11 @@ done
 IMAGE="${CLI_IMAGE:-${usage_image:-localhost/krytis:sealed}}"
 GENERIC="${CLI_GENERIC:-${usage_generic_guid:-}}"
 KEEP="${CLI_KEEP:-${usage_keep:-}}"
+FIDO2="${CLI_FIDO2:-${usage_fido2_absent:-}}"
+if [[ $FIDO2 == true && $GENERIC == true ]]; then
+    echo "Choose either --fido2-absent or --generic-guid." >&2
+    exit 2
+fi
 PASSPHRASE=testpassphrase
 
 podman image exists "${IMAGE}" || {
@@ -85,6 +92,29 @@ mcopy -i "${WORKDIR}/esp.raw" "${WORKDIR}/uki.efi" ::/EFI/BOOT/BOOTX64.EFI
 truncate -s "${LUKS_MB}M" "${WORKDIR}/luks.raw"
 printf '%s' "${PASSPHRASE}" | cryptsetup luksFormat --batch-mode --type luks2 \
     --pbkdf pbkdf2 --pbkdf-force-iterations 1000 "${WORKDIR}/luks.raw" - 2>/dev/null
+
+if [[ $FIDO2 == true ]]; then
+    # Keep slot 0 for the passphrase. systemd excludes token-owned slots when
+    # deciding whether it can offer a passphrase at all. Give the synthetic
+    # token its own slot, just as the installer does on a real disk.
+    printf '%s' "$PASSPHRASE" >"${WORKDIR}/passphrase"
+    printf '%s' dummy-token-key | cryptsetup luksAddKey --batch-mode \
+        --key-file "${WORKDIR}/passphrase" --new-key-slot 1 \
+        --pbkdf pbkdf2 --pbkdf-force-iterations 1000 "${WORKDIR}/luks.raw" -
+    python3 - <<'PYTHON' | cryptsetup token import "${WORKDIR}/luks.raw"
+import base64, json
+print(json.dumps({
+    "type": "systemd-fido2",
+    "keyslots": ["1"],
+    "fido2-credential": base64.b64encode(bytes(64)).decode(),
+    "fido2-salt": base64.b64encode(bytes(32)).decode(),
+    "fido2-rp": "io.systemd.cryptsetup",
+    "fido2-clientPin-required": True,
+    "fido2-up-required": True,
+    "fido2-uv-required": False,
+}))
+PYTHON
+fi
 
 DISK="${WORKDIR}/disk.img"
 truncate -s "$(( ESP_MB + LUKS_MB + 8 ))M" "${DISK}"
@@ -138,6 +168,13 @@ if [ "${ARM}" = generic ]; then
         exit 0
     fi
     echo "FAIL: expected the generic GUID to prevent unlocking, but it did not." >&2
+    exit 1
+fi
+
+# A PIN prompt can time out into a passphrase within this test. Check the
+# whole log for both the wrapper and the generated unit before accepting it.
+if [[ $FIDO2 == true ]] && grep -aiE 'Security key PIN|LUKS2 token PIN' "$LOG"; then
+    echo "FAIL: a PIN was requested with no FIDO device attached." >&2
     exit 1
 fi
 
