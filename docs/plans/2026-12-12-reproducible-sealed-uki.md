@@ -10,27 +10,35 @@
 2. The random per-build signature-owner GUID becomes a fixed krytis GUID.
 3. The mtimes in the sealed image are rewritten with `podman build --timestamp`.
 
-`--timestamp` also sets the image's `Created` time, and `scripts/ensure-sealed-image.sh` decides whether `:sealed` is out of date by comparing `Created`. So the freshness check moves to an image label that records which `:latest` the seal was made from. A new `seal-repro-test` task seals twice and compares, so reproducibility can't regress silently.
+`--timestamp` also sets the image's `Created` time, and `scripts/ensure-sealed-image.sh` decides whether `:sealed` is out of date by comparing `Created`. So the freshness check moves to an image label that records which `localhost/krytis-input:latest` the seal was built from (the `Containerfile`'s `FROM`), and both seal phases are pinned to the image IDs `seal-uki` captured. A new `seal-repro-test` task seals twice and compares, so reproducibility can't regress silently.
 
 **Tech Stack:** `Containerfile` / `Containerfile.seal-uki` (podman/buildah), bash mise tasks, `scripts/ensure-sealed-image.sh`, efitools `sign-efi-sig-list`, sbsigntools `sbsiglist`, `bootc container compute-composefs-digest`, `scripts/parse-efi-auth.py`, `.github/workflows/publish.yml`.
 
-**Spec:** issue #1582 (body plus the comments of 2026-11-10 and 2026-12-09), the owner's decision on 2026-12-12 that the `.auth` `EFI_TIME` comes from the source commit time, and the reviews on PR #2045 (entrapta and Codacy).
+**Spec:** issue #1582 (body plus the comments of 2026-11-10 and 2026-12-09), the owner's decision on 2026-12-12 that the `.auth` `EFI_TIME` comes from the source commit time, the reviews on PR #2045 (entrapta and Codacy), and the owner's scope decisions of 2026-12-12: no publish-time `EFI_TIME` ordering check, and CI seals on Ubuntu 26.04 (PR #2050).
 
 ## Global Constraints
 
-- **`EFI_TIME` source** is the committer time of `HEAD` (`%ct`, not `%at`). That makes seals reproducible, and the time *normally* rises from one publish to the next. **It is not guaranteed to rise.** Git allows equal or backdated committer times, and an older revision can be republished. UEFI §8.2 requires a strictly newer time for an authenticated non-append write, so Task 3 enforces the ordering at publish rather than assuming it.
-- **`SEAL_EPOCH` contract.** A git checkout supplies the default (`%ct` of `HEAD`). An explicit `SEAL_EPOCH` (a positive decimal integer) is allowed for local seals from a source archive. In CI (`GITHUB_ACTIONS=true`) an explicit value is refused, so a published seal always uses the commit time. A missing, empty or malformed value fails **before** `pull-keys` and before any `podman build`.
+- **`EFI_TIME` source** is `max(%ct of HEAD, EFI_TIME_FLOOR)`. `%ct` is the committer time, not `%at`, and the owner chose it on 2026-12-12. The floor is a constant committed in `files/secure-boot/efi-time-floor`. Why the order of published times matters:
+  - **Replay.** In User Mode, firmware accepts any correctly signed full (non-append) write whose time is later than the time stored with the variable (UEFI §8.2). Anyone with root can write EFI variables. So a KEK-signed `db.auth` or `dbx.auth` from an *older* image can be replayed over a newer enrollment if its time is later. A replayed old `dbx.auth` rolls the revocation list back. Content must therefore never get older while the time gets later.
+  - **Commit time keeps that order on `main`.** `publish.yml` publishes `main` only, with no override: #2053 removes `allow_branch_publish`, and it must merge before this plan's PR. `main` takes no direct pushes (ruleset "Main": a `pull_request` rule, merge commits only, no bypass actors; checked with `gh api repos/starlit-os/krytis/rulesets/18107161` on 2026-12-12), so `HEAD` is a merge commit created by GitHub, and its committer time is GitHub's clock at merge. It doesn't go backwards. A backdated commit can't reach `HEAD` of `main`.
+  - **The floor covers the transition.** Images published before this change carry wall-clock build times, a few minutes to days *later* than their commit times. Without a floor, the first commit-time images would carry earlier times than the last wall-clock ones, and those older `.auth` files could be replayed over them. Set `EFI_TIME_FLOOR` to the UTC epoch of the merge day plus 7 days, in the final commit before merge (Task 5). Then every new image's time is at least every legacy time. Images published before the floor passes share the floor value. Equal times aren't "later", so they can't be replayed over each other.
+  - **Appends.** `dbx-append` writes with `EFI_TIME` 2010-03-06 (`mise/tasks/dbx-append`), which never raises the stored time. A future full rotation (`db`, `KEK` or `dbx` in User Mode) must use a time **strictly later** than every time the target machines may have stored: `max(current wall-clock time, EFI_TIME_FLOOR, the newest published EFI_TIME) + 1`. While the floor is still in the future, that sum is the floor + 1, not the wall clock. A rotation must also **raise `EFI_TIME_FLOOR` to the time it used** and merge that change. The floor is then the persisted high-water mark, so the next rotation and every later seal land strictly above it, and consecutive rotations can't collide. Task 4 documents this. No rotation procedure exists yet, and the one that adds it must follow the rule.
+  - **Only the tip of `main` publishes.** #2053 makes `publish.yml` refuse any ref but `refs/heads/main`, and any run whose commit is no longer `main`'s tip. So a re-run of an older run can't publish older content after newer. The `krytis-publish` concurrency group serializes the rest.
+  - **So no separate ordering check** (owner decision, 2026-12-12). Together, the merge time, the tip-only gate and the floor keep published times from ever going backwards, which is the property the replay point needs. Equal times occur only under the floor, and equal times can't be replayed over each other.
+- **`SEAL_EPOCH` contract.** A git checkout supplies the default, `max(%ct of HEAD, EFI_TIME_FLOOR)`. An explicit `SEAL_EPOCH` (a positive decimal integer) is allowed for local seals from a source archive. In CI (`GITHUB_ACTIONS=true`) an explicit value is refused, so a published seal always uses the commit time. A missing, empty or malformed value fails **before** `pull-keys` and before any `podman build`.
 - **Authenticode signing time** stays as #1576 set it (`SOURCE_DATE_EPOCH` = `db_crt`'s notBefore). Don't touch it.
-- **CI's podman.** CI seals on `blacksmith-4vcpu-ubuntu-2404` with **podman 4.9.3 / buildah 1.33.7**. Use only flags that version has: `--timestamp` yes; `--source-date-epoch` and `--rewrite-timestamp` no. In buildah 1.33.7, `--timestamp` rewrites every nonzero timestamp in the squashed layer, inherited files included, and also sets `Created`.
+- **CI's podman.** PR #2050 moves the publish job to `blacksmith-4vcpu-ubuntu-2604`: **podman 5.7.0 / buildah 1.42.1** per GitHub's runner-image readme (2026-12-12), confirmed by that job's "Record runner size" step. **#2050 must be merged, and one publish on it must have passed, before Task 5's CI run.** Workstations run 6.2. Use `--timestamp`: both engines have it, and it rewrites every nonzero timestamp in the squashed layer, inherited files included, and also sets `Created`. `--rewrite-timestamp` would also work on both now, but switching flags isn't needed.
 - **Timestamp value** is `1321009871` (BuildStream's `SOURCE_DATE_EPOCH`, also used by `mise/tasks/build-live-iso`). Both `seal-uki` phases use the same value. Keep the two-phase build and both composefs digest checks in `verify-composefs-digest` as they are.
 - **Fixed signature-owner GUID** is `aff4e370-a0a3-4462-abe7-cf0e45636859`, stored in `files/secure-boot/owner-guid`. It applies to the entries krytis generates: PK, KEK, and every db entry, including the Microsoft certificates added to db. `dbx.auth` signs `files/microsoft-uefi-certs/dbx.esl` as it is, so its entries keep Microsoft's owner GUIDs. That's unchanged.
-- **New image labels:**
-  - `org.starlit-os.krytis.seal-source`: the image ID of the `localhost/krytis:latest` that was sealed.
-  - `org.starlit-os.krytis.efi-time`: the `SEAL_EPOCH` used for the `.auth` files.
-  - `org.starlit-os.krytis.seal-revision`: `git rev-parse HEAD`, or `unknown` when sealing from a source archive. Published images carry no revision label today (`skopeo inspect --config` on `ghcr.io/starlit-os/krytis:sealed`, 2026-12-12), so this one is new.
-  - `org.starlit-os.krytis.auth-sha256`: `sha256sum` of `PK.auth`, `KEK.auth`, `db.auth` and `dbx.auth` concatenated in that order. Phase 2 sets it, from the files in `:sealed-base`.
+- **Pinned inputs.** `seal-uki` captures `SOURCE_ID` (`podman image inspect --format '{{.Id}}' localhost/krytis-input:latest`) before phase 1, and `BASE_ID` (the ID of the `:sealed-base` it just built) after phase 1. `Containerfile` gets `ARG BASE_IMAGE=localhost/krytis-input:latest` before its first `FROM`, which becomes `FROM ${BASE_IMAGE} AS base`. `Containerfile.seal-uki` gets `ARG SEALED_BASE=localhost/krytis:sealed-base`, used in both `FROM` lines and in the `--mount=type=bind,from=` source. `seal-uki` passes `--build-arg BASE_IMAGE=$SOURCE_ID` and `--build-arg SEALED_BASE=$BASE_ID`. The defaults keep `mise/tasks/lint`'s unsigned build unchanged.
+- **New image label** `org.starlit-os.krytis.seal-inputs`, set on both `seal-uki` phases. It replaces the `seal-source` label of an earlier draft; nothing reads `seal-source`, so nothing needs migrating. The label is: the sha256 of a canonical list of everything that changes the seal's output:
+  - `SOURCE_ID` (phase 1 builds `FROM` that ID)
+  - the resolved `SEAL_EPOCH`
+  - the sha256 of each public certificate `files/boot-keys/{PK,KEK,db}.crt`. The certificates identify the keys, and the private keys are never hashed.
+  - the sha256 of `Containerfile`, `Containerfile.seal-uki`, `mise/tasks/seal-uki`, `files/secure-boot/owner-guid`, `files/secure-boot/efi-time-floor` and `files/microsoft-uefi-certs/*`
+  - the `--timestamp` value
 
-  The first three are set on both `seal-uki` phases; `auth-sha256` is set on phase 2 only. `chunkify` carries them over, because it passes the source config through (`CHUNKAH_CONFIG_STR`) and drops only the `ostree.*` labels.
+  One function, `seal_inputs` in a new `mise/lib/seal-inputs.sh`, computes it for both `seal-uki` and `ensure-sealed-image.sh`, so they can't disagree. `chunkify` carries it over, because it passes the source config through (`CHUNKAH_CONFIG_STR`) and drops only the `ostree.*` labels.
 - **`sign-efi-sig-list -t`** takes `"YYYY-MM-DD HH:MM:SS"` in UTC, the format `mise/tasks/dbx-append` already uses and checks byte for byte. Convert the epoch with `python3` `time.gmtime`, not uutils `date`.
 - **Containerfile rule:** no `#` comments inside a `RUN`.
 - **Heavy jobs:**
@@ -42,10 +50,10 @@
 ## Review Focus
 
 1. **Every caller of `ensure-sealed-image.sh` must still work:** `push --sealed`, `build-iso --sealed`, and `publish.yml`'s seal → `chunkify` → `push --sealed` sequence. With `--timestamp`, `Created` is 2011, so the old check would re-seal on every run. In `publish.yml` that means pushing a single-layer image instead of the rechunked one that was verified. Task 2 owns this.
-2. **Ordering of published `EFI_TIME`s:** equal or backdated commit times, a republished older revision, and a manual `SEAL_EPOCH`. Task 3 owns this.
-3. **Image tags are mutable**, and another thread can load over `:latest` or `:sealed` mid-test. `seal-repro-test` compares image IDs it captured itself, and holds the heavy lock through both seals. Task 4.
-4. **A comparison can pass when both runs omit the same file.** `seal-repro-test` requires its seven outputs by name and checks that each is nonempty. Task 4.
-5. **Machines enrolled from earlier images** carry wall-clock `EFI_TIME`s, usually minutes to days later than their commit time. Task 3's publish check compares against the last published `efi-time` label. Images from before this change have no label, and the check can't see their wall-clock times. Task 5 documents that transition: any future non-append rotation has to prove its time is later than the last accepted one.
+2. **Image tags are mutable**, and another thread can load over `:latest` or `:sealed` mid-test. `seal-repro-test` compares image IDs it captured itself, and holds the heavy lock through both seals. Task 3.
+3. **A comparison can pass when both runs omit the same file.** `seal-repro-test` requires its seven outputs by name and checks that each is nonempty. Task 3.
+4. **Legacy images versus new ones.** Images published before this change carry wall-clock times that are later than their commit times. `EFI_TIME_FLOOR` keeps every new time at or above them, so an older `dbx.auth` can't be replayed over a new enrollment. Task 1 tests the floor; Task 5 sets its value.
+5. **CI's engine differs from the workstation's** (5.7 against 6.2). Reproducibility is required on each, not across them. Task 5 runs the comparison on CI.
 
 ---
 
@@ -53,6 +61,7 @@
 
 **Files:**
 - Create: `files/secure-boot/owner-guid`
+- Create: `files/secure-boot/efi-time-floor` (one decimal epoch; a placeholder until Task 5 sets the real value)
 - Modify: `Containerfile` (`ARG` lines; the comment block and the sealing `RUN`: `GUID=…`, the four `sign-efi-sig-list` calls)
 - Modify: `mise/tasks/seal-uki` (resolve and validate `SEAL_EPOCH` first, pass it as `--build-arg`)
 - Modify: `scripts/parse-efi-auth.py` (add a `--owners` flag that prints each entry's owner GUID)
@@ -74,15 +83,15 @@
     - Bind-mount `files/secure-boot/owner-guid` at `/run/owner-guid`.
     - Under `SEAL_SECURE_BOOT=true`, fail unless `SEAL_EPOCH` matches `^[1-9][0-9]*$`.
     - Set `GUID=$(cat /run/owner-guid)`, set `EFI_TS` from `SEAL_EPOCH` using `time.gmtime`, and pass `-t "$EFI_TS"` to all four `sign-efi-sig-list` calls.
-    - Rewrite the comment block above the `RUN`. Name #1582. Say the commit time is for reproducibility and isn't guaranteed to rise (Task 3 enforces that). Say why the GUID is fixed: the random one changed every `.auth`, and `dbx-check`, `fetch-microsoft-dbx` and `parse-efi-auth.py` all skip it by default.
+    - Rewrite the comment block above the `RUN`. Name #1582. Say the commit time is for reproducibility and is ordered by GitHub's merge time on `main`, plus the floor for the transition (Global Constraints: replay). Say why the GUID is fixed: the random one changed every `.auth`, and `dbx-check`, `fetch-microsoft-dbx` and `parse-efi-auth.py` all skip it by default.
   - **`seal-uki`:** at the very top, before the `pull-keys` call:
     - If `SEAL_EPOCH` is set and `GITHUB_ACTIONS=true`, fail with `==> ERROR: SEAL_EPOCH can't be overridden in CI (#1582)`.
-    - If `SEAL_EPOCH` is unset (`[ -z "${SEAL_EPOCH+set}" ]`), set it from `git log -1 --format=%ct 2>/dev/null || true`. If it is set, use it as given. An explicitly empty `SEAL_EPOCH=` is therefore validated and fails; it never falls back to the commit time.
+    - If `SEAL_EPOCH` is unset (`[ -z "${SEAL_EPOCH+set}" ]`), set it to the larger of `git log -1 --format=%ct 2>/dev/null` and the value in `files/secure-boot/efi-time-floor`. If the commit time can't be read, leave it empty so it fails below. If it is set, use it as given. An explicitly empty `SEAL_EPOCH=` is therefore validated and fails; it never falls back to the commit time.
     - Validate it against `^[1-9][0-9]*$`. On failure, exit with `==> ERROR: no valid commit time for the .auth EFI_TIME (#1582); run from a git checkout or set SEAL_EPOCH=<seconds>`.
     - Pass `--build-arg SEAL_EPOCH="${SEAL_EPOCH}"` to the phase 1 build.
   - **`parse-efi-auth.py`:** with `--owners`, print the owner GUID of each entry in the payload's signature lists. Without the flag, the output stays as it is (other callers depend on it).
 - [ ] **Step 3: Verify.** Seal again under the lock, then check:
-  - All four `.auth` timestamps equal `python3 -c 'import time;print(time.strftime("%Y-%m-%d %H:%M:%S",time.gmtime(<%ct>)))'`.
+  - All four `.auth` timestamps equal `max(%ct, floor)` formatted with `python3 -c 'import time;print(time.strftime("%Y-%m-%d %H:%M:%S",time.gmtime(<epoch>)))'`. Check once with the placeholder floor below `%ct` (the result is `%ct`), and once with a temporary floor above it (the result is the floor).
   - `--owners` on `PK.auth`, `KEK.auth` and `db.auth` prints only `aff4e370-a0a3-4462-abe7-cf0e45636859`.
   - The payload of `dbx.auth` is byte-identical to `files/microsoft-uefi-certs/dbx.esl`, and its owners are unchanged.
   - Each of these exits 1 with the error above before `pull-keys` runs (no `==> [1/3]` line):
@@ -91,12 +100,15 @@
     - `SEAL_EPOCH=abc mise run seal-uki`
     - `SEAL_EPOCH=0 mise run seal-uki`
     - `GITHUB_ACTIONS=true SEAL_EPOCH=1 mise run seal-uki`
-- [ ] **Step 4: Commit**, with the matching `secure-boot.md` edits (Task 5 lists them): `fix(secure-boot): pin .auth EFI_TIME to commit time and fix owner GUID`
+- [ ] **Step 4: Commit**, with the matching `secure-boot.md` edits (Task 4 lists them): `fix(secure-boot): pin .auth EFI_TIME to commit time and fix owner GUID`
 
 ### Task 2: Rewrite timestamps and move the freshness check to a label
 
 **Files:**
-- Modify: `mise/tasks/seal-uki` (both builds: `--timestamp 1321009871`, both labels, a `--no-cache` flag)
+- Modify: `mise/tasks/seal-uki` (capture `SOURCE_ID` and `BASE_ID`; both builds: `--timestamp 1321009871`, the `seal-inputs` label, the pinning build args, a `--no-cache` flag)
+- Create: `mise/lib/seal-inputs.sh` (`seal_inputs`, which prints the fingerprint)
+- Modify: `Containerfile` (`ARG BASE_IMAGE`, `FROM ${BASE_IMAGE} AS base`)
+- Modify: `Containerfile.seal-uki` (`ARG SEALED_BASE` in both `FROM` lines and the bind mount)
 - Modify: `scripts/ensure-sealed-image.sh` (compare labels instead of `Created`)
 - Modify: `.github/workflows/publish.yml` (the comment on "Build sealed image", which says freshness relies on `Created`)
 
@@ -104,53 +116,42 @@
 - Consumes: the `SEAL_EPOCH` value resolved in Task 1.
 - Produces:
   - `seal-uki --no-cache`
-  - Labels `org.starlit-os.krytis.seal-source=<podman image inspect --format '{{.Id}}' localhost/krytis:latest>` and `org.starlit-os.krytis.efi-time=<SEAL_EPOCH>` and `org.starlit-os.krytis.seal-revision=<sha|unknown>` on `:sealed-base` and `:sealed`, plus `org.starlit-os.krytis.auth-sha256=<hex>` on `:sealed`.
-  - `ensure-sealed-image.sh` rule: `:sealed` is fresh when its `seal-source` label equals the current `:latest` image ID. A missing label or a mismatch triggers a re-seal.
+  - `seal_inputs <source-id> <seal-epoch>`, which prints a hex sha256.
+  - Label `org.starlit-os.krytis.seal-inputs=<that hex>` on `:sealed-base` and `:sealed`.
+  - `ensure-sealed-image.sh` rule: `:sealed` is fresh when its `seal-inputs` label equals `seal_inputs` computed now, from the current `localhost/krytis-input:latest` ID and the epoch `seal-uki` would resolve. A missing label or a mismatch triggers a re-seal.
 
-- [ ] **Step 1: Write the freshness checks first.** Add `mise/tasks/ensure-sealed-image-test`, a light static task with no seal, using throwaway images built `FROM scratch` with labels and a stub `seal-uki` on `PATH`. Cases:
-  - (a) Label equals the `:latest` ID → no re-seal.
-  - (b) Label differs → re-seal.
+- [ ] **Step 1: Write the freshness checks first.** Add `mise/tasks/ensure-sealed-image-test`, a light static task with no seal, using throwaway images built `FROM scratch` with labels and a stub `seal-uki` on `PATH`, all in the private podman store described under the pinning case. Cases:
+  - (a) Label equals the current fingerprint → no re-seal.
+  - (b) A different `krytis-input` ID → re-seal.
+  - (b2) The same `krytis-input` ID, but one other input changed → re-seal. Cover each: a certificate, `SEAL_EPOCH` (a new commit), `efi-time-floor`, `Containerfile.seal-uki`.
   - (c) No `:sealed` image → re-seal.
   - (d) `:sealed` without the label (an image from before this change) → re-seal.
   - (e) `:sealed` with `Created` in 2011 but a matching label → no re-seal. This is the regression case.
 
-  Run it and confirm (a) and (e) fail against the current script.
+  Run it and confirm (a), (b2) and (e) fail against the current script.
 - [ ] **Step 2: Implement.**
-  - **`seal-uki`:** read the `:latest` ID before phase 1. On both builds, add `--timestamp 1321009871` and the three `--label`s. After phase 1, hash the four `.auth` files out of `:sealed-base` and add `auth-sha256` to phase 2. Parse `--no-cache` and pass it to both builds. Comment why this timestamp (every file from BuildStream already has it) and why not `--rewrite-timestamp` (podman 4.9.3).
+  - **`seal-uki`:** capture `SOURCE_ID` before phase 1 and `BASE_ID` after it, failing if either is empty. Build phase 1 with `--build-arg BASE_IMAGE=$SOURCE_ID` and phase 2 with `--build-arg SEALED_BASE=$BASE_ID`. On both builds, add `--timestamp 1321009871` and the `seal-inputs` `--label`. Parse `--no-cache` and pass it to both builds. Comment why this timestamp (every file from BuildStream already has it) and that the same value goes on both phases so the baked digest still matches.
   - **`ensure-sealed-image.sh`:** replace the `created_epoch` comparison with the label rule. Keep the explicit-ref path and the UKI-presence guard as they are.
   - **`publish.yml`:** update the step comment to say `push --sealed` skips re-sealing because the label matches, and that `chunkify` carries the label over.
 - [ ] **Step 3: Verify.**
-  - `mise run ensure-sealed-image-test` → all five cases pass.
-  - Under the lock: seal, then `mise run chunkify --tag localhost/krytis:sealed`, then confirm with `podman inspect` that all four labels survive.
+  - `mise run ensure-sealed-image-test` → all cases pass.
+  - Under the lock: seal, then `mise run chunkify --tag localhost/krytis:sealed`, then confirm with `podman inspect` that the `seal-inputs` label survives.
   - Run `./scripts/ensure-sealed-image.sh` and confirm it does **not** re-seal and the image ID is unchanged.
+  - Pinning, as a case in `ensure-sealed-image-test` (no keys needed, `SEAL_SECURE_BOOT=false`):
+    - Build two runnable fixture images, A and B. `FROM scratch` won't do, because the real `Containerfile`s have `RUN` steps that need a shell. Each is `busybox` pinned by digest, plus:
+      - `/usr/lib/clock-epoch` holding `1321009871` (the base stage checks it)
+      - an executable `/usr/bin/bootc` stub that exits 0 (the base stage runs `bootc container lint`)
+      - `/marker-A` or `/marker-B`
+
+      With `SEAL_SECURE_BOOT=false`, the sealing `RUN`s in both files are no-ops, so the busybox shell is enough.
+    - Tag the B image as both `localhost/krytis-input:latest` and `localhost/krytis:sealed-base`.
+    - Build `Containerfile.seal-uki` with `--build-arg SEALED_BASE=<A's ID>` → the result contains `/marker-A` and not `/marker-B`.
+    - Do the same for `Containerfile` (`--target sealed`) with `--build-arg BASE_IMAGE=<A's ID>`.
+    - These tags are the real shared ones, so the whole test runs in a private podman store: export `CONTAINERS_STORAGE_CONF` pointing at a temporary `storage.conf` with its own `graphroot`/`runroot` under `mktemp -d`, removed on exit. It never touches the tags other threads use, and it needs no heavy lock.
   - `verify-composefs-digest --image localhost/krytis:sealed` passes before and after `chunkify`.
 - [ ] **Step 4: Wire `ensure-sealed-image-test` into Static gates** (`checks.yml`, next to `tracking-scripts-test`). Commit with the `secure-boot.md` and `mise.md` edits: `fix(seal-uki): rewrite timestamps and track sealed freshness by label`
 
-### Task 3: Enforce `EFI_TIME` ordering at publish
-
-**Files:**
-- Create: `mise/tasks/efi-time-order-check`
-- Modify: `.github/workflows/publish.yml` (a step after "Build sealed image" and before "Push sealed version tag")
-
-**Interfaces:**
-- Consumes: the `org.starlit-os.krytis.efi-time`, `seal-revision` and `auth-sha256` labels from Task 2.
-- Produces: `mise run efi-time-order-check --image <local> --published <ref>`, which exits 0 or 1.
-
-**Policy:**
-- Pass when the new `efi-time` is **greater** than the `efi-time` of the published `ghcr.io/starlit-os/krytis:sealed`.
-- Also pass when the two are **equal, the `seal-revision` labels match, and the `auth-sha256` labels match**. That's a reproducible rebuild: the same commit and byte-identical authenticated updates. `unknown` never counts as a matching revision. The same commit sealed with rotated keys gives a different `auth-sha256`, so it fails.
-- Pass, with a warning that names Review Focus 5, when the published image has no `efi-time` label (published before this change).
-- Fail in every other case, printing both times and both revisions.
-- **Recovery** from a failure is a new merge to `main`, which gets a fresh committer time. Document that in the task header and in `secure-boot.md`.
-
-- [ ] **Step 1: Write the check's own test first.** Add a `--self-test` mode with label-only `FROM scratch` images covering newer; equal + same revision + same `auth-sha256`; equal + same revision + different `auth-sha256` (rotated keys); equal + different revision; older; and published without the labels. Run it and see it fail.
-- [ ] **Step 2: Implement the task.** Read the published labels with `skopeo inspect --config docker://…`, and the local ones with `podman inspect`.
-- [ ] **Step 3: Verify.**
-  - `mise run efi-time-order-check --self-test` → all cases pass.
-  - Then run it against the real published `:sealed` with a local seal → pass (the warning case, the first time).
-- [ ] **Step 4: Add the `publish.yml` step**, gated on `env.PUBLISH_SEALED == 'true'`. Commit: `ci(publish): refuse a sealed publish whose EFI_TIME goes backwards`
-
-### Task 4: `seal-repro-test`
+### Task 3: `seal-repro-test`
 
 **Files:**
 - Create: `mise/tasks/seal-repro-test`
@@ -178,7 +179,7 @@
 - [ ] **Step 4: Record what `--timestamp` changed.** Diff `base.dump` from Step 2's failing run (kept, because the test failed) against the one from Step 3 (kept by `--keep`). Then delete both work directories. Note in `secure-boot.md` whether inherited BuildStream files changed: they shouldn't, because they already carry `1321009871`. Note any path that did.
 - [ ] **Step 5: Commit** with the doc entry: `test(seal-uki): add seal-repro-test`
 
-### Task 5: Docs and the open issue bodies
+### Task 4: Docs and the open issue bodies
 
 **Files:**
 - Modify `docs/skills/secure-boot.md`:
@@ -186,9 +187,9 @@
   - the `.auth` recipe near line 190 (`-t`, the fixed GUID)
   - the `--squash-all` / digest section (`--timestamp` and what it rewrites)
   - the section near line 483 that ties freshness to `Created` (now the label)
-  - the dbx-update section (`EFI_TIME` ordering, the Task 3 check, and the transition for machines enrolled from images before this change)
+  - the dbx-update section: the replay risk for full writes, why commit time on `main` plus `EFI_TIME_FLOOR` keeps published times ordered, that only `main` can publish (#2053), and the rotation rule: `max(wall clock, EFI_TIME_FLOOR, newest published EFI_TIME) + 1`
 - Modify: `docs/skills/mise.md` (the new tasks, and any freshness wording)
-- Modify: `docs/SKILL.md` (the secure-boot row: `seal-repro-test`, `efi-time-order-check`)
+- Modify: `docs/SKILL.md` (the secure-boot row: `seal-repro-test`)
 - Modify: `docs/design/secure-boot-testing.md` (add the new gates if it lists gates)
 
 - [ ] **Step 1:** Find the claims that are now stale:
@@ -200,9 +201,9 @@
   Edit each one where it stands instead of adding a correction beside it.
 - [ ] **Step 2:** Check open issues for the old wording: `gh issue list --state open --search '<term> in:body'` for `EFI_TIME`, `reproducible` and `ensure-sealed`. Fix any body that states the old behaviour.
 - [ ] **Step 3:** `mise run docs-links` → `docs-links passed.`
-- [ ] **Step 4:** Put each edit in the commit of the code it describes (Tasks 1–4). Only use a separate `docs(secure-boot): …` commit for anything left over.
+- [ ] **Step 4:** Put each edit in the commit of the code it describes (Tasks 1–3). Only use a separate `docs(secure-boot): …` commit for anything left over.
 
-### Task 6: Full verification, the CI engine, PR
+### Task 5: Full verification, the CI engine, PR
 
 **Files:**
 - Move: `docs/plans/2026-12-12-reproducible-sealed-uki.md` → `docs/plans/done/`
@@ -218,20 +219,19 @@
   - `enroll-test` → PASS
   - `luks-boot-test` → PASS
   - `build-iso --sealed` + `iso-install-test --secure` → PASS
-- [ ] **Step 3: Test reproducibility on CI's podman before merge.** Add a `workflow_dispatch` input `repro_test` to `publish.yml`. When it's set, the job runs `pull-keys` and `mise run seal-repro-test`, then stops before any push. Run it on the branch with `gh workflow run publish.yml --ref 1582-make-sealed-uki-reproducible -f repro_test=true` → `PASS (7 outputs identical)` on podman 4.9.3.
+- [ ] **Step 3: Add the CI reproducibility switch.** Add a `workflow_dispatch` input `repro_test` (default false) to `publish.yml`. When it's set, the job runs `pull-keys` and `mise run seal-repro-test`, then stops before any push or promote. Only `main` can run the workflow (#2053), so this runs after merge (Step 5). The PR states that CI reproducibility isn't proven until then.
 - [ ] **Step 4: Open the PR.**
+  - In the final commit, set `files/secure-boot/efi-time-floor` to the UTC epoch of the expected merge day plus 7 days. If the merge slips past that day, raise it again before merging.
   - Move the plan to `docs/plans/done/` in the final commit.
   - Open the PR with `Closes #1582`.
   - In the body, include:
     - the baseline and final `parse-efi-auth.py` output
-    - the `seal-repro-test` FAIL and PASS runs, both local and CI
-    - the five `ensure-sealed-image-test` cases
-    - `efi-time-order-check --self-test`
+    - the local `seal-repro-test` FAIL and PASS runs
+    - the `ensure-sealed-image-test` cases
     - the boot and test results from Steps 1–2
-  - State the **Security Gate** (`EFI_TIME` source, owner GUID, publish ordering check) and the **Breakage Gate** (sealed-image freshness and the publish sequence) for the owner.
+  - State the **Security Gate** (`EFI_TIME` source, `EFI_TIME_FLOOR` and replay, owner GUID) and the **Breakage Gate** (sealed-image freshness and the publish sequence) for the owner.
 - [ ] **Step 5: Watch the PR to green** per AGENTS.md (CI, Codacy, five-round cap). After merge, the first real `publish.yml` run must:
   - keep the rechunked image (`push --sealed` logs no re-seal)
-  - pass `efi-time-order-check`
   - pass `verify-composefs-digest`
 
-  Note the run on #1582.
+  Then dispatch `gh workflow run publish.yml --ref main -f repro_test=true` → `PASS (7 outputs identical)`, with "Record runner size" showing podman 5.7 (#2050). Note both runs on #1582. If the CI comparison fails, published images are still correct (`verify-composefs-digest` guards that). Reopen #1582 with the dump diff.
