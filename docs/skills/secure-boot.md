@@ -371,7 +371,7 @@ that change it (the image, the keys, `SEAL_EPOCH`) still change the output, and 
 anything else not pinned here, which is why `mise run seal-repro-test` seals twice and
 compares the outputs instead of assuming it. Both phases take the same value, so phase 2's rewrite leaves sealed-base's files as they were when the digest was computed. After phase 2, `seal-uki` fails if `/usr/lib/clock-epoch`'s mtime in `:sealed` differs from its content.
 
-Measured by hand, not by `mise run seal-repro-test` (#1582): `seal-repro-test` seals twice with `--timestamp` and asserts the outputs are identical, but the comparison below, of a seal without `--timestamp` against one with it, was a manual diff of the two kept `base.dump` files (`:sealed-base`'s composefs dumpfile). Both dumps have 237504 entries and differ in mtime only (every other field is equal). Inherited BuildStream files **did** change: without `--timestamp` 237483 entries carried 1321009871, and with it all 237504 carry 1794355200. That is the point of the rewrite, but it means the layer is not the old one with only the seal's own files fixed. Without `--timestamp`, 20 paths had an mtime different from the rest, all written when the seal ran: `/tmp`, `/tmp/microsoft-uefi-certs` and the seven files in it (the Microsoft certificate downloads, with the time of the download), `/usr/lib/bootc/install`, its `secureboot-keys` and `auto` directories and the four `.auth` files, `/usr/lib/systemd/boot/efi` and the signed `systemd-bootx64.efi`, and `/var` and `/var/tmp`. Those are what made two seals differ, in `krytis.efi` too, because the UKI bakes the digest. The twenty-first path, `/usr/lib/clock-epoch`, was already at 1794355200 in both runs, because `Containerfile` sets it (#1595).
+Measured by hand, not by `mise run seal-repro-test` (#1582): `seal-repro-test` seals twice with `--timestamp` and asserts the outputs are identical, but the comparison below, of a seal without `--timestamp` against one with it, was a manual diff of the two kept `base.dump` files (`:sealed-base`'s composefs dumpfile). Both dumps have 237504 entries and differ in mtime only (every other field is equal). Inherited BuildStream files **did** change: without `--timestamp` 237483 entries carried 1321009871, and with it all 237504 carry 1794355200. That is the point of the rewrite, but it means the layer is not the old one with only the seal's own files fixed. Without `--timestamp`, 20 paths had an mtime different from the rest, all written when the seal ran: `/tmp`, `/tmp/microsoft-uefi-certs` and the seven files in it (the Microsoft certificates, which are `COPY files/microsoft-uefi-certs/` from the checkout, so their mtime was the time of the checkout), `/usr/lib/bootc/install`, its `secureboot-keys` and `auto` directories and the four `.auth` files, `/usr/lib/systemd/boot/efi` and the signed `systemd-bootx64.efi`, and `/var` and `/var/tmp`. Those are what made two seals differ, in `krytis.efi` too, because the UKI bakes the digest. The twenty-first path, `/usr/lib/clock-epoch`, was already at 1794355200 in both runs, because `Containerfile` sets it (#1595).
 
 `mise/tasks/lint`'s unsigned build still uses a single `--squash-all` pass with no phase split — that's fine there because the unsigned image has no baked digest to invalidate in the first place.
 
@@ -499,7 +499,7 @@ The consequence for tagging is unchanged, and it is the point of this section: s
 
 ## Sealed-image freshness is a label, not `Created`
 
-`mise run push --sealed` and `mise run build-iso --sealed` call `scripts/ensure-sealed-image.sh`, which re-runs `seal-uki` unless `localhost/krytis:sealed` was sealed from the current inputs. Since #1582 it decides that with the `org.starlit-os.krytis.seal-inputs` label. `seal-uki` puts that label on `:sealed-base` and `:sealed`: the sha256 of a canonical list of everything that changes the seal's output, computed by `seal_inputs` in `mise/lib/seal-inputs.sh`:
+`mise run push --sealed` (which first refuses unless it runs in `publish.yml` or from a clean checkout at `origin/main`'s tip with `SEAL_EPOCH` unset, #1582; see § Microsoft's dbx has to be re-signed with our KEK, the `EFI_TIME` ordering bullet) and `mise run build-iso --sealed` call `scripts/ensure-sealed-image.sh`, which re-runs `seal-uki` unless `localhost/krytis:sealed` was sealed from the current inputs. Since #1582 it decides that with the `org.starlit-os.krytis.seal-inputs` label. `seal-uki` puts that label on `:sealed-base` and `:sealed`: the sha256 of a canonical list of everything that changes the seal's output, computed by `seal_inputs` in `mise/lib/seal-inputs.sh`:
 
 - the image ID of `localhost/krytis-input:latest` (what phase 1 builds `FROM`; `load-image` tags it)
 - the resolved `SEAL_EPOCH` and the `--timestamp` value
@@ -1392,11 +1392,19 @@ result is from the #535 ThinkPad (`21HES06C1G`, UEFI N3QET52W 1.52) on 2026-10-1
     rolls back revocations, which is the damaging case.
   - Commit time on `main` doesn't go backwards. `main` takes only GitHub merge commits, so
     `HEAD`'s committer time is GitHub's clock at the merge, and the ruleset "Main"
-    requires PRs and has no bypass actors, so nobody can push a commit with an earlier
+    requires PRs and has no bypass actors (checked 2026-12-12 with
+    `gh api repos/starlit-os/krytis/rulesets/18107161`), so nobody can push a commit with an earlier
     time. A branch's `HEAD` or a re-run of an old commit has no such guarantee.
-  - Only the tip of `main` publishes (the gate job from #2053; `docs/skills/signing.md`),
-    and the `krytis-publish` concurrency group serializes runs. So published times don't
-    go backwards either.
+  - Only the tip of `main` publishes, and the `krytis-publish` concurrency group
+    serializes runs. So published times don't go backwards either. Two guards make that
+    true. In CI the gate job from #2053 (`docs/skills/signing.md`) refuses anything but the
+    tip. Locally, `mise run push --sealed` refuses unless `GITHUB_ACTIONS=true` (a
+    `publish.yml` run, which the gate has already checked) or all of these hold: `git fetch
+    origin main` succeeds, `HEAD` equals `origin/main`, the tracked tree is clean
+    (`git diff --quiet HEAD`) and `SEAL_EPOCH` is unset. The check runs before anything is
+    sealed or pushed, and the error names #1582. `build-iso --sealed` pushes nothing and
+    has no such guard. The `repro_test` dispatch uses its own concurrency group
+    (`krytis-publish-repro`) because it publishes nothing.
   - `efi-time-floor` covers the transition. Images published before #1582 were signed
     with the wall clock of the seal, which is later than their commit time. The floor
     has to be at least as late as the newest such time, so that a commit-time-stamped image

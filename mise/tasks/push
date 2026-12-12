@@ -25,6 +25,29 @@ if [[ -z "$VERSION" ]]; then
 fi
 
 if [[ "$SEALED" -eq 1 ]]; then
+  # Only the tip of main publishes a sealed image (#1582). The sealed .auth
+  # files carry EFI_TIME = the commit time of HEAD, and an older signed
+  # db.auth/dbx.auth can be replayed over a newer enrollment, so a published
+  # time must never go backwards. publish.yml's gate job enforces tip-of-main
+  # in CI; a local push has to prove the same before anything is sealed or
+  # pushed (docs/skills/secure-boot.md § dbx-update ordering).
+  if [[ "${GITHUB_ACTIONS:-}" != "true" ]]; then
+    GUARD_WHY=""
+    if [[ -n "${SEAL_EPOCH+set}" ]]; then
+      GUARD_WHY="SEAL_EPOCH is set"
+    elif ! git fetch -q origin main; then
+      GUARD_WHY="git fetch origin main failed"
+    elif [[ "$(git rev-parse HEAD)" != "$(git rev-parse refs/remotes/origin/main)" ]]; then
+      GUARD_WHY="HEAD is not origin/main"
+    elif ! git diff --quiet HEAD; then
+      GUARD_WHY="the tracked tree has uncommitted changes"
+    fi
+    if [[ -n "$GUARD_WHY" ]]; then
+      echo "==> ERROR: refusing to push a sealed image (#1582): ${GUARD_WHY}; a sealed .auth time from anything but a clean tip of origin/main can be replayed over a newer enrollment. Publish through publish.yml, or run from a clean checkout of origin/main with SEAL_EPOCH unset." >&2
+      exit 1
+    fi
+  fi
+
   SOURCE_TAG="localhost/krytis:sealed"
   DEST_VERSION_TAG="${REGISTRY}:${VERSION}-sealed"
   DEST_LATEST_TAG="${REGISTRY}:sealed"
