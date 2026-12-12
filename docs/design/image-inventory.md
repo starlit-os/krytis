@@ -169,6 +169,7 @@ element does, its row's text is a review question.
 |---|---|
 | `dev/qemu.bst` | Headless QEMU for `boot-vm` and `boot-test`. |
 | `dev/ovmf.bst` | fdsdk's OVMF, repackaged under `/usr/share/edk2/ovmf/`. |
+| `dev/swtpm.bst` | Software TPM emulator and setup tools for QEMU |
 | `dev/virt-firmware.bst` | `virt-fw-vars`, for secure-boot OVMF vars. |
 
 #### `oci/krytis/stack.bst`
@@ -213,6 +214,7 @@ element does, its row's text is a review question.
 | `desktop/spdlog.bst` | `desktop/ananicy-cpp.bst` | spdlog logging library. |
 | `desktop/wlr-randr.bst` | `config/greetd-config.bst` | wlr-randr, for the greeter's multi-monitor setup. |
 | `desktop/wlroots.bst` | `desktop/cage.bst`, `desktop/noctalia-greeter.bst`, `desktop/umbriel.bst` | wlroots 0.20. |
+| `dev/libtpms.bst` | `dev/swtpm.bst` | TPM emulation library for swtpm |
 
 ### Build-only dependencies
 
