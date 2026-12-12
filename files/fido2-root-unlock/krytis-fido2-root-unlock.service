@@ -13,7 +13,7 @@
 # Measured, not reasoned: mise run luks-boot-test caught exactly that regression.
 #
 # This unit is therefore strictly additive. The `-` prefix means a machine with no
-# enrolled token fails here silently, the generated unit runs untouched, and the
+# enrolled token fails here silently, the generated unit runs, and the
 # passphrase prompt appears exactly as it does today. When a token IS enrolled, this
 # attaches the volume and the generated unit is skipped by its ConditionPathExists.
 #
@@ -65,8 +65,8 @@ Type=oneshot
 # (systemd-cryptenroll's default on a key that has one) could never unlock here. Since
 # #1058 the attach runs through /usr/libexec/krytis-fido2-root-unlock, which keeps
 # headless=yes but recognises systemd's "PIN querying disabled via 'headless' option"
-# failure, asks for the PIN itself with systemd-ask-password (bounded, with `-` selecting
-# the passphrase fallback), and retries with $PIN, which the plugin path reads even when
+# failure. If udev sees a FIDO device it asks for the PIN with systemd-ask-password
+# and retries with $PIN, which the plugin path reads even when
 # headless. The PIN prompt is the only prompt it can raise, so it still never competes
 # with the generated unit for a passphrase. The script header has the details.
 #
@@ -82,8 +82,9 @@ Type=oneshot
 #   TimeoutSec=210      systemd's backstop if it stalls anywhere else
 #
 # The wrapper makes up to three attaches (one without a PIN, then up to two PIN tries),
-# and each PIN try first waits up to 60s for the PIN to be typed: 30 + 2 x (60 + 20) = 190
-# seconds at most, under 210. The long case only happens on a machine with a PIN-requiring
+# with up to 10s for udev discovery before the first PIN prompt and 60s for each PIN.
+# The total is 30 + 10 + 2 x (60 + 20) = 200 seconds, under 210.
+# The long case only happens on a machine with a PIN-requiring
 # token enrolled, where the user is at the keyboard typing the PIN; a machine with no token
 # still fails the first attach within seconds.
 #

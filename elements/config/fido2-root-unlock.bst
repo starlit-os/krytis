@@ -10,8 +10,9 @@
 #
 #   krytis-fido2-root-unlock.service   tries FIDO2 BEFORE the generated unit, with an
 #                                      ExecStart `-` prefix so failure is ignored
-#   50-krytis-fido2-root.conf          a one-line condition skipping the generated
-#                                      unit when that attempt already won
+#   50-krytis-fido2-root.conf          starts the attempt and skips the generated unit
+#                                      on success. On fallback hides the FIDO2 plugin
+#                                      to avoid a second PIN prompt (#1946)
 #   /usr/libexec/krytis-fido2-root-unlock
 #                                      the attempt itself: headless attach, plus a
 #                                      PIN prompt for a PIN-requiring token (#1058)
@@ -30,6 +31,9 @@
 # See docs/skills/fido2.md § gpt-auto-generator owns the root's crypt options, and #250.
 kind: manual
 
+build-depends:
+- freedesktop-sdk.bst:components/sed.bst
+
 depends:
 - freedesktop-sdk.bst:public-stacks/runtime-gnu.bst
 
@@ -42,6 +46,7 @@ config:
 
   install-commands:
   - |
+    sed -i "s|@libdir@|%{libdir}|g" 50-krytis-fido2-root.conf
     install -Dm644 50-krytis-fido2-root.conf \
         "%{install-root}%{indep-libdir}/systemd/system/systemd-cryptsetup@root.service.d/50-krytis-fido2-root.conf"
 

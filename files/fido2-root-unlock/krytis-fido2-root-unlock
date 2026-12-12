@@ -21,8 +21,8 @@
 #      unlocks here, and a volume with no FIDO2 token fails here quickly, so the
 #      passphrase-only case (mise run luks-boot-test) is unchanged;
 #   2. only if that attempt reports the headless-PIN message (a PIN-requiring token is
-#      enrolled), asks for the PIN with systemd-ask-password, bounded and skippable,
-#      and retries headless with $PIN set.
+#      enrolled) and udev sees a FIDO device, asks for the PIN with
+#      systemd-ask-password and retries headless with $PIN set.
 #
 # The PIN prompt is the only prompt this script can raise, so it never competes with
 # the generated unit for the password agent. An answer of `-` or a timeout means "use
@@ -34,6 +34,7 @@
 #
 # Bounds (the unit's TimeoutSec must exceed their sum, see #547):
 #   attempt 1                 token-timeout=10s + timeout=20s at most
+#   device discovery         up to 10s before the first prompt (#1946)
 #   each PIN try (x2)         PIN_TIMEOUT for the prompt + timeout=20s for the touch
 set -u
 
@@ -62,8 +63,29 @@ case "$out" in
     *) exit 1 ;;
 esac
 
+# The plugin can request a PIN from the LUKS metadata before finding a device
+# (#1946). Allow late USB enumeration once, then recheck before any second PIN.
+# udev identifies candidates only. cryptsetup still verifies the credential.
+wait_for_key() {
+    local remaining=$1 devices
+    while true; do
+        devices=$(udevadm info --export-db --subsystem-match=hidraw \
+            --property-match=ID_FIDO_TOKEN=1) || return 1
+        [[ -n $devices ]] && return 0
+        (( remaining > 0 )) || return 1
+        sleep 1 || return 1
+        (( remaining-- ))
+    done
+}
+
+discovery_wait=10
 prompt='Security key PIN to unlock the disk (enter - to use the passphrase):'
 for _ in 1 2; do  # two PIN tries, see above
+    if ! wait_for_key "$discovery_wait"; then
+        echo "No FIDO device detected; leaving the unlock to the passphrase prompt." >&2
+        exit 1
+    fi
+    discovery_wait=0
     PIN=$("$ASK_PASSWORD" --timeout="$PIN_TIMEOUT" --icon=drive-harddisk \
         --id=krytis-fido2-root-unlock:root --no-tty "$prompt") || PIN=''
     case "$PIN" in

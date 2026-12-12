@@ -206,6 +206,11 @@ config:
         'the wrapper krytis-fido2-root-unlock.service runs. Absent, the unit ExecStart
        fails (its `-` prefix swallows that), so FIDO2 root unlock never happens and every
        boot asks for the passphrase. See #1058.'
+      for item in usr/bin/udevadm usr/bin/sleep usr/lib/udev/fido_id usr/lib/udev/rules.d/60-fido-id.rules; do
+        assert_lib "$item" "$item" \
+          'The root unlock wrapper waits for udev to identify a FIDO device before
+       asking for its PIN. Missing discovery tools can force passphrase fallback (#1946).'
+      done
       assert_lib 'usr/bin/systemd-ask-password' 'systemd-ask-password' \
         'the wrapper above asks for a security-key PIN with it. Absent, a PIN-requiring
        token can never unlock the root: the prompt fails, and the boot falls back to the

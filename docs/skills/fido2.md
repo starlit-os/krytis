@@ -491,7 +491,7 @@ enrolled key, so shipping it in the root's options breaks the default case.
 
 ### The shape that works: add a unit, do not override the generated one
 
-`elements/config/fido2-root-unlock.bst` ships two files instead:
+`elements/config/fido2-root-unlock.bst` ships the wrapper and these unit files:
 
 - `krytis-fido2-root-unlock.service` — attempts FIDO2 *before* the generated unit, with
   an `ExecStart=-` prefix so failure is ignored. Since #1058 its `ExecStart` is the
@@ -500,8 +500,18 @@ enrolled key, so shipping it in the root's options breaks the default case.
   bounds hold it (`token-timeout=10s`, `timeout=20s` per attach, `TimeoutSec=210` — see
   the `timeout=` section below, which is what set them), because anything stalling here
   delays the passphrase prompt that follows.
-- `50-krytis-fido2-root.conf` — a drop-in carrying only `Wants=` and
-  `ConditionPathExists=!/dev/mapper/root`.
+- `50-krytis-fido2-root.conf` — a drop-in carrying `Wants=`,
+  `ConditionPathExists=!/dev/mapper/root` and `InaccessiblePaths=`. The last setting
+  hides only the FIDO2 plugin from the generated root service. The dedicated attempt
+  still sees it. Keep the path in sync with the plugin in the initramfs.
+
+**Two PIN prompts can come from different units (#1946).** With a PIN-enrolled disk
+and no key, the wrapper used to ask for “Security key PIN”. After skipping that
+prompt, the generated service asked for “Please enter LUKS2 token PIN”. In
+[systemd 262.2](https://github.com/systemd/systemd/blob/v262.2/src/cryptsetup/cryptsetup.c#L2598-L2616),
+the generic LUKS2 probe can try every plugin before it asks for a passphrase.
+Hiding the FIDO2 plugin from that service alone stopped the second prompt on the
+same disk. The generated command and its TPM options stay intact.
 
 Three non-obvious details, each of which was a bug in an earlier draft:
 
@@ -522,9 +532,10 @@ wiped on `daemon-reload`, so a hand-placed unit there vanishes):
 | no enrolled token | yes | no | **yes** — passphrase prompt, unchanged |
 | token unlocks | yes | yes | **no** — skipped by the condition |
 
-**`mise run luks-boot-test` is the gate for this class**, and its synthetic root is
-passphrase-only, which is what makes it catch exactly this. Run it against any change to
-the root's unlock path; a green `mise run build` proves only that files landed.
+Run `mise run luks-boot-test` against a passphrase-only root and
+`mise run luks-boot-test --fido2-absent` against a synthetic PIN-required token.
+Both must reach the disk passphrase. The second test rejects either PIN prompt
+even if it later times out into a passphrase.
 
 ### The pre-attempt MUST be `headless=yes`, or it prompts and stalls the boot
 
@@ -560,9 +571,14 @@ read from systemd v262.2's `src/cryptsetup/cryptsetup.c`:
 1. **Attach headless with no `$PIN`,** exactly as before. A touch-only token unlocks, and a
    volume with no FIDO2 token fails fast. `mise run luks-boot-test`'s passphrase-only root
    is unchanged.
-2. **Only if that fails with `PIN querying disabled via 'headless' option. Use the '$PIN'
-   environment variable.`,** ask for the PIN with `systemd-ask-password` (60 s, plymouth
-   agent), and attach headless again with `PIN=` set. The plugin path
+2. **Check for a device before asking for a PIN.** Only the error `PIN querying disabled
+   via 'headless' option. Use the '$PIN' environment variable.` leads here. Give udev
+   up to ten one-second waits to report a hidraw device with `ID_FIDO_TOKEN=1`.
+   Without one, leave the unlock to the passphrase unit. Recheck before a second PIN
+   prompt without waiting again. This tests presence only. A different FIDO key can
+   also satisfy the check, and cryptsetup still verifies the enrolled credential.
+   Ask for the PIN with `systemd-ask-password` (60 s, plymouth agent), and attach
+   headless again with `PIN=` set. The plugin path
    (`crypt_activate_by_token_pin_ask_password()`) reads `$PIN` through
    `acquire_pins_from_env_variable()` *before* its headless check, so `headless=yes` and a
    PIN work together. Entering `-` or letting the prompt time out means "use the
@@ -579,15 +595,16 @@ cannot collide with a valid FIDO2 PIN, whose minimum length is four characters. 
 corrected hardware run logged `Passphrase fallback selected` and started the generated
 passphrase unit in the same second; the disk then unlocked normally.
 
-What makes that message a safe trigger:
+What the headless message tells us:
 
-- It only appears once the token plugin has reached the device and been told a PIN is
-  needed. A volume with no token fails with `No valid FIDO2 token data found` instead, and
-  an absent key runs out `token-timeout=` and fails on the *password* query (`Password
-  querying disabled via 'headless' option.`). Neither raises a PIN prompt. That's
-  systemd#43342's "PIN token masks `-EAGAIN`" case too: if a future systemd reports PIN
-  first with the key absent, the user sees the PIN prompt early, and the attach then waits
-  `token-timeout=` for the key.
+- On the #1946 installer test (systemd 262.2), a PIN-enrolled disk prompted for a PIN
+  even after detaching the YubiKey from QEMU. The message alone cannot prove a device
+  is present. See [systemd #43342](https://github.com/systemd/systemd/issues/43342)
+  for a related case. A volume without a FIDO2 enrollment still skips discovery.
+- For a supervised retest use direct USB passthrough (`usb-host`) for the specific key.
+  With QEMU 7.2's `u2f-passthru`, the installer listed a compatible key but enrollment
+  stalled before the key blinked. Direct USB worked for enrollment and PIN-and-touch
+  unlock. Detach the device before rebooting to check passphrase fallback.
 - The wrapper runs systemd-cryptsetup with `SYSTEMD_LOG_TARGET=console`, so the message
   reaches its pipe, and it echoes everything to the journal.
 - **The other code path is a trap.** `acquire_fido2_key()` in `src/shared/cryptsetup-fido2.c`,
@@ -611,7 +628,7 @@ The pre-attempt carries **three** nested bounds, and their order matters:
 |---|---|
 | `token-timeout=10s` | systemd's wait-for-token udev monitor — enrolled token, key not plugged in |
 | `timeout=20s` | systemd-cryptsetup's **own** deadline for the presence wait |
-| `TimeoutSec=210` | systemd's backstop for a stall anywhere else; 30 before #1058, raised to cover the wrapper's PIN tries (30 + 2 × (60 + 20) = 190 s) |
+| `TimeoutSec=210` | systemd's backstop for a stall anywhere else; 30 before #1058, raised to cover the wrapper's PIN tries (30 + 10 for discovery + 2 × (60 + 20) = 200 s) |
 
 Without `timeout=`, `arg_timeout` is `USEC_INFINITY`, so systemd-cryptsetup waits for the
 touch forever and `TimeoutSec` **SIGTERMs** it. Reported from hardware: the plymouth
