@@ -2,6 +2,12 @@
 #MISE description="Build a signed UKI + signed systemd-boot via the Containerfile"
 set -euo pipefail
 
+# Resolve and validate the .auth EFI_TIME first, so a bad value fails before
+# anything else runs (#1582). Sets SEAL_EPOCH; see mise/lib/seal-inputs.sh.
+# shellcheck source=mise/lib/seal-inputs.sh
+source "$(dirname "${BASH_SOURCE[0]}")/../lib/seal-inputs.sh"
+resolve_seal_epoch
+
 # Ensure keys are present (pull from Proton Pass if configured)
 if [ ! -f files/boot-keys/db.key ]; then
     mise run pull-keys
@@ -48,6 +54,7 @@ require_key_pairs files/boot-keys
 echo "==> [1/3] Building + squashing sealed rootfs -> localhost/krytis:sealed-base..."
 podman build --squash-all --target sealed -t localhost/krytis:sealed-base \
     --build-arg SEAL_SECURE_BOOT=true \
+    --build-arg SEAL_EPOCH="${SEAL_EPOCH}" \
     --secret id=db_key,src=files/boot-keys/db.key \
     --secret id=db_crt,src=files/boot-keys/db.crt \
     --secret id=kek_key,src=files/boot-keys/KEK.key \

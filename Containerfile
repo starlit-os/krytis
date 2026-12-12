@@ -35,6 +35,7 @@ RUN bootc container lint
 # image for why UKI generation moved to a separate Containerfile entirely.
 FROM base AS sealed
 ARG SEAL_SECURE_BOOT=false
+ARG SEAL_EPOCH=
 
 # Public Microsoft UEFI CA certs (files/microsoft-uefi-certs/, committed) —
 # bundled into db.auth below so third-party EFI binaries keep working.
@@ -64,6 +65,26 @@ COPY files/microsoft-uefi-certs/ /tmp/microsoft-uefi-certs/
 #     the owner, and for PK/KEK/db/dbx the variable name overrides it anyway
 #     (#1242). Owner GUIDs are set by `sbsiglist --owner`.
 #
+# The .auth files are reproducible (#1582): the same commit and keys give
+# byte-identical files. Two inputs used to change on every seal:
+#
+#   EFI_TIME -> `-t` takes SEAL_EPOCH, which `seal-uki` resolves as the larger of
+#     the commit time and files/secure-boot/efi-time-floor (mise/lib/seal-inputs.sh).
+#     Commit time makes the build reproducible. It is also ordered: `main` takes
+#     only GitHub merge commits, so HEAD's committer time is GitHub's clock at
+#     merge and doesn't go backwards. Firmware accepts any correctly signed full
+#     write whose time is later than the stored one, so a replayed older db.auth
+#     or dbx.auth must never carry a later time than a newer one. The floor covers
+#     the transition from the wall-clock times of images published before #1582,
+#     which are later than their commit times. docs/skills/secure-boot.md has the
+#     full argument.
+#
+#   Owner GUID -> files/secure-boot/owner-guid, bind-mounted at /run/owner-guid.
+#     The random GUID changed every PK/KEK/db .auth, and dbx-check,
+#     fetch-microsoft-dbx and parse-efi-auth.py all skip owner GUIDs by default,
+#     so nothing relied on it. dbx.auth signs dbx.esl as it is and keeps
+#     Microsoft's own owner GUIDs.
+#
 # `assert_esl` is the build-time gate for the empty-list failure: one X509 entry
 # is 28 + 16 + len(DER) bytes, so the SignatureSize field at offset 24 is 16 for
 # an empty list and 16 + len(DER) for a real one. It fails the build instead of
@@ -90,8 +111,11 @@ RUN --mount=type=secret,id=db_key --mount=type=secret,id=db_crt \
     --mount=type=secret,id=kek_key --mount=type=secret,id=kek_crt \
     --mount=type=secret,id=pk_key --mount=type=secret,id=pk_crt \
     --mount=type=bind,source=scripts/sbat-check.py,target=/run/sbat-check.py \
+    --mount=type=bind,source=files/secure-boot/owner-guid,target=/run/owner-guid \
     if [ "$SEAL_SECURE_BOOT" = "true" ]; then \
         set -ex && \
+        printf '%s' "$SEAL_EPOCH" | grep -Eq '^[1-9][0-9]*$' || \
+            { echo "FATAL: SEAL_EPOCH='$SEAL_EPOCH' is not a positive epoch; run mise run seal-uki (#1582)" >&2; exit 1; } && \
         [ "$(openssl pkey -in /run/secrets/db_key -pubout)" = "$(openssl x509 -in /run/secrets/db_crt -pubkey -noout)" ] || \
             { echo "FATAL: db_key does not match db_crt" >&2; exit 1; } && \
         openssl x509 -in /run/secrets/db_crt -outform DER -out /tmp/db-check.der && \
@@ -120,7 +144,8 @@ RUN --mount=type=secret,id=db_key --mount=type=secret,id=db_crt \
         python3 /run/sbat-check.py /usr/lib/systemd/boot/efi/systemd-bootx64.efi.signed systemd-boot && \
         mv /usr/lib/systemd/boot/efi/systemd-bootx64.efi.signed \
             /usr/lib/systemd/boot/efi/systemd-bootx64.efi && \
-        GUID=$(cat /proc/sys/kernel/random/uuid) && \
+        GUID=$(cat /run/owner-guid) && \
+        EFI_TS=$(python3 -c 'import sys, time; print(time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime(int(sys.argv[1]))))' "$SEAL_EPOCH") && \
         openssl x509 -in /run/secrets/pk_crt -outform DER -out /tmp/PK.der && \
         openssl x509 -in /run/secrets/kek_crt -outform DER -out /tmp/KEK.der && \
         openssl x509 -in /run/secrets/db_crt -outform DER -out /tmp/db.der && \
@@ -143,14 +168,14 @@ RUN --mount=type=secret,id=db_key --mount=type=secret,id=db_crt \
             cat /tmp/ms-entry.esl >> /tmp/db.esl && \
             rm /tmp/ms-entry.esl ; \
         done && \
-        sign-efi-sig-list -k /run/secrets/pk_key -c /run/secrets/pk_crt \
+        sign-efi-sig-list -t "$EFI_TS" -k /run/secrets/pk_key -c /run/secrets/pk_crt \
             PK /tmp/PK.esl /usr/lib/bootc/install/secureboot-keys/auto/PK.auth && \
-        sign-efi-sig-list -k /run/secrets/pk_key -c /run/secrets/pk_crt \
+        sign-efi-sig-list -t "$EFI_TS" -k /run/secrets/pk_key -c /run/secrets/pk_crt \
             KEK /tmp/KEK.esl /usr/lib/bootc/install/secureboot-keys/auto/KEK.auth && \
-        sign-efi-sig-list -k /run/secrets/kek_key -c /run/secrets/kek_crt \
+        sign-efi-sig-list -t "$EFI_TS" -k /run/secrets/kek_key -c /run/secrets/kek_crt \
             db /tmp/db.esl /usr/lib/bootc/install/secureboot-keys/auto/db.auth && \
         assert_esl /tmp/microsoft-uefi-certs/dbx.esl && \
-        sign-efi-sig-list -k /run/secrets/kek_key -c /run/secrets/kek_crt \
+        sign-efi-sig-list -t "$EFI_TS" -k /run/secrets/kek_key -c /run/secrets/kek_crt \
             dbx /tmp/microsoft-uefi-certs/dbx.esl \
             /usr/lib/bootc/install/secureboot-keys/auto/dbx.auth && \
         rm -f /tmp/PK.der /tmp/KEK.der /tmp/db.der /tmp/PK.esl /tmp/KEK.esl /tmp/db.esl \

@@ -11,7 +11,9 @@ The cheap tell is arithmetic: one X509 entry occupies 28 (EFI_SIGNATURE_LIST
 header) + 16 (owner GUID) + len(DER) bytes, so a list at 44 bytes is empty by
 construction and SignatureSize is 16 rather than 16 + len(DER).
 
-Usage: parse-efi-auth.py <file.auth> [...]
+Usage: parse-efi-auth.py [--owners] <file.auth> [...]
+
+--owners also prints one line per signature entry: `owner <guid> type <x509|sha256>`.
 """
 
 import pathlib
@@ -36,7 +38,7 @@ def subject(der: bytes) -> str:
     return out.removeprefix("subject=").strip()
 
 
-def check(path: str) -> bool:
+def check(path: str, owners: bool = False) -> bool:
     data = pathlib.Path(path).read_bytes()
     if len(data) < 16 + 24:
         print(f"{path}: FAIL — too short to be an EFI_VARIABLE_AUTHENTICATION_2 ({len(data)} bytes)")
@@ -66,6 +68,12 @@ def check(path: str) -> bool:
 
         entries = (list_size - 28 - header_size) // sig_size if sig_size else 0
         base = pos + 28 + header_size
+
+        if owners:
+            kind = {X509_GUID: "x509", SHA256_GUID: "sha256"}.get(list_type, str(list_type))
+            for i in range(entries):
+                owner = uuid.UUID(bytes_le=payload[base + i * sig_size:base + i * sig_size + 16])
+                print(f"  owner {owner} type {kind}")
 
         if list_type == SHA256_GUID:
             # dbx is mostly SHA-256 image hashes, not certificates. A revocation
@@ -133,9 +141,12 @@ def main(argv: list[str]) -> int:
         if len(argv) != 2:
             sys.exit(f"usage: {sys.argv[0]} --count-esl <file.esl>")
         return count_esl(argv[1])
+    owners = argv[:1] == ["--owners"]
+    if owners:
+        argv = argv[1:]
     if not argv:
-        sys.exit(f"usage: {sys.argv[0]} [--count-esl] <file.auth> [...]")
-    failures = [p for p in argv if not check(p)]
+        sys.exit(f"usage: {sys.argv[0]} [--count-esl | --owners] <file.auth> [...]")
+    failures = [p for p in argv if not check(p, owners)]
     if failures:
         print(f"\nFAIL: {len(failures)} of {len(argv)} file(s) would enrol nothing: "
               f"{', '.join(failures)}", file=sys.stderr)

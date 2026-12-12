@@ -174,10 +174,12 @@ different tools than the build is not a test of the build:
 podman run --rm -i \
     -v "$(pwd)/files/boot-keys:/keys:ro" \
     -v "$(pwd)/files/microsoft-uefi-certs:/ms-certs:ro" \
+    -v "$(pwd)/files/secure-boot/owner-guid:/run/owner-guid:ro" \
     localhost/krytis:latest bash -s <<'SCRIPT'
 set -ex
 mkdir -p /work/auto && cd /work
-GUID=$(cat /proc/sys/kernel/random/uuid)
+GUID=$(cat /run/owner-guid)
+EFI_TS=$(python3 -c 'import sys, time; print(time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime(int(sys.argv[1]))))' "${SEAL_EPOCH:-1767225600}")
 openssl x509 -in /keys/PK.crt -outform DER -out PK.der
 openssl x509 -in /keys/KEK.crt -outform DER -out KEK.der
 openssl x509 -in /keys/db.crt -outform DER -out db.der
@@ -187,14 +189,20 @@ sbsiglist --owner "$GUID" --type x509 --output db.esl db.der
 for ms in /ms-certs/*.der; do
     sbsiglist --owner "$GUID" --type x509 --output ms.esl "$ms" && cat ms.esl >> db.esl && rm ms.esl
 done
-sign-efi-sig-list -k /keys/PK.key -c /keys/PK.crt PK PK.esl auto/PK.auth
-sign-efi-sig-list -k /keys/PK.key -c /keys/PK.crt KEK KEK.esl auto/KEK.auth
-sign-efi-sig-list -k /keys/KEK.key -c /keys/KEK.crt db db.esl auto/db.auth
+sign-efi-sig-list -t "$EFI_TS" -k /keys/PK.key -c /keys/PK.crt PK PK.esl auto/PK.auth
+sign-efi-sig-list -t "$EFI_TS" -k /keys/PK.key -c /keys/PK.crt KEK KEK.esl auto/KEK.auth
+sign-efi-sig-list -t "$EFI_TS" -k /keys/KEK.key -c /keys/KEK.crt db db.esl auto/db.auth
 SCRIPT
 ```
 
+The owner GUID is the fixed one in `files/secure-boot/owner-guid`, and `-t` pins the
+`EFI_TIME` to `SEAL_EPOCH` (#1582): a random GUID or the wall clock would change every `.auth`
+on each seal. `seal-uki` resolves `SEAL_EPOCH` as `max(committer time of HEAD,
+files/secure-boot/efi-time-floor)` through `mise/lib/seal-inputs.sh`; set it yourself only to
+test (CI refuses an override). The recipe above takes it from the environment.
+
 Sanity-check the result from the host with `scripts/parse-efi-auth.py auto/db.auth`, which walks
-the file and reports every entry's certificate subject, exiting non-zero on an empty list. Do
+the file and reports every entry's certificate subject (add `--owners` for each entry's owner GUID), exiting non-zero on an empty list. Do
 **not** reach for `sig-list-to-certs`: it was never reliable here (see the correction below) and
 `core/efitools.bst` does not ship it.
 
