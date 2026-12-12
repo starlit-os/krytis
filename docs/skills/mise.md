@@ -1919,6 +1919,15 @@ CI cannot do a browser login, so it authenticates with a Proton Pass personal ac
 
    `mise run assert-vault-access` now checks this immediately after login, so the failure names its own remedy instead of surfacing as a vault-not-found deep inside `pull-keys`.
 
+   A grant that already exists fails with `Could not perform operation. Reason: NotAllowed`,
+   which says nothing about the cause (2026-12-12, on `Krytis-CI`, which already had Viewer
+   access to `Krytis`). Check with `pass-cli personal-access-token access list-access
+   --personal-access-token-name <token-name>` before suspecting permissions. A token's value
+   is shown only once, at `create`. If nobody kept it, create a new token under a new name
+   rather than re-granting the old one. Since #2053 the value goes into the `publish`
+   environment's secret (`gh secret set PROTON_PASS_PAT --env publish`), not a repository
+   secret.
+
 2. **Pin the version, and check subcommands against the pinned asset.** `pass-cli test` existed in 2.2.3 and was gone by 2.2.4; a CI step calling it died while the same command worked locally. See the PATH-shadowing entry at the end of this file.
 
 ### On a dev host: the local key dies at reboot unless you ask for D-Bus

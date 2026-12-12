@@ -72,17 +72,30 @@ got "https://github.com/starlit-os/krytis/.github/workflows/publish.yml@refs/hea
 ```
 
 i.e. the published `:latest` had been signed from a feature branch. `publish.yml` now
-refuses to publish from a non-`main` ref unless `allow_branch_publish=true` is passed
-explicitly, and that gate runs **before** the build. Verification can't catch a
-branch publish by itself: the job pins `SIGNER_IDENTITY` to the run's own ref, so a
-branch run signs, verifies and promotes `:latest` under the branch identity.
+refuses to publish from any ref but `refs/heads/main` (the full ref, so a tag named `main`
+doesn't pass), and only when the run's commit is still `main`'s tip, so a re-run of an
+older run can't publish. That gate is the workflow's first job (`gate`). It runs
+before any checkout or repository code, with only `contents: read`, and `check` and `publish`
+both need it. There is
+no opt-in: the `allow_branch_publish` input was removed in December 2026. The job's
+`SIGNER_IDENTITY` is pinned to `@refs/heads/main` as well, so a run that somehow got past
+the gate couldn't verify its own signatures under a branch identity.
 
-**Consequence of an opt-in branch publish:** the resulting `:latest` is signed with a
-non-`main` identity and will **not** satisfy the command above. Re-publish from `main`
-afterwards. `mise run push --version-only` pushes without touching `:latest`, but the
-workflow always runs `mise run promote` after it, so a branch publish still moves
-`:latest`. Skipping promotion on non-`main` refs would be the fix if branch publishes
-become routine.
+**Why only `main` publishes.** Three reasons:
+
+- A branch publish moves `:latest` (the workflow always runs `mise run promote`) under an
+  identity the command above rejects.
+- A sealed publish puts the six UEFI private keys in the job, and branch code must not run
+  next to them.
+- The sealed `.auth` files' `EFI_TIME` comes from the commit time of `HEAD` (#1582). On
+  `main`, `HEAD` is always a GitHub-created merge commit, whose time never goes backwards.
+  Because only the current tip may publish and the `krytis-publish` concurrency group
+  serializes runs, published times don't go backwards. That keeps an older KEK-signed
+  `db.auth`/`dbx.auth` from being replayed over a newer enrollment. A branch's `HEAD`, or a
+  re-run of an old commit, has no such guarantee.
+
+**Testing a change to `publish.yml`:** merge it, then dispatch the workflow from `main`
+(or wait for the weekday 03:30 schedule). Keep risky changes small and revertible.
 
 The static-key signature verifies against the committed public key. `--new-bundle-format=false` is required, not optional (§ Static-key signature (#418)):
 
@@ -131,7 +144,7 @@ identity and what puts the image in Rekor.
 
 **Custody.** The private key is the body of a Proton Pass *note*, `Krytis/Cosign Signing
 Key`, read as `COSIGN_PRIVATE_KEY` through `fnox.toml`. The public half is `cosign.pub` in
-the repo root. CI reaches the vault through the one `PROTON_PASS_PAT` secret, the same path
+the repo root. CI reaches the vault through the one `PROTON_PASS_PAT` secret (an environment secret of `publish`, which deploys only from `main`; `gh secret list --env publish`), the same path
 as the UEFI keys, which is why `publish.yml`'s `Authenticate to Proton Pass` step runs on
 every publish, not only sealed ones. `mise run sign` holds the key in a shell variable and
 hands it to `cosign` through a per-command `env://COSIGN_PRIVATE_KEY`, so it never touches

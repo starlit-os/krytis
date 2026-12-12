@@ -29,10 +29,6 @@ on:
         description: 'Report vulnerabilities without blocking the run (default: block on Critical)'
         type: boolean
         default: false
-      allow_branch_publish:
-        description: 'Permit publishing from a ref other than main (CI testing). The resulting :latest will NOT satisfy the strict main-pinned verification policy — re-publish from main afterwards.'
-        type: boolean
-        default: false
       publish_sealed:
         description: 'Also build and publish the sealed (signed UKI) image to :sealed. Needs the PROTON_PASS_PAT secret; runs after the unsigned image is published and verified.'
         type: boolean
@@ -68,12 +64,58 @@ env:
   # The other inputs are safe when null and deliberately left alone:
   # report_only falsy means the severity gate blocks (the strict default),
   # force_publish falsy means the check below decides, allow_cold_cache falsy means the cold-cache gate
-  # enforces, and allow_branch_publish falsy is fine because a
-  # scheduled run always carries the default branch, which the ref gate
-  # accepts.
+  # enforces. A scheduled run always carries the default branch, which the
+  # ref gate accepts.
   PUBLISH_SEALED: ${{ github.event_name == 'schedule' || inputs.publish_sealed }}
 
 jobs:
+  gate:
+    name: Gate on ref (only the tip of main may publish)
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - name: Refuse anything but the tip of main
+        # Its own job, FIRST: no checkout and no repository code runs before it,
+        # and it holds only contents: read. A branch run would otherwise push,
+        # sign and promote :latest under a non-main identity.
+        #
+        # There is no branch escape hatch. allow_branch_publish was removed in
+        # December 2026: a sealed publish holds the UEFI keys and must stay on
+        # main. The full ref is compared, not ref_name, so a tag called `main`
+        # can't pass. Both values come in through env, so an odd ref name is
+        # data, not shell.
+        #
+        # The run's commit must also be main's current tip. A re-run of an
+        # older run re-uses its old commit and would publish older content
+        # after newer. #1582's .auth EFI_TIME is the commit time of HEAD, and
+        # an older signed db.auth/dbx.auth with a later time can be replayed
+        # over a newer enrollment, so a published time must never go backwards.
+        # The concurrency group above serializes runs, so a run that starts at
+        # the tip publishes before any later one. Test a change to this
+        # workflow by dispatching it from main after merge
+        # (docs/skills/signing.md § Verifying a Signature).
+        env:
+          RUN_REF: ${{ github.ref }}
+          RUN_SHA: ${{ github.sha }}
+          REPO: ${{ github.repository }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [[ "${RUN_REF}" != "refs/heads/main" ]]; then
+            echo "::error::Refusing to publish from '${RUN_REF}'. Only refs/heads/main may publish."
+            echo "  Nothing has been built or pushed."
+            exit 1
+          fi
+          TIP=$(gh api "repos/${REPO}/git/ref/heads/main" --jq .object.sha)
+          if [[ -z "${TIP}" || "${TIP}" != "${RUN_SHA}" ]]; then
+            echo "::error::Refusing to publish ${RUN_SHA}: main is now at ${TIP:-<unknown>}."
+            echo "  A re-run of an older run would publish older content after newer (#1582)."
+            echo "  Nothing has been built or pushed. Dispatch a new run from main instead."
+            exit 1
+          fi
+          echo "::notice::Publishing main at ${RUN_SHA} — signatures will satisfy the strict verification policy"
+
   check:
     # Skip the publish when there is nothing new to publish. The image
     # version names the last commit that changed the image (mise/tasks/
@@ -87,8 +129,12 @@ jobs:
     # force_publish skips the check, so its output is empty and the publish
     # job runs. So does a failed check job: see the publish job's `if`.
     name: Check for an unpublished version
+    needs: gate
     runs-on: ubuntu-26.04
     timeout-minutes: 10
+    # publish-check reads ghcr anonymously; it needs nothing else.
+    permissions:
+      contents: read
     outputs:
       publish: ${{ steps.check.outputs.publish }}
     steps:
@@ -113,12 +159,20 @@ jobs:
         run: ./mise/tasks/publish-check
 
   publish:
-    needs: check
+    needs: [gate, check]
+    # PROTON_PASS_PAT, the token that reaches the cosign key and the six UEFI
+    # keys, is a secret of the `publish` environment, not of the repository.
+    # The environment deploys only from main (a branch policy in the repo
+    # settings), and only a workflow that names it can read the secret. A
+    # re-run of a run from before this change uses its old workflow file,
+    # which doesn't name the environment, so it can't reach the keys.
+    environment: publish
     # Runs unless the check positively said there is nothing to publish.
     # `!cancelled()` instead of the default `success()` so a failed check job
     # (empty output) still publishes: a broken check costs a redundant
-    # publish, never a missed one.
-    if: ${{ !cancelled() && needs.check.outputs.publish != 'false' }}
+    # publish, never a missed one. A failed or skipped gate is different: it
+    # must stop the publish, so its result is checked explicitly.
+    if: ${{ !cancelled() && needs.gate.result == 'success' && needs.check.outputs.publish != 'false' }}
     # Blacksmith only. Every sealed image this project has published was built
     # there, and those artifacts are hardware-validated. A force_self_hosted
     # input used to route this job to any runner with GitHub's default labels;
@@ -139,36 +193,11 @@ jobs:
       # THIS repo at THIS ref. The older `@refs/heads/.*` accepted a signature
       # from any branch, so a check proved "some branch of this repo signed it"
       # rather than naming one — the run that validated #421 was itself a
-      # branch publish, which is how that was noticed. github.ref_name is `main`
-      # on the normal path; an opt-in branch publish pins to that branch. The
-      # "only main may publish" policy is the ref gate's job, not this one.
-      SIGNER_IDENTITY: '^https://github\.com/${{ github.repository }}/\.github/workflows/publish\.yml@refs/heads/${{ github.ref_name }}$'
+      # branch publish, which is how that was noticed. Pinned to main, the only
+      # ref the gate below lets through: if the gate is ever bypassed, signing
+      # still can't verify under a branch identity.
+      SIGNER_IDENTITY: '^https://github\.com/${{ github.repository }}/\.github/workflows/publish\.yml@refs/heads/main$'
     steps:
-      - name: Gate on ref (only main may publish)
-        # FIRST, before build or push. A branch run would push, sign and then
-        # promote :latest under a non-main identity: verification pins
-        # SIGNER_IDENTITY to the run's own ref, so it cannot catch this. Refusing
-        # here means a wrong-ref dispatch costs nothing and the error names the
-        # actual cause.
-        #
-        # allow_branch_publish exists because testing changes to this workflow
-        # requires dispatching it from a branch (that is how #421 itself was
-        # validated). It is opt-in and loud rather than the default.
-        run: |
-          if [[ "${{ github.ref_name }}" == "main" ]]; then
-            echo "::notice::Publishing from main — signatures will satisfy the strict verification policy"
-            exit 0
-          fi
-          if [[ "${{ inputs.allow_branch_publish }}" != "true" ]]; then
-            echo "::error::Refusing to publish from '${{ github.ref_name }}'. Only main may publish."
-            echo "  Nothing has been built or pushed."
-            echo "  To publish from a branch anyway (CI testing), re-dispatch with allow_branch_publish=true."
-            exit 1
-          fi
-          echo "::warning::Publishing from '${{ github.ref_name }}', not main. \
-          The resulting ghcr.io/starlit-os/krytis:latest will be signed with a \
-          non-main identity and will NOT verify against the strict policy in \
-          docs/skills/signing.md. Re-publish from main afterwards."
 
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
