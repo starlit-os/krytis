@@ -611,6 +611,8 @@ For the single-session password panel (#2033), `panelPadding` already covers bot
 Keep it zero when the session row is hidden. Measure with an AccountsService profile
 picture and no status message. The fallback glyph has whitespace inside its 64 px box,
 and a missing greetd socket adds an error row below the password entry.
+At scale 1, compare the [original 24 and 16 px gaps](images/greeter-before.png)
+with the [matching 16 px gaps](images/greeter-after.png).
 
 ## noctalia (shell) build dependencies
 
