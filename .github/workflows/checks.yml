@@ -93,7 +93,9 @@ jobs:
         run: mise run update-path-check
 
       - name: Check license harvesting
-        run: mise run license-harvest-check
+        run: |
+          mise run license-harvest-test
+          mise run license-harvest-check
 
       - name: Check image inventory
         # Every krytis element reachable from oci/krytis/image.bst (and every junction

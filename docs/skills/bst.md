@@ -282,7 +282,9 @@ Run `mise run license-harvest-check` to reproduce the Static gates check.
 It parses YAML so a comment naming `%{install-extra}` cannot mask a missing
 command (#1976). A plain list or `(=):` replaces the SDK default, while
 `(>):` and `(<):` preserve it. Manual elements with external sources need
-the command explicitly unless listed as build-only in the task.
+the command explicitly unless listed as build-only in the task. Keep the
+default safe even when sources are conditional. The check inspects each
+`(?)` replacement independently of the host architecture.
 
 The check verifies the command, not the payload. The SDK scans the source
 tree, so extract packages before harvesting. A standalone binary supplies

@@ -1,0 +1,47 @@
+#!/usr/bin/env python3
+#MISE description="Test license harvest checks against conditional element fixtures"
+import runpy
+import unittest
+from pathlib import Path
+
+import yaml
+
+missing_harvest = runpy.run_path(str(Path(__file__).with_name("license-harvest-check")))["missing_harvest"]
+
+
+class HarvestTest(unittest.TestCase):
+    def test_conditional_replacement(self):
+        element = yaml.safe_load("""
+kind: meson
+(?):
+- arch == "aarch64":
+    config:
+      install-commands: [make install]  # %{install-extra}
+""")
+        self.assertTrue(missing_harvest("example.bst", element))
+
+    def test_conditional_source_and_config(self):
+        element = yaml.safe_load("""
+kind: manual
+(?):
+- arch == "x86_64":
+    sources:
+      (>):
+      - kind: remote
+config:
+  install-commands: ["%{install-extra}"]
+  (?):
+  - arch == "x86_64":
+      install-commands:
+        (=): [make install]
+""")
+        self.assertTrue(missing_harvest("example.bst", element))
+        override = element["config"]["(?)"][0]['arch == "x86_64"']
+        override["install-commands"] = {"(>)": ["make install"]}
+        self.assertFalse(missing_harvest("example.bst", element))
+        del element["config"]["install-commands"]
+        self.assertTrue(missing_harvest("example.bst", element))
+
+
+if __name__ == "__main__":
+    unittest.main()
