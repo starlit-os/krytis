@@ -144,7 +144,7 @@ identity and what puts the image in Rekor.
 
 **Custody.** The private key is the body of a Proton Pass *note*, `Krytis/Cosign Signing
 Key`, read as `COSIGN_PRIVATE_KEY` through `fnox.toml`. The public half is `cosign.pub` in
-the repo root. CI reaches the vault through the one `PROTON_PASS_PAT` secret, the same path
+the repo root. CI reaches the vault through the one `PROTON_PASS_PAT` secret (an environment secret of `publish`, which deploys only from `main`; `gh secret list --env publish`), the same path
 as the UEFI keys, which is why `publish.yml`'s `Authenticate to Proton Pass` step runs on
 every publish, not only sealed ones. `mise run sign` holds the key in a shell variable and
 hands it to `cosign` through a per-command `env://COSIGN_PRIVATE_KEY`, so it never touches

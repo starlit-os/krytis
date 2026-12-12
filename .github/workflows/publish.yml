@@ -160,6 +160,13 @@ jobs:
 
   publish:
     needs: [gate, check]
+    # PROTON_PASS_PAT, the token that reaches the cosign key and the six UEFI
+    # keys, is a secret of the `publish` environment, not of the repository.
+    # The environment deploys only from main (a branch policy in the repo
+    # settings), and only a workflow that names it can read the secret. A
+    # re-run of a run from before this change uses its old workflow file,
+    # which doesn't name the environment, so it can't reach the keys.
+    environment: publish
     # Runs unless the check positively said there is nothing to publish.
     # `!cancelled()` instead of the default `success()` so a failed check job
     # (empty output) still publishes: a broken check costs a redundant
