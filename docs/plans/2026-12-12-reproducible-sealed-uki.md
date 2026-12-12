@@ -28,8 +28,9 @@
   - `org.starlit-os.krytis.seal-source`: the image ID of the `localhost/krytis:latest` that was sealed.
   - `org.starlit-os.krytis.efi-time`: the `SEAL_EPOCH` used for the `.auth` files.
   - `org.starlit-os.krytis.seal-revision`: `git rev-parse HEAD`, or `unknown` when sealing from a source archive. Published images carry no revision label today (`skopeo inspect --config` on `ghcr.io/starlit-os/krytis:sealed`, 2026-12-12), so this one is new.
+  - `org.starlit-os.krytis.auth-sha256`: `sha256sum` of `PK.auth`, `KEK.auth`, `db.auth` and `dbx.auth` concatenated in that order. Phase 2 sets it, from the files in `:sealed-base`.
 
-  All three are set on both `seal-uki` phases. `chunkify` carries them over, because it passes the source config through (`CHUNKAH_CONFIG_STR`) and drops only the `ostree.*` labels.
+  The first three are set on both `seal-uki` phases; `auth-sha256` is set on phase 2 only. `chunkify` carries them over, because it passes the source config through (`CHUNKAH_CONFIG_STR`) and drops only the `ostree.*` labels.
 - **`sign-efi-sig-list -t`** takes `"YYYY-MM-DD HH:MM:SS"` in UTC, the format `mise/tasks/dbx-append` already uses and checks byte for byte. Convert the epoch with `python3` `time.gmtime`, not uutils `date`.
 - **Containerfile rule:** no `#` comments inside a `RUN`.
 - **Heavy jobs:**
@@ -102,7 +103,7 @@
 - Consumes: the `SEAL_EPOCH` value resolved in Task 1.
 - Produces:
   - `seal-uki --no-cache`
-  - Labels `org.starlit-os.krytis.seal-source=<podman image inspect --format '{{.Id}}' localhost/krytis:latest>` and `org.starlit-os.krytis.efi-time=<SEAL_EPOCH>` and `org.starlit-os.krytis.seal-revision=<sha|unknown>` on `:sealed-base` and `:sealed`.
+  - Labels `org.starlit-os.krytis.seal-source=<podman image inspect --format '{{.Id}}' localhost/krytis:latest>` and `org.starlit-os.krytis.efi-time=<SEAL_EPOCH>` and `org.starlit-os.krytis.seal-revision=<sha|unknown>` on `:sealed-base` and `:sealed`, plus `org.starlit-os.krytis.auth-sha256=<hex>` on `:sealed`.
   - `ensure-sealed-image.sh` rule: `:sealed` is fresh when its `seal-source` label equals the current `:latest` image ID. A missing label or a mismatch triggers a re-seal.
 
 - [ ] **Step 1: Write the freshness checks first.** Add `mise/tasks/ensure-sealed-image-test`, a light static task with no seal, using throwaway images built `FROM scratch` with labels and a stub `seal-uki` on `PATH`. Cases:
@@ -114,12 +115,12 @@
 
   Run it and confirm (a) and (e) fail against the current script.
 - [ ] **Step 2: Implement.**
-  - **`seal-uki`:** read the `:latest` ID before phase 1. On both builds, add `--timestamp 1321009871` and the three `--label`s. Parse `--no-cache` and pass it to both builds. Comment why this timestamp (every file from BuildStream already has it) and why not `--rewrite-timestamp` (podman 4.9.3).
+  - **`seal-uki`:** read the `:latest` ID before phase 1. On both builds, add `--timestamp 1321009871` and the three `--label`s. After phase 1, hash the four `.auth` files out of `:sealed-base` and add `auth-sha256` to phase 2. Parse `--no-cache` and pass it to both builds. Comment why this timestamp (every file from BuildStream already has it) and why not `--rewrite-timestamp` (podman 4.9.3).
   - **`ensure-sealed-image.sh`:** replace the `created_epoch` comparison with the label rule. Keep the explicit-ref path and the UKI-presence guard as they are.
   - **`publish.yml`:** update the step comment to say `push --sealed` skips re-sealing because the label matches, and that `chunkify` carries the label over.
 - [ ] **Step 3: Verify.**
   - `mise run ensure-sealed-image-test` → all five cases pass.
-  - Under the lock: seal, then `mise run chunkify --tag localhost/krytis:sealed`, then confirm with `podman inspect` that all three labels survive.
+  - Under the lock: seal, then `mise run chunkify --tag localhost/krytis:sealed`, then confirm with `podman inspect` that all four labels survive.
   - Run `./scripts/ensure-sealed-image.sh` and confirm it does **not** re-seal and the image ID is unchanged.
   - `verify-composefs-digest --image localhost/krytis:sealed` passes before and after `chunkify`.
 - [ ] **Step 4: Wire `ensure-sealed-image-test` into Static gates** (`checks.yml`, next to `tracking-scripts-test`). Commit with the `secure-boot.md` and `mise.md` edits: `fix(seal-uki): rewrite timestamps and track sealed freshness by label`
@@ -131,17 +132,17 @@
 - Modify: `.github/workflows/publish.yml` (a step after "Build sealed image" and before "Push sealed version tag")
 
 **Interfaces:**
-- Consumes: the `org.starlit-os.krytis.efi-time` and `seal-revision` labels from Task 2.
+- Consumes: the `org.starlit-os.krytis.efi-time`, `seal-revision` and `auth-sha256` labels from Task 2.
 - Produces: `mise run efi-time-order-check --image <local> --published <ref>`, which exits 0 or 1.
 
 **Policy:**
 - Pass when the new `efi-time` is **greater** than the `efi-time` of the published `ghcr.io/starlit-os/krytis:sealed`.
-- Also pass when the two are **equal and the source commit is the same**. That's a reproducible rebuild, read from both images' `seal-revision` labels (`unknown` never counts as the same commit).
+- Also pass when the two are **equal, the `seal-revision` labels match, and the `auth-sha256` labels match**. That's a reproducible rebuild: the same commit and byte-identical authenticated updates. `unknown` never counts as a matching revision. The same commit sealed with rotated keys gives a different `auth-sha256`, so it fails.
 - Pass, with a warning that names Review Focus 5, when the published image has no `efi-time` label (published before this change).
 - Fail in every other case, printing both times and both revisions.
 - **Recovery** from a failure is a new merge to `main`, which gets a fresh committer time. Document that in the task header and in `secure-boot.md`.
 
-- [ ] **Step 1: Write the check's own test first.** Add a `--self-test` mode with label-only `FROM scratch` images covering newer, equal + same revision, equal + different revision, older, and published without the label. Run it and see it fail.
+- [ ] **Step 1: Write the check's own test first.** Add a `--self-test` mode with label-only `FROM scratch` images covering newer; equal + same revision + same `auth-sha256`; equal + same revision + different `auth-sha256` (rotated keys); equal + different revision; older; and published without the labels. Run it and see it fail.
 - [ ] **Step 2: Implement the task.** Read the published labels with `skopeo inspect --config docker://…`, and the local ones with `podman inspect`.
 - [ ] **Step 3: Verify.**
   - `mise run efi-time-order-check --self-test` → all cases pass.
@@ -159,6 +160,7 @@
 
 - [ ] **Step 1: Write the task.** `#MISE description="Seal twice with no cache and assert byte-identical signed outputs (#1582)"`.
   - Re-exec under `heavy-lock` if `KRYTIS_HEAVY_LOCK_HELD` isn't set, so both seals and every comparison run under one lock.
+  - `seal-uki` always writes `localhost/krytis:sealed-base` and `:sealed`. Before the first seal, record the image ID each tag points at (or that it doesn't exist). An `EXIT` trap puts each tag back on its recorded ID, or removes the tag if there was none, whether the test passes, fails or is interrupted. The task header says so. While the test runs, nothing else can use those tags, because the lock is held. The two runs' images stay in storage, untagged, until `podman image prune`.
   - For each run, `a` then `b`:
     - Run `seal-uki --no-cache`.
     - Capture `ID_<run>_SEALED` and `ID_<run>_BASE` (`podman image inspect --format '{{.Id}}'`) right away. Fail if either is empty.
@@ -170,9 +172,9 @@
   - Fail if any of the seven is missing or empty, or if any extraction or dump command fails.
   - Compare each pair with `sha256sum`. On a mismatch, print the names that differ and `diff a/base.dump b/base.dump | head -40`, keep `$WORK` and print its path, then exit 1.
   - On success, print `==> seal-repro-test: PASS (7 outputs identical)` and remove `$WORK`.
-- [ ] **Step 2: See it fail without Task 2.** Check out Task 1's commit on its own, run the task, and expect a FAIL on `krytis.efi` and `base.dump`, with a dump diff showing mtimes only.
+- [ ] **Step 2: See it fail without the timestamp rewrite.** At the tip, delete the two `--timestamp 1321009871` arguments from `mise/tasks/seal-uki` in the working tree only. Run the task and expect a FAIL on `krytis.efi` and `base.dump`, with a dump diff showing mtimes only. Restore the file with `git checkout -- mise/tasks/seal-uki`; `git status` must show it clean.
 - [ ] **Step 3: See it pass at the tip.** `mise run seal-repro-test` → `PASS (7 outputs identical)`.
-- [ ] **Step 4: Record what `--timestamp` changed.** Diff `base.dump` before Task 2 against the one after it. Note in `secure-boot.md` whether inherited BuildStream files changed: they shouldn't, because they already carry `1321009871`. Note any path that did.
+- [ ] **Step 4: Record what `--timestamp` changed.** Diff `base.dump` from Step 2's failing run against the one from Step 3. Note in `secure-boot.md` whether inherited BuildStream files changed: they shouldn't, because they already carry `1321009871`. Note any path that did.
 - [ ] **Step 5: Commit** with the doc entry: `test(seal-uki): add seal-repro-test`
 
 ### Task 5: Docs and the open issue bodies
