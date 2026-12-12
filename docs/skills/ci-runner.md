@@ -2557,6 +2557,46 @@ Before asserting that a toolchain version is required, check what version built 
 artifacts you have already validated. The engine-sensitivity of the squash is real; the
 fix is to **verify the baked digest** rather than to guess at version numbers.
 
+### Checking seal reproducibility in CI: `repro_test` (#1582)
+
+`seal-repro-test` passing on a workstation says nothing about the engine that seals the
+published `:sealed`. To run it on the publish runner, dispatch from `main`:
+
+```bash
+gh workflow run publish.yml --ref main -f repro_test=true
+```
+
+The run publishes nothing. `publish.yml`'s `publish` job carries `!inputs.repro_test` in its
+job-level `if:`, so it is skipped whole, and a separate `repro` job runs instead: the same
+runner, `publish` environment and setup steps, the toolchain and warm-cache gates, `mise run
+build --pull`, then Proton Pass login, `mise run pull-keys`, `mise run seal-repro-test` and the
+`always()` key wipe. It has no vulnerability scan, rechunk, push, sign, attach or promote
+step, and its `permissions:` grant no `packages: write`. Look for `PASS (7 outputs
+identical)` in the "Seal twice and compare" step and the podman version in "Record runner
+size".
+
+Why a job rather than a guard on each publish step: the `publish` job has ten steps that
+push, sign, attach or promote, and a step added there later without its own guard would
+run in repro mode. A job-level skip fails closed. The cost is repeating the setup and build
+steps in `repro`, so a change to those in `publish` belongs in `repro` too.
+
+- `repro` needs `gate` only, not `check`: it runs even when the version is already
+  published, which is the usual case for a reproducibility check. `check` still runs and
+  its answer is ignored.
+- `allow_cold_cache` still applies; `report_only`, `force_publish` and `publish_sealed` are
+  ignored.
+- `inputs.repro_test` is null on `schedule`, so the cron run never takes this path
+  (§ Adding `schedule:` to a dispatch-only workflow silently disables every `if: inputs.*` step).
+- The run still concludes success, so `verify-sealed.yml` fires. Its `published` job sees
+  the `publish` job `skipped` and skips the enrollment test, as for an already-live version.
+- `seal-repro-test` takes the heavy lock itself (`/var/tmp/krytis-heavy.lock`, created
+  world-writable when missing). Nothing else on the ephemeral runner holds it, and without a
+  user systemd manager `heavy-lock` tracks the job by its process tree
+  (`scripts/heavy-lock-lib.sh`).
+- A repro run shares the `krytis-publish` concurrency group, so it queues behind a publish
+  and, with no `queue: max`, can displace a pending one (§ `concurrency:` without `queue: max`
+  silently drops queued runs, not just cancels in-progress ones).
+
 ## `max-jobs` should only be set high when remote-execution is on
 
 *Source: zirconium-hawaii `aceeb13` — `fix: set max-jobs to 12 only when remote-execution is on`*
