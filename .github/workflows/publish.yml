@@ -52,7 +52,7 @@ permissions:
   id-token: write
 
 concurrency:
-  group: krytis-publish
+  group: krytis-publish${{ inputs.repro_test && '-repro' || '' }}
   cancel-in-progress: false
 
 env:
@@ -512,7 +512,8 @@ jobs:
         # the input's /usr/lib/clock-epoch, which also sets `Created` to that
         # fixed epoch. --timestamp rewrites every file's mtime and the image's
         # created and history times, so the time the seal ran (the Microsoft
-        # certificate downloads, the .auth files, the signed systemd-boot, the
+        # certificates, copied from the checkout so their mtime was the checkout
+        # time, the .auth files, the signed systemd-boot, the
         # /tmp and /var directories) no longer reaches the composefs digest the
         # UKI bakes. That removes the one variable #1582 measured; it isn't
         # proof that two seals match. `mise run seal-repro-test` checks that,

@@ -2593,9 +2593,11 @@ steps in `repro`, so a change to those in `publish` belongs in `repro` too.
   world-writable when missing). Nothing else on the ephemeral runner holds it, and without a
   user systemd manager `heavy-lock` tracks the job by its process tree
   (`scripts/heavy-lock-lib.sh`).
-- A repro run shares the `krytis-publish` concurrency group, so it queues behind a publish
-  and, with no `queue: max`, can displace a pending one (§ `concurrency:` without `queue: max`
-  silently drops queued runs, not just cancels in-progress ones).
+- A repro run uses its own concurrency group, `krytis-publish-repro`
+  (`krytis-publish${{ inputs.repro_test && '-repro' || '' }}`), so it neither queues behind
+  a publish nor displaces a pending one (§ `concurrency:` without `queue: max` silently
+  drops queued runs, not just cancels in-progress ones). Two repro runs still share their
+  group. The heavy lock is per runner, and each job gets its own ephemeral runner.
 
 ## `max-jobs` should only be set high when remote-execution is on
 

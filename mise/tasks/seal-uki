@@ -174,6 +174,10 @@ fi
 # clock to the newest of its built-in epoch and this file's mtime.
 CLOCK=$(podman run --rm --network none --entrypoint /bin/sh "${SEALED_ID}" \
     -c 'printf "%s %s\n" "$(cat /usr/lib/clock-epoch)" "$(stat -c %Y /usr/lib/clock-epoch)"')
+if [[ ! "${CLOCK}" =~ ^[1-9][0-9]*\ [1-9][0-9]*$ ]]; then
+    echo "==> ERROR: reading /usr/lib/clock-epoch from the sealed image gave '${CLOCK}', not '<epoch> <mtime>' (empty or non-numeric); the #1595/#1582 check can't run." >&2
+    exit 1
+fi
 if [ "${CLOCK% *}" != "${CLOCK#* }" ]; then
     echo "==> ERROR: /usr/lib/clock-epoch in the sealed image holds ${CLOCK% *} but its mtime is ${CLOCK#* }." >&2
     echo "    systemd would reset the clock at boot (#1595); the seal's --timestamp must equal the file's content (#1582)." >&2

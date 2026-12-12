@@ -26,12 +26,13 @@
 # The tags used are the real shared ones (krytis-input:latest, krytis:sealed,
 # krytis:sealed-base), so everything runs in a private podman store under a temp
 # dir, removed on exit. It never touches another thread's images and needs no
-# heavy lock. It needs network once, to pull busybox.
+# heavy lock. It needs network once, to pull busybox (from mirror.gcr.io, which
+# serves the pinned digest, with three attempts).
 
 set -uo pipefail
 
 SRC=$(git rev-parse --show-toplevel)
-BUSYBOX="docker.io/library/busybox:1.37@sha256:a7dbc319b1438115a207e11930dc4bb3e643dcb3ec0bdd694bb36cd8fad289ec"
+BUSYBOX="mirror.gcr.io/library/busybox@sha256:a7dbc319b1438115a207e11930dc4bb3e643dcb3ec0bdd694bb36cd8fad289ec"
 CLOCK_EPOCH=1794355200
 LABEL=org.starlit-os.krytis.seal-inputs
 PASS=0
@@ -62,7 +63,9 @@ if [ "$(podman info --format '{{.Store.GraphRoot}}')" != "$ROOT/graph" ]; then
 fi
 
 # The epoch must come from the fixture tree's commit, as in CI.
-unset SEAL_EPOCH _SEAL_EPOCH_DERIVED
+# Nor may the cases inherit GITHUB_ACTIONS: this can run in CI itself, and the
+# script fails instead of re-sealing there. Only case (f) sets it.
+unset SEAL_EPOCH _SEAL_EPOCH_DERIVED GITHUB_ACTIONS
 
 ok() { echo "  ok    $*"; PASS=$((PASS + 1)); }
 bad() { echo "  FAIL  $*"; FAIL=$((FAIL + 1)); }
@@ -101,7 +104,17 @@ sealed_fixture() {
 }
 
 echo "==> Building fixtures (busybox pinned by digest)..."
-podman pull -q "$BUSYBOX" >/dev/null || die "pulling $BUSYBOX"
+# Registries drop connections now and then, and this runs in a required gate.
+pulled=0
+for attempt in 1 2 3; do
+    if podman pull -q "$BUSYBOX" >/dev/null; then
+        pulled=1
+        break
+    fi
+    echo "==> pull attempt ${attempt} of $BUSYBOX failed" >&2
+    [ "$attempt" -lt 3 ] && sleep 5
+done
+[ "$pulled" -eq 1 ] || die "pulling $BUSYBOX (3 attempts)"
 fixture localhost/fixture:in1 in1
 IN1=$(image_id localhost/fixture:in1)
 # What a re-seal leaves behind, so the script's UKI guard passes after the stub.
@@ -224,6 +237,36 @@ expect "(c) no :sealed image" reseal
 # (d) A seal from before #1582: no label.
 sealed_fixture "$IN1" ""
 expect "(d) :sealed without the seal-inputs label" reseal
+
+# (f) In CI a mismatching label is an error, not a re-seal: the seal step has just
+#     run, so chunkify (say) dropped the label, and re-sealing would push an
+#     unchunked image. Missing :sealed still seals (case (c) with the variable set).
+: >"$SEAL_LOG"
+sealed_fixture "$IN1" "stale-label"
+before=$(image_id localhost/krytis:sealed)
+(cd "$TREE" && GITHUB_ACTIONS=true ./scripts/ensure-sealed-image.sh) >"$ROOT/out.log" 2>&1
+rc=$?
+after=$(image_id localhost/krytis:sealed)
+if [ "$rc" -eq 0 ]; then
+    bad "(f) GITHUB_ACTIONS=true, mismatching label: exit 0, want non-zero"
+elif [ -s "$SEAL_LOG" ] || [ "$before" != "$after" ]; then
+    bad "(f) GITHUB_ACTIONS=true, mismatching label: re-sealed, want no re-seal"
+elif ! grep -q "in CI (#1582)" "$ROOT/out.log"; then
+    bad "(f) GITHUB_ACTIONS=true, mismatching label: exit $rc without the CI error"
+    sed 's/^/        /' "$ROOT/out.log"
+else
+    ok "(f) GITHUB_ACTIONS=true, mismatching label: fails, no re-seal"
+fi
+podman untag localhost/krytis:sealed localhost/krytis:sealed
+: >"$SEAL_LOG"
+(cd "$TREE" && GITHUB_ACTIONS=true ./scripts/ensure-sealed-image.sh) >"$ROOT/out.log" 2>&1
+rc=$?
+if [ "$rc" -eq 0 ] && [ "$(wc -l <"$SEAL_LOG")" -eq 1 ]; then
+    ok "(g) GITHUB_ACTIONS=true, no :sealed: seals"
+else
+    bad "(g) GITHUB_ACTIONS=true, no :sealed: exit $rc, $(wc -l <"$SEAL_LOG") seal-uki call(s), want 0 and 1"
+    sed 's/^/        /' "$ROOT/out.log"
+fi
 
 echo "==> Pinning"
 # Both phases must build FROM the ID seal-uki passes, even when the shared tags

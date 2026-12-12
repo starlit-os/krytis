@@ -8,7 +8,10 @@
 # tags), the SEAL_EPOCH seal-uki would resolve, the seal timestamp read from
 # that image, and the certificates and seal files. seal-uki writes the label
 # with the same function, so the two can't disagree. A missing label (a seal
-# from before #1582) or a mismatch re-seals.
+# from before #1582) or a mismatch re-seals. Except under GITHUB_ACTIONS=true:
+# there the seal step has just run, so an existing :sealed with a mismatching
+# label is an error (something after the seal dropped it), not a reason to
+# re-seal; a missing :sealed still seals.
 #
 # Not `Created`: seal-uki builds with `--timestamp` (#1582), which sets Created to
 # the input's clock epoch, so it says nothing about when the seal ran. chunkify
@@ -52,6 +55,17 @@ if [[ "${EXPLICIT}" -eq 0 ]]; then
     HAVE=""
     if podman image exists "${SEALED_TAG}"; then
         HAVE=$(podman image inspect --format "{{ index .Labels \"${LABEL}\" }}" "${SEALED_TAG}")
+    fi
+
+    # In CI the seal step has just run, so an existing :sealed whose label
+    # doesn't match means something after it (chunkify, say) dropped or changed
+    # the label. Re-sealing would silently push an unchunked image instead of
+    # the rechunked one that was verified. A missing :sealed still seals below.
+    if [[ "${HAVE}" != "${WANT}" && "${GITHUB_ACTIONS:-}" == "true" ]] \
+        && podman image exists "${SEALED_TAG}"; then
+        echo "==> ERROR: ${SEALED_TAG} exists but its ${LABEL} ('${HAVE}') doesn't match the current inputs ('${WANT}') in CI (#1582)." >&2
+        echo "    The seal step ran just before this, so a step after it (chunkify?) changed or dropped the label. Not re-sealing: that would push an unchunked image." >&2
+        exit 1
     fi
 
     if [[ "${HAVE}" != "${WANT}" ]]; then

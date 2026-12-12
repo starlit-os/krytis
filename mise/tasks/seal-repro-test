@@ -58,7 +58,7 @@ restore_tags() {
         if [ -n "${ORIG_ID[$t]}" ]; then
             podman tag "${ORIG_ID[$t]}" "$t" >/dev/null 2>&1 || echo "==> WARNING: could not restore $t -> ${ORIG_ID[$t]}" >&2
         else
-            podman untag "$t" >/dev/null 2>&1 || true
+            podman untag "$t" "$t" >/dev/null 2>&1 || true
         fi
     done
 }
@@ -114,6 +114,16 @@ extract() {
     done
 }
 
+# The input both seals start from. seal-uki reads localhost/krytis-input:latest at
+# the start of each run, so if it moves between or during the runs the two seals
+# are not of the same input and a mismatch (or a match) would mean nothing.
+INPUT_TAG=localhost/krytis-input:latest
+INPUT_ID=$(podman image inspect --format '{{.Id}}' "${INPUT_TAG}" 2>/dev/null || true)
+if [ -z "${INPUT_ID}" ]; then
+    echo "==> ERROR: ${INPUT_TAG} not found locally — run mise build first" >&2
+    exit 1
+fi
+
 declare -A ID_SEALED ID_BASE
 for run in a b; do
     echo "==> seal-repro-test: seal ${run} (--no-cache)"
@@ -122,6 +132,11 @@ for run in a b; do
     base_id=$(podman image inspect --format '{{.Id}}' localhost/krytis:sealed-base 2>/dev/null || true)
     if [ -z "${sealed_id}" ] || [ -z "${base_id}" ]; then
         echo "==> ERROR: run ${run}: seal-uki left no :sealed or :sealed-base image" >&2
+        exit 1
+    fi
+    now_input=$(podman image inspect --format '{{.Id}}' "${INPUT_TAG}" 2>/dev/null || true)
+    if [ "${now_input}" != "${INPUT_ID}" ]; then
+        echo "==> ERROR: input image moved during the test: ${INPUT_TAG} was ${INPUT_ID} before run a, ${now_input:-missing} after run ${run}" >&2
         exit 1
     fi
     ID_SEALED[$run]=${sealed_id}
