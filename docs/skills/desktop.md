@@ -2388,6 +2388,15 @@ cam --list
 find /usr/lib -path '*/spa-0.2/libcamera*'
 ```
 
+## Checking CJK fallback
+
+The desktop stack uses `freedesktop-sdk.bst:components/noto-cjk.bst` for
+Noto Sans and Serif CJK and the regional preferences in `65-noto-cjk.conf`.
+Check coverage with `fc-list :lang=ja family` and repeat for `ko`, `zh-cn`
+and `zh-tw`. For a missing character, query its code point directly, e.g.
+`fc-list :charset=30d8 family` for ヘ. A plain `fc-match sans-serif` can
+return a Latin font even when no installed font covers the character.
+
 ## Fontconfig: fc-cache in the OCI Build
 
 **Do NOT run `fc-cache` in `stack.bst` integration commands.**

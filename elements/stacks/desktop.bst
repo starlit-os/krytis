@@ -158,6 +158,8 @@ depends:
   - desktop/symbols-nerd-font.bst
   # Noto Color Emoji: color emoji font for broad Unicode emoji coverage.
   - freedesktop-sdk.bst:components/noto-emoji.bst
+  # Noto Sans and Serif CJK with language-specific Fontconfig fallback.
+  - freedesktop-sdk.bst:components/noto-cjk.bst
   # DejaVu: broad Unicode coverage fallback (Dingbats U+2700–U+27BF, geometric
   # shapes, etc.) — fills gaps in MonoLisaCode outside Nerd Font PUA ranges.
   - freedesktop-sdk.bst:components/dejavu-fonts.bst
