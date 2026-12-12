@@ -2,11 +2,11 @@ kind: script
 
 build-depends:
   - freedesktop-sdk.bst:components/fakecap.bst
-  - freedesktop-sdk.bst:components/oci-builder.bst
   - freedesktop-sdk.bst:components/glib.bst
   - freedesktop-sdk.bst:components/fontconfig.bst
   - freedesktop-sdk.bst:vm/prepare-image.bst
   - oci/krytis/init-scripts.bst
+  - oci/krytis/metadata-dump.bst
   - filename: oci/krytis/filesystem.bst
     config:
       location: /layer
@@ -20,6 +20,12 @@ environment:
 
 variables:
   sysroot-seed: 042dab3d-c024-448b-a70e-927daef22a59
+  # The artifact is the fixed-up root filesystem itself, not an OCI layout
+  # (#2078). load-image turns it into localhost/krytis-input with
+  # scripts/oci-assemble.py, which re-applies the metadata the last command
+  # below records. Staging filesystem.bst at the install root also lets the
+  # CAS reuse every file this script leaves untouched.
+  install-root: /layer
 
 config:
   commands:
@@ -121,21 +127,10 @@ config:
       FONTCONFIG_SYSROOT=/layer fc-cache -f
 
     - |
-      cd "%{install-root}"
-      build-oci <<EOF
-      mode: oci
-      gzip: disabled
-      images:
-      - os: linux
-        architecture: "%{go-arch}"
-        layer: /layer
-        comment: "Import Krytis layer"
-        config:
-          Labels:
-            'com.github.containers.toolbox': 'true'
-            'org.opencontainers.image.source': 'https://github.com/starlit-os/krytis'
-            'org.opencontainers.image.url': 'https://github.com/starlit-os/krytis'
-            'containers.bootc': '1'
-        index-annotations:
-          'org.opencontainers.image.ref.name': 'localhost/krytis-input:latest'
-      EOF
+      # Last, after every command that can change a mode, owner or
+      # capability: record what the BuildStream CAS will drop (setuid bits,
+      # 0400 /etc/shadow, newuidmap's security.capability) into
+      # /layer/.krytis-oci-metadata.jsonl. fakecap (LD_PRELOAD above) answers
+      # the xattr reads for capabilities the initial scripts set. load-image's
+      # scripts/oci-assemble.py re-applies it and drops the file (#2078).
+      %{libexecdir}/krytis/oci-metadata-dump /layer

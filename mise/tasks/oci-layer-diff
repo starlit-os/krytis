@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+#MISE description="Compare two podman images entry by entry: contents, modes, owners, xattrs, capabilities and config (#2078)"
+#USAGE arg "<old>" help="Image to compare against, e.g. localhost/krytis-input:main"
+#USAGE arg "<new>" help="Image to check, e.g. localhost/krytis-input:latest"
+# The acceptance check for changing how krytis-input is assembled: built from
+# the same commit and the same include/image-version.yml, the old and new
+# image must not differ in any entry. Reads the images through `podman image
+# mount`, so it runs inside `podman unshare` for rootless storage.
+set -euo pipefail
+exec podman unshare python3 -I "$(pwd)/scripts/oci-layer-diff.py" "${usage_old:?}" "${usage_new:?}"

@@ -878,9 +878,13 @@ The `image.bst` script must run steps in this order:
 4. `glib-compile-schemas /layer/usr/share/glib-2.0/schemas`
 5. `ldconfig -r /layer -f /etc/ld.so.conf.build` (see § `ldconfig -r <root>` below)
 6. `FONTCONFIG_SYSROOT=/layer fc-cache -f`
-7. `build-oci` — assemble the OCI image
+7. `oci-metadata-dump /layer` — record the modes, owners and xattrs the CAS will drop
 
-Running `build-oci` before `systemd-sysusers` means the greeter user (`greeter`) won't exist in the image.
+There is no `build-oci` step any more (#2078): the artifact is `/layer` itself
+(`install-root: /layer`), and `load-image` assembles the OCI layer outside BuildStream
+(`docs/skills/mise.md` § How `load-image` builds `krytis-input` (#2078)). The dump has to stay
+**last**: anything after it that changes a mode, an owner or a capability would be
+silently dropped from the image, because the CAS keeps only the executable bit.
 
 ### `ldconfig -r <root>` in the BST sandbox needs a build-only config file
 
@@ -5222,7 +5226,7 @@ public:
       chmod 4755 "${1}/usr/bin/sudo"
 ```
 
-The `${1}` argument is the assembled sysroot path. `image.bst` runs `prepare-image.sh --initscripts /initial_scripts` which executes these scripts under `fakecap` LD_PRELOAD so the chmod is recorded in `/fakecap` and applied to the OCI layer.
+The `${1}` argument is the assembled sysroot path. `image.bst` runs `prepare-image.sh --initscripts /initial_scripts`, which executes these scripts in the sandbox where the real mode still exists. fakecap (`LD_PRELOAD`) only stands in for capability xattrs (`setcap`), which the sandbox can't set; a `chmod` is a real mode change and fakecap doesn't record it. Neither survives the CAS on its own: `image.bst`'s last command, `oci-metadata-dump`, writes both into `/layer/.krytis-oci-metadata.jsonl`, and `load-image`'s `scripts/oci-assemble.py` puts them back into the layer (#2078). Check a new setuid binary with `mise run oci-layer-diff` or in the booted image, not in a `bst artifact checkout`: the checkout always shows 0755.
 
 > **Security Gate**: this overrides privilege escalation. Open as draft PR and flag for human review before merge.
 

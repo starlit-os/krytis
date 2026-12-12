@@ -11,9 +11,11 @@
 #
 # IMAGE_INPUTS: the BuildStream graph (load-image's `sources` list, with all
 # of include/: image-version.yml is gitignored, so git log never sees it), the
-# Containerfiles that build the linted and sealed images, and the BuildStream
-# install (pyproject.toml/uv.lock). Extend it when the image gains an input; a
-# missing path lets a real change ship under the previous version.
+# Containerfiles that build the linted and sealed images, the BuildStream
+# install (pyproject.toml/uv.lock), and scripts/oci-assemble.py, which turns
+# oci/krytis/image.bst's artifact into the image's layer (#2078). Extend it
+# when the image gains an input; a missing path lets a real change ship
+# under the previous version.
 #
 # --first-parent: without it, git log looks through a merge to the PR's own
 # commit, whose date can be older than an earlier merge, so the version could
@@ -21,7 +23,7 @@
 
 # Tasks run from config_root by default, so relative paths resolve to the project root.
 set -euo pipefail
-IMAGE_INPUTS=(elements files patches project.conf include Containerfile Containerfile.seal-uki pyproject.toml uv.lock)
+IMAGE_INPUTS=(elements files patches project.conf include Containerfile Containerfile.seal-uki pyproject.toml uv.lock scripts/oci-assemble.py)
 
 SDK_VERSION=$(grep '^\s*branch:\s' project.conf | awk '{print $2}')
 
