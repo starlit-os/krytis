@@ -7,14 +7,15 @@ showsUserDropdown() (users > 1), with showsSessionSelector() as sessions > 1.
 When it's false the panel reserves no row or gap for the picker, hides its
 nodes, drops it from the Tab focus ring, and makes F3 and toggleSessionMenu()
 no-ops. Install a second session and the picker comes back unchanged.
+When the picker is hidden, the avatar and password row use the same panel inset (#2033).
 
 Krytis-only carry for now. Proposing it upstream is the owner's call (Upstream Gate).
 
 diff --git a/src/greeter/greeter_surface.cpp b/src/greeter/greeter_surface.cpp
-index c362af0..d3de597 100644
+index 8fc3a68..60b7c49 100644
 --- a/src/greeter/greeter_surface.cpp
 +++ b/src/greeter/greeter_surface.cpp
-@@ -712,6 +712,11 @@ void GreeterSurface::applyInitialUserSelection() {
+@@ -715,6 +715,11 @@ void GreeterSurface::applyInitialUserSelection() {
  
  bool GreeterSurface::showsUserDropdown() const noexcept { return m_users.size() > 1; }
  
@@ -26,7 +27,11 @@ index c362af0..d3de597 100644
  void GreeterSurface::setKeyboardOwner(const bool owner) noexcept {
    m_isKeyboardOwner = owner;
    if (owner) {
-@@ -1159,8 +1164,8 @@ void GreeterSurface::layoutScene(std::uint32_t width, std::uint32_t height) {
+@@ -1172,11 +1177,11 @@ void GreeterSurface::layoutScene(std::uint32_t width, std::uint32_t height) {
+   const float subtitleGap = m_formSubtitleLabel->visible() ? (6.0f + m_formSubtitleLabel->height()) : 0.0f;
+-  const float headerTopPadding = Style::spaceSm();
++  const float headerTopPadding = showsSessionSelector() ? Style::spaceSm() : 0.0f;
+   const float headerGlyphBlock = headerGlyphSize + Style::spaceMd();
    const float headerToContentGap = Style::spaceLg();
    const float headerBlockHeight = headerTopPadding + headerGlyphBlock + subtitleGap + headerToContentGap;
  
@@ -37,7 +42,7 @@ index c362af0..d3de597 100644
  
    const float userBlockHeight = showsUserDropdown() ? rowHeight : 0.0f;
    const float userPickerContentHeight = userBlockHeight + sessionRowGap + sessionRowH;
-@@ -1374,7 +1379,11 @@ void GreeterSurface::layoutScene(std::uint32_t width, std::uint32_t height) {
+@@ -1390,7 +1395,11 @@ void GreeterSurface::layoutScene(std::uint32_t width, std::uint32_t height) {
  
    const float sessionY = m_passwordVisible ? (contentTop + Style::controlHeight() + sessionRowGap)
                                             : (contentTop + userBlockHeight + sessionRowGap);
@@ -50,7 +55,7 @@ index c362af0..d3de597 100644
  
    if (hasStatus) {
      const float statusY = contentTop + contentBlockHeight + statusGap;
-@@ -2174,6 +2183,9 @@ void GreeterSurface::openUserMenu() {
+@@ -2241,6 +2250,9 @@ void GreeterSurface::openUserMenu() {
  }
  
  void GreeterSurface::toggleSessionMenu() {
@@ -60,7 +65,7 @@ index c362af0..d3de597 100644
    m_sessionMenuOpen = !m_sessionMenuOpen;
    if (m_sessionMenuOpen) {
      m_userMenuOpen = false;
-@@ -2328,7 +2340,7 @@ void GreeterSurface::rebuildFocusRing() {
+@@ -2398,7 +2410,7 @@ void GreeterSurface::rebuildFocusRing() {
                             }});
    }
  
@@ -69,7 +74,7 @@ index c362af0..d3de597 100644
      m_focusRing.push_back({m_sessionSelectArea, [this]() { toggleSessionMenu(); }});
    }
    if (m_schemeSelectArea != nullptr && m_schemeSelectArea->visible()) {
-@@ -2564,6 +2576,24 @@ void GreeterSurface::syncPanelSessionChrome() {
+@@ -2634,6 +2646,24 @@ void GreeterSurface::syncPanelSessionChrome() {
    }
  }
  
@@ -94,7 +99,7 @@ index c362af0..d3de597 100644
  void GreeterSurface::layoutPanelSessionSelector(float x, float y, float w, float h) {
    auto* renderer = m_renderContext;
    if (renderer == nullptr
-@@ -3180,6 +3210,10 @@ bool GreeterSurface::handleNavigationKey(std::uint32_t sym, std::uint32_t utf32,
+@@ -3243,6 +3273,10 @@ bool GreeterSurface::handleNavigationKey(std::uint32_t sym, std::uint32_t utf32,
    // F3 / F7 jump straight to the session / color-scheme menus from anywhere
    // (even from inside the password field or with another menu open).
    if (KeySymbol::isF3(sym)) {
@@ -106,10 +111,10 @@ index c362af0..d3de597 100644
        closeMenusAndRestoreFocus();
      } else {
 diff --git a/src/greeter/greeter_surface.h b/src/greeter/greeter_surface.h
-index e418d10..1d73776 100644
+index c2ad6b9..a870ab4 100644
 --- a/src/greeter/greeter_surface.h
 +++ b/src/greeter/greeter_surface.h
-@@ -129,6 +129,7 @@ private:
+@@ -133,6 +133,7 @@ private:
    void layoutSelector(Box* box, Glyph* icon, Glyph* chevron, InputArea* area, float x, float y, float w, float h);
    void layoutPanelUserSelector(float x, float y, float w, float h);
    void layoutPanelSessionSelector(float x, float y, float w, float h);
@@ -117,7 +122,7 @@ index e418d10..1d73776 100644
    void layoutPowerButtons(float ox, float oy, float sw, float sh);
    void
    layoutClock(float ox, float oy, float sw, float sh, float panelX, float panelY, float panelWidth, float panelHeight);
-@@ -174,6 +175,7 @@ private:
+@@ -177,6 +178,7 @@ private:
    void reconcileKeyboardFocus();
    [[nodiscard]] bool ownsInputArea(const InputArea* area) const;
    [[nodiscard]] bool showsUserDropdown() const noexcept;
