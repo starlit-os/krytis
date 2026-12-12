@@ -266,8 +266,11 @@ jobs:
         # OIDC token (id-token: write, above) for an ephemeral tag:ci node,
         # which the tailnet policy lets reach svc:bst-cache's ports and
         # nothing else. No Tailscale secret is stored here: client ID and
-        # audience are repo variables, and the credential only accepts
-        # subjects repo:starlit-os/krytis:ref:refs/heads/* (no PR runs).
+        # audience are repo variables, and the credential only accepts the
+        # subject repo:starlit-os/krytis:environment:publish. Naming an
+        # environment (see `environment: publish` above) replaces the ref in
+        # GitHub's OIDC subject, so the credential matches the environment,
+        # which deploys only from main.
         uses: tailscale/github-action@064b10558093f38325e838ddea35486bdc6b1d5c # v4.4.0
         with:
           oauth-client-id: ${{ vars.TS_OAUTH_CLIENT_ID }}

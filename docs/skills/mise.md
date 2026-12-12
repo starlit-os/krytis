@@ -1119,7 +1119,12 @@ Tailscale client logged in to the same tailnet. A hosted runner (`publish.yml` o
 Blacksmith) joins per job with `tailscale/github-action` through workload identity
 federation: an ephemeral `tag:ci` node, no stored Tailscale secret, client ID and audience
 in the `TS_OAUTH_CLIENT_ID`/`TS_AUDIENCE` repo variables, and a credential that accepts
-only `repo:starlit-os/krytis:ref:refs/heads/*`. Any new hosted-runner job that pulls from
+only `repo:starlit-os/krytis:environment:publish`. **A job that names a GitHub environment
+sends `repo:<owner>/<repo>:environment:<name>` as its OIDC subject instead of the
+`ref:refs/heads/…` form**, so adding `environment:` to a job breaks every OIDC trust that
+matches on the ref. #2053's first publish failed at "Join tailnet" with `token exchange
+failed with status 403` for exactly this reason (2026-12-12). Check the subject with
+`gh api repos/starlit-os/krytis/actions/oidc/customization/sub` (default format here). Any new hosted-runner job that pulls from
 bow needs the same "Join tailnet" step before its first cache use. The old public name
 `bst-cache.ririi.dev` no longer serves the cache.
 
