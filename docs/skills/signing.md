@@ -72,7 +72,9 @@ got "https://github.com/starlit-os/krytis/.github/workflows/publish.yml@refs/hea
 ```
 
 i.e. the published `:latest` had been signed from a feature branch. `publish.yml` now
-refuses to publish from any ref but `main`, and that gate runs **before** the build. There is
+refuses to publish from any ref but `refs/heads/main` (the full ref, so a tag named `main`
+doesn't pass), and only when the run's commit is still `main`'s tip, so a re-run of an
+older run can't publish. That gate runs **before** the build. There is
 no opt-in: the `allow_branch_publish` input was removed in December 2026. The job's
 `SIGNER_IDENTITY` is pinned to `@refs/heads/main` as well, so a run that somehow got past
 the gate couldn't verify its own signatures under a branch identity.
@@ -85,8 +87,10 @@ the gate couldn't verify its own signatures under a branch identity.
   next to them.
 - The sealed `.auth` files' `EFI_TIME` comes from the commit time of `HEAD` (#1582). On
   `main`, `HEAD` is always a GitHub-created merge commit, whose time never goes backwards.
-  That keeps an older KEK-signed `db.auth`/`dbx.auth` from being replayed over a newer
-  enrollment. A branch's `HEAD` has no such guarantee.
+  Because only the current tip may publish and the `krytis-publish` concurrency group
+  serializes runs, published times don't go backwards. That keeps an older KEK-signed
+  `db.auth`/`dbx.auth` from being replayed over a newer enrollment. A branch's `HEAD`, or a
+  re-run of an old commit, has no such guarantee.
 
 **Testing a change to `publish.yml`:** merge it, then dispatch the workflow from `main`
 (or wait for the weekday 03:30 schedule). Keep risky changes small and revertible.
