@@ -28,7 +28,7 @@ sources:
 - kind: git_repo
   url: github:nothings/stb.git
   track: refs/heads/master
-  ref: 6b5799bae8a1fe3792691ef4b72ae26434c3e799
+  ref: 4c6095f57d010274cc0a6f0365ef491822d62ba3
 - kind: git_repo
   url: github:nothings/stb_image_resize.git
   track: refs/heads/main
