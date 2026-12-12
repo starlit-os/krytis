@@ -29,10 +29,6 @@ on:
         description: 'Report vulnerabilities without blocking the run (default: block on Critical)'
         type: boolean
         default: false
-      allow_branch_publish:
-        description: 'Permit publishing from a ref other than main (CI testing). The resulting :latest will NOT satisfy the strict main-pinned verification policy — re-publish from main afterwards.'
-        type: boolean
-        default: false
       publish_sealed:
         description: 'Also build and publish the sealed (signed UKI) image to :sealed. Needs the PROTON_PASS_PAT secret; runs after the unsigned image is published and verified.'
         type: boolean
@@ -68,9 +64,8 @@ env:
   # The other inputs are safe when null and deliberately left alone:
   # report_only falsy means the severity gate blocks (the strict default),
   # force_publish falsy means the check below decides, allow_cold_cache falsy means the cold-cache gate
-  # enforces, and allow_branch_publish falsy is fine because a
-  # scheduled run always carries the default branch, which the ref gate
-  # accepts.
+  # enforces. A scheduled run always carries the default branch, which the
+  # ref gate accepts.
   PUBLISH_SEALED: ${{ github.event_name == 'schedule' || inputs.publish_sealed }}
 
 jobs:
@@ -139,10 +134,10 @@ jobs:
       # THIS repo at THIS ref. The older `@refs/heads/.*` accepted a signature
       # from any branch, so a check proved "some branch of this repo signed it"
       # rather than naming one — the run that validated #421 was itself a
-      # branch publish, which is how that was noticed. github.ref_name is `main`
-      # on the normal path; an opt-in branch publish pins to that branch. The
-      # "only main may publish" policy is the ref gate's job, not this one.
-      SIGNER_IDENTITY: '^https://github\.com/${{ github.repository }}/\.github/workflows/publish\.yml@refs/heads/${{ github.ref_name }}$'
+      # branch publish, which is how that was noticed. Pinned to main, the only
+      # ref the gate below lets through: if the gate is ever bypassed, signing
+      # still can't verify under a branch identity.
+      SIGNER_IDENTITY: '^https://github\.com/${{ github.repository }}/\.github/workflows/publish\.yml@refs/heads/main$'
     steps:
       - name: Gate on ref (only main may publish)
         # FIRST, before build or push. A branch run would push, sign and then
@@ -151,24 +146,19 @@ jobs:
         # here means a wrong-ref dispatch costs nothing and the error names the
         # actual cause.
         #
-        # allow_branch_publish exists because testing changes to this workflow
-        # requires dispatching it from a branch (that is how #421 itself was
-        # validated). It is opt-in and loud rather than the default.
+        # There is no branch escape hatch. allow_branch_publish was removed in
+        # December 2026: a sealed publish holds the UEFI keys and must stay on
+        # main, whose HEAD is always a GitHub merge commit. #1582's .auth
+        # EFI_TIME relies on that commit time never going backwards. Test a
+        # change to this workflow by dispatching it from main after merge
+        # (docs/skills/signing.md § Verifying a Signature).
         run: |
-          if [[ "${{ github.ref_name }}" == "main" ]]; then
-            echo "::notice::Publishing from main — signatures will satisfy the strict verification policy"
-            exit 0
-          fi
-          if [[ "${{ inputs.allow_branch_publish }}" != "true" ]]; then
+          if [[ "${{ github.ref_name }}" != "main" ]]; then
             echo "::error::Refusing to publish from '${{ github.ref_name }}'. Only main may publish."
             echo "  Nothing has been built or pushed."
-            echo "  To publish from a branch anyway (CI testing), re-dispatch with allow_branch_publish=true."
             exit 1
           fi
-          echo "::warning::Publishing from '${{ github.ref_name }}', not main. \
-          The resulting ghcr.io/starlit-os/krytis:latest will be signed with a \
-          non-main identity and will NOT verify against the strict policy in \
-          docs/skills/signing.md. Re-publish from main afterwards."
+          echo "::notice::Publishing from main — signatures will satisfy the strict verification policy"
 
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7

@@ -1111,8 +1111,7 @@ values are strings).
 
 **Audit every input when adding a trigger, not just the one you came for.** The
 null default is only wrong where falsy is not the safe answer. In the same
-workflow `report_only` (falsy → the severity gate blocks) and `allow_branch_publish` (falsy, and a scheduled run
-always carries the default branch) were all *correct* when null and needed no
+workflow `report_only` (falsy → the severity gate blocks) was *correct* when null and needed no
 change. Only a `default: true` input is a live trap.
 
 ---
