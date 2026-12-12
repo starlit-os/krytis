@@ -22,7 +22,9 @@ require_key_pairs files/boot-keys
 # `iso-install-test --secure` and `selfenroll-test` — the first of which boots
 # that exact UKI, so a wrong composefs digest could not have passed.
 #
-# 4.9.3 and 5.8.2 both produce a correct sealed image. The engine-sensitivity of
+# 4.9.3 and 5.8.2 both produce a correct sealed image. publish.yml has sealed on
+# Ubuntu 26.04 (podman 5.7) since December 2026; docs/skills/ci-runner.md
+# § Where sealed images are actually built has the history. The engine-sensitivity of
 # the squash is real, but the way to catch a bad digest is to CHECK THE DIGEST
 # (#528), not to guess at version numbers. Phase [3/3] below
 # (mise/tasks/verify-composefs-digest) is that check — it runs on every

@@ -132,7 +132,7 @@ jobs:
     # Blacksmith may silently bump a 4vcpu job to 8vcpu when it has spare
     # capacity, so compare runs by the "Record runner size" output, not by
     # the label. See docs/skills/ci-runner.md § Sizing the `publish.yml` runner.
-    runs-on: blacksmith-4vcpu-ubuntu-2404
+    runs-on: blacksmith-4vcpu-ubuntu-2604
     timeout-minutes: 420
     env:
       # The signer identity every verification in this job pins: publish.yml in
@@ -192,9 +192,14 @@ jobs:
         # Diagnostic only, so it must never fail the job. The runner label is
         # not proof of size: Blacksmith's "free upgrades" can run a 4vcpu job
         # on an 8vcpu VM, and build-time comparisons need the real numbers.
+        # The engine versions are recorded for the same reason: seal-uki's
+        # output depends on podman/buildah, and the image changes underneath
+        # the label (docs/skills/ci-runner.md § Where sealed images are
+        # actually built).
         run: |
           echo "==> $(nproc) vCPU, $(awk '/MemTotal/ {printf "%.1f", $2/1024/1024}' /proc/meminfo) GiB RAM"
           df -h / || true
+          echo "==> $(podman --version 2>&1 || true); $(buildah --version 2>&1 || true)"
 
       - name: Setup mise
         uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca # v5.6.0
