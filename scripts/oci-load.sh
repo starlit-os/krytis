@@ -5,15 +5,22 @@
 #   oci-load.sh fresh <tag> <state-file> <key>
 #                                            exit 0 if <tag> already holds what
 #                                            <key> and the assembler produce
-#   oci-load.sh load <tag> <state-file> <key> < artifact.tar
+#   oci-load.sh load <tag> <state-file> <key> -- <command...>
+#                                            assemble what <command> writes
+#                                            (an artifact tar) and load it
 #
 # The state line is "<image.bst key> <sha256 of scripts/oci-assemble.py>
 # <image ID>": the BuildStream key no longer covers how the layer is assembled,
 # so a change to the assembler alone must force a reload.
 #
 # `load` is atomic: the image is pulled under a temporary tag, and <tag> and
-# the state file only change after every step has succeeded. A failure leaves
-# the previous <tag>, the previous state and no temporary tag or layout behind.
+# the state file only change after every step has succeeded, including
+# <command> itself. A tar cut short between members reads as a clean end of
+# archive, so the producer's exit status is the only sign of a failed
+# checkout; running it here lets pipefail catch it before anything is
+# promoted. A failure leaves the previous <tag>, the previous state and no
+# temporary tag or layout behind. Loads of one state file are serialized on
+# <state-file>.lock.
 # OCI_ASSEMBLE overrides the assembler path (load-image-test uses it).
 set -euo pipefail
 
@@ -40,6 +47,14 @@ fresh)
     ;;
 load)
     tag=$2 state_file=$3 key=$4
+    shift 4
+    if [ "${1:-}" != "--" ] || [ $# -lt 2 ]; then
+        echo "usage: $0 load <tag> <state-file> <key> -- <command...>" >&2
+        exit 2
+    fi
+    shift
+    exec 9>"${state_file}.lock"
+    flock 9
     # Put the layout wherever there is most room: /var/tmp, or the runtime dir.
     tmpbase=/var/tmp
     for candidate in "${XDG_RUNTIME_DIR:-}" "${TMPDIR:-}"; do
@@ -53,22 +68,33 @@ load)
         echo "==> ERROR: ${tmpbase} has $((avail / 1024)) MiB free; assembling the image needs $((NEED_KB / 1024)) MiB" >&2
         exit 1
     fi
+    # mktemp's 0700 directory is the layout itself: the assembler fills it in
+    # place, so no other user can swap it out between creation and the pull.
     layout=$(mktemp -d -p "$tmpbase" krytis-oci-load.XXXXXX)
     tmp_tag="${tag%:*}:load-$$"
+    state_tmp=""
     cleanup() {
         rm -rf -- "$layout"
+        [ -z "$state_tmp" ] || rm -f -- "$state_tmp"
         podman untag "$tmp_tag" "$tmp_tag" >/dev/null 2>&1 || true
     }
     trap cleanup EXIT
-    # The layout dir must not exist yet for the assembler.
-    rmdir "$layout"
-    python3 -I "$ASSEMBLE" "$layout"
+    "$@" | python3 -I "$ASSEMBLE" "$layout"
     id=$(podman pull -q "oci:${layout}")
     podman tag "$id" "$tmp_tag"
-    # Promote only now that the whole artifact assembled and loaded.
+    # Write the new state before promoting, so a state dir that can't be
+    # written fails while <tag> still holds the previous image.
+    state_tmp=$(mktemp "${state_file}.XXXXXX")
+    echo "$key $(assembler_hash) $id" > "$state_tmp"
+    prev_id=$(podman image inspect "$tag" --format '{{.Id}}' 2>/dev/null || true)
     podman tag "$id" "$tag"
-    echo "$key $(assembler_hash) $id" > "${state_file}.tmp"
-    mv -f "${state_file}.tmp" "$state_file"
+    if ! mv -f "$state_tmp" "$state_file"; then
+        # Put <tag> back so it and the state file still agree.
+        if [ -n "$prev_id" ]; then podman tag "$prev_id" "$tag"; else podman untag "$id" "$tag" || true; fi
+        echo "==> ERROR: could not write ${state_file}; ${tag} left as it was" >&2
+        exit 1
+    fi
+    state_tmp=""
     echo "==> Loaded ${tag} (${id:0:12})"
     ;;
 *)

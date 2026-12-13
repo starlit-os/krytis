@@ -305,14 +305,22 @@ process whose parent is `systemd --user` is an orphan.
 ### How `load-image` builds `krytis-input` (#2078)
 
 `oci/krytis/image.bst`'s artifact is the fixed-up root filesystem, not an OCI layout
-(`install-root: /layer`). `load-image` streams
-`bst artifact checkout --tar - oci/krytis/image.bst` into `scripts/oci-load.sh load`, which
-runs `scripts/oci-assemble.py` to write an OCI image layout into a temporary directory
+(`install-root: /layer`). `load-image` hands
+`bst artifact checkout --tar - oci/krytis/image.bst` to `scripts/oci-load.sh load … -- <command>`,
+which runs it piped into `scripts/oci-assemble.py` to write an OCI image layout into a
+private `mktemp -d` directory
 (about 6.8 GB, under whichever of `/var/tmp`, `$XDG_RUNTIME_DIR` and `$TMPDIR` has most
 room; it checks first and fails with the space it needs). It then runs
 `podman pull oci:<dir>` and moves `localhost/krytis-input:latest` only after all of that
 succeeded. A failure anywhere leaves the previous image, the previous state file and no
 temporary tag or directory.
+
+`oci-load.sh` runs the checkout itself instead of reading a pipe, because a tar stream cut
+off between members reads as a normal end of archive: `tarfile` raises nothing, and only
+the checkout's exit status shows the artifact was incomplete. Inside the loader, `pipefail`
+stops on that status before the tag moves. It also writes the new state to a `mktemp` file
+before moving the tag, serializes loads on `<state-file>.lock`, and puts the tag back if
+the final rename fails. `mise run oci-assemble-test` covers each of those failures.
 
 Two things this replaces `build-oci` for, and why each matters:
 
@@ -737,7 +745,7 @@ The env vars from `mise.toml` are already injected when running as a mise task.
 
 # Multiple calls or pipeline — use direct script call
 ./mise/tasks/bst show --deps all stacks/base-system.bst
-./mise/tasks/bst artifact checkout --tar - oci/krytis/image.bst | ./scripts/oci-load.sh load "$TAG" "$STATE" "$KEY"
+./mise/tasks/bst show --deps none --format '%{full-key}' oci/krytis/image.bst | cut -c1-12
 ```
 
 Never use `mise <other-task>` from inside a task script when the caller has flags to forward —

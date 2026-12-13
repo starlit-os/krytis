@@ -74,6 +74,8 @@ echo "==> Assembling and loading into podman..."
 # OCI layout: scripts/oci-assemble.py re-applies the setuid bits, modes and
 # capabilities the CAS cannot store and writes a deterministic OCI layout, and
 # oci-load.sh pulls it and moves the tag only once all of that succeeded.
-./mise/tasks/bst ${CONTAINER:-} ${PUSH:-} ${PULL:-} artifact checkout --tar - oci/krytis/image.bst \
-    | ./scripts/oci-load.sh load "$TARGET_TAG" "$STATE_FILE" "$KEY"
+# oci-load.sh runs the checkout itself, so a failed checkout stops it before
+# the tag moves.
+./scripts/oci-load.sh load "$TARGET_TAG" "$STATE_FILE" "$KEY" -- \
+    ./mise/tasks/bst ${CONTAINER:-} ${PUSH:-} ${PULL:-} artifact checkout --tar - oci/krytis/image.bst
 echo "==> Done: ${TARGET_TAG}"

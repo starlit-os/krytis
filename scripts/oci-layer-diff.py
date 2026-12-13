@@ -34,15 +34,17 @@ def sha256(path):
 
 
 def xattrs(path):
-    try:
-        return {n: os.getxattr(path, n, follow_symlinks=False).hex() for n in sorted(os.listxattr(path, follow_symlinks=False))}
-    except OSError:
-        return {}
+    # An unreadable xattr must fail the comparison, not read as "none".
+    return {n: os.getxattr(path, n, follow_symlinks=False).hex() for n in sorted(os.listxattr(path, follow_symlinks=False))}
+
+
+def walk_error(error):
+    raise error
 
 
 def snapshot(root):
     entries = {}
-    for dirpath, dirnames, filenames in os.walk(root):
+    for dirpath, dirnames, filenames in os.walk(root, onerror=walk_error):
         for name in [None] + dirnames + filenames:
             path = dirpath if name is None else os.path.join(dirpath, name)
             if name is None and dirpath != root:
@@ -67,7 +69,7 @@ def snapshot(root):
 
 
 def getcap(root):
-    out = subprocess.run(["getcap", "-r", root], capture_output=True, text=True).stdout
+    out = subprocess.run(["getcap", "-r", root], check=True, capture_output=True, text=True).stdout
     return sorted(line.replace(root, "", 1) for line in out.splitlines())
 
 
@@ -79,7 +81,9 @@ def config(image):
 def main(argv):
     if len(argv) != 3:
         sys.exit(f"usage: {argv[0]} <old-image> <new-image>")
-    old, new = argv[1], argv[2]
+    # Resolve both tags once, so a tag moved mid-run can't mix two images.
+    old, new = (podman("image", "inspect", "--format", "{{.Id}}", ref).strip() for ref in argv[1:3])
+    print(f"old {argv[1]} = {old[:12]}, new {argv[2]} = {new[:12]}")
     problems = []
     roots = {}
     try:

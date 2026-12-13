@@ -30,7 +30,9 @@ EPOCH = 1321009871
 CAP = bytes.fromhex("0100000280000000000000000000000000000000")
 # Not valid UTF-8 and full of NULs: must round-trip byte for byte.
 ODD = b"\x00\xff\xfe\x00\x80krytis\x00\xc3("
-TEST_TAG = "localhost/krytis-oci-load-test:latest"
+# Per-run name, so two runs on one machine never touch each other's images.
+TEST_REPO = f"localhost/krytis-oci-load-test-{os.getpid()}"
+TEST_TAG = f"{TEST_REPO}:latest"
 
 
 def artifact_tar(records, entries):
@@ -227,13 +229,20 @@ class LoadTest(unittest.TestCase):
         self.tmp = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, self.tmp)
         self.addCleanup(lambda: podman("rmi", "-f", TEST_TAG, check=False))
-        self.state = self.tmp / "state"
+        self.state_dir = self.tmp / "state.d"
+        self.state_dir.mkdir()
+        self.addCleanup(self.state_dir.chmod, 0o755)
+        self.state = self.state_dir / "state"
         self.env = dict(os.environ, OCI_LOAD_NEED_KB="1024", TMPDIR=str(self.tmp))
+        self.layouts_before = set(self.layout_dirs())
 
-    def load(self, data, key="key1", env=None):
+    def load(self, data, key="key1", env=None, exit_code=0):
+        artifact = self.tmp / "artifact.tar"
+        artifact.write_bytes(data)
+        producer = ["sh", "-c", f'cat "$1"; exit {exit_code}', "sh", str(artifact)]
         return subprocess.run(
-            [str(LOAD), "load", TEST_TAG, str(self.state), key],
-            input=data, env=env or self.env, capture_output=True,
+            [str(LOAD), "load", TEST_TAG, str(self.state), key, "--", *producer],
+            env=env or self.env, capture_output=True,
         )
 
     def fresh(self, key="key1", env=None):
@@ -242,11 +251,15 @@ class LoadTest(unittest.TestCase):
     def image_id(self):
         return podman("image", "inspect", TEST_TAG, "--format", "{{.Id}}").stdout.strip()
 
+    def layout_dirs(self):
+        return [p for base in ("/var/tmp", str(self.tmp), os.environ.get("XDG_RUNTIME_DIR", "/nonexistent"))
+                if os.path.isdir(base) for p in Path(base).glob("krytis-oci-load.*")]
+
     def leftovers(self):
         tags = podman("images", "--format", "{{.Repository}}:{{.Tag}}").stdout.split()
-        dirs = [p for base in ("/var/tmp", str(self.tmp), os.environ.get("XDG_RUNTIME_DIR", "/nonexistent"))
-                if os.path.isdir(base) for p in Path(base).glob("krytis-oci-load.*")]
-        return [t for t in tags if t.startswith("localhost/krytis-oci-load-test:load-")], dirs
+        dirs = [p for p in self.layout_dirs() if p not in self.layouts_before]
+        state_tmps = [p for p in self.state_dir.iterdir() if p.name.startswith("state.") and p.name != "state.lock"]
+        return [t for t in tags if t.startswith(f"{TEST_REPO}:load-")], dirs + state_tmps
 
     def test_load_is_reproducible_and_keeps_metadata(self):
         data = artifact_tar(SAMPLE_RECORDS, SAMPLE_ENTRIES)
@@ -289,6 +302,30 @@ class LoadTest(unittest.TestCase):
         self.assertEqual(self.state.read_text(), before_state)
         self.assertEqual(self.leftovers(), ([], []))
 
+
+    def test_failed_checkout_promotes_nothing(self):
+        self.assertEqual(self.load(artifact_tar(SAMPLE_RECORDS, SAMPLE_ENTRIES)).returncode, 0)
+        before_id, before_state = self.image_id(), self.state.read_text()
+        # A complete tar from a producer that then fails, as a checkout cut short
+        # between members looks to the assembler.
+        changed = SAMPLE_ENTRIES + [("extra", "file", b"x")]
+        result = self.load(artifact_tar(SAMPLE_RECORDS, changed), key="key2", exit_code=3)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(self.image_id(), before_id)
+        self.assertEqual(self.state.read_text(), before_state)
+        self.assertEqual(self.leftovers(), ([], []))
+
+    def test_unwritable_state_keeps_previous_image_and_state(self):
+        self.assertEqual(self.load(artifact_tar(SAMPLE_RECORDS, SAMPLE_ENTRIES)).returncode, 0)
+        before_id, before_state = self.image_id(), self.state.read_text()
+        self.state_dir.chmod(0o555)
+        changed = SAMPLE_ENTRIES + [("extra", "file", b"x")]
+        result = self.load(artifact_tar(SAMPLE_RECORDS, changed), key="key2")
+        self.state_dir.chmod(0o755)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(self.image_id(), before_id)
+        self.assertEqual(self.state.read_text(), before_state)
+        self.assertEqual(self.leftovers(), ([], []))
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
