@@ -61,11 +61,17 @@ def needs_record(kind, st, xattrs):
     return False
 
 
+def raise_walk_error(error):
+    raise error
+
+
 def dump(root):
     """Return the manifest records for the tree at root, sorted by path."""
     records = []
     errors = []
-    for dirpath, dirnames, filenames in os.walk(root):
+    # A directory os.walk can't read would otherwise drop out of the manifest
+    # silently, and its files would ship without their metadata.
+    for dirpath, dirnames, filenames in os.walk(root, onerror=raise_walk_error):
         dirnames.sort()
         names = [(dirpath, None)] if dirpath == root else []
         names += [(os.path.join(dirpath, n), n) for n in sorted(dirnames + filenames)]

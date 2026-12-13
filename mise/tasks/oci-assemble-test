@@ -154,6 +154,16 @@ class DumpTest(unittest.TestCase):
             DUMP["dump"](str(self.tmp))
         self.assertIn("hardlinked", str(caught.exception))
 
+    @unittest.skipIf(os.geteuid() == 0, "root reads a 000 directory anyway")
+    def test_unreadable_directory_is_fatal(self):
+        locked = self.tmp / "locked"
+        locked.mkdir(mode=0o755)
+        (locked / "x").write_text("x")
+        locked.chmod(0)
+        self.addCleanup(locked.chmod, 0o755)
+        with self.assertRaises(PermissionError):
+            DUMP["dump"](str(self.tmp))
+
 
 class AssembleTest(unittest.TestCase):
     def setUp(self):
@@ -253,12 +263,13 @@ class LoadTest(unittest.TestCase):
 
     def layout_dirs(self):
         return [p for base in ("/var/tmp", str(self.tmp), os.environ.get("XDG_RUNTIME_DIR", "/nonexistent"))
-                if os.path.isdir(base) for p in Path(base).glob("krytis-oci-load.*")]
+                if os.path.isdir(base) for pattern in ("krytis-oci-load.*", "krytis-oci-assemble.*")
+                for p in Path(base).glob(pattern)]
 
     def leftovers(self):
         tags = podman("images", "--format", "{{.Repository}}:{{.Tag}}").stdout.split()
         dirs = [p for p in self.layout_dirs() if p not in self.layouts_before]
-        state_tmps = [p for p in self.state_dir.iterdir() if p.name.startswith("state.") and p.name != "state.lock"]
+        state_tmps = [p for p in self.state_dir.iterdir() if p.name.startswith("state.")]
         return [t for t in tags if t.startswith(f"{TEST_REPO}:load-")], dirs + state_tmps
 
     def test_load_is_reproducible_and_keeps_metadata(self):

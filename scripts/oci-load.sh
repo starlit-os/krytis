@@ -19,8 +19,8 @@
 # archive, so the producer's exit status is the only sign of a failed
 # checkout; running it here lets pipefail catch it before anything is
 # promoted. A failure leaves the previous <tag>, the previous state and no
-# temporary tag or layout behind. Loads of one state file are serialized on
-# <state-file>.lock.
+# temporary tag or layout behind. Loads into one tag are serialized on a
+# per-tag lock in $XDG_RUNTIME_DIR.
 # OCI_ASSEMBLE overrides the assembler path (load-image-test uses it).
 set -euo pipefail
 
@@ -53,7 +53,10 @@ load)
         exit 2
     fi
     shift
-    exec 9>"${state_file}.lock"
+    # One lock per target tag, shared by every worktree that loads into it,
+    # so two loads can't interleave their promotion and rollback.
+    lock_dir="${XDG_RUNTIME_DIR:-$(dirname "$state_file")}"
+    exec 9>"${lock_dir}/krytis-oci-load.$(printf '%s' "$tag" | tr -c 'A-Za-z0-9._-' '_').lock"
     flock 9
     # Put the layout wherever there is most room: /var/tmp, or the runtime dir.
     tmpbase=/var/tmp
@@ -73,24 +76,33 @@ load)
     layout=$(mktemp -d -p "$tmpbase" krytis-oci-load.XXXXXX)
     tmp_tag="${tag%:*}:load-$$"
     state_tmp=""
+    # Run and hash one private copy, so an edit to the assembler mid-load
+    # can't record a hash for code that didn't produce this image.
+    assembler=$(mktemp -p "$tmpbase" krytis-oci-assemble.XXXXXX)
     cleanup() {
         rm -rf -- "$layout"
+        rm -f -- "$assembler"
         [ -z "$state_tmp" ] || rm -f -- "$state_tmp"
         podman untag "$tmp_tag" "$tmp_tag" >/dev/null 2>&1 || true
     }
     trap cleanup EXIT
-    "$@" | python3 -I "$ASSEMBLE" "$layout"
+    cat -- "$ASSEMBLE" > "$assembler"
+    assembler_sha=$(sha256sum "$assembler" | cut -d' ' -f1)
+    "$@" | python3 -I "$assembler" "$layout"
     id=$(podman pull -q "oci:${layout}")
     podman tag "$id" "$tmp_tag"
     # Write the new state before promoting, so a state dir that can't be
     # written fails while <tag> still holds the previous image.
     state_tmp=$(mktemp "${state_file}.XXXXXX")
-    echo "$key $(assembler_hash) $id" > "$state_tmp"
+    echo "$key $assembler_sha $id" > "$state_tmp"
     prev_id=$(podman image inspect "$tag" --format '{{.Id}}' 2>/dev/null || true)
     podman tag "$id" "$tag"
     if ! mv -f "$state_tmp" "$state_file"; then
-        # Put <tag> back so it and the state file still agree.
-        if [ -n "$prev_id" ]; then podman tag "$prev_id" "$tag"; else podman untag "$id" "$tag" || true; fi
+        # Put <tag> back so it and the state file still agree, unless
+        # something outside the lock has moved it since.
+        if [ "$(podman image inspect "$tag" --format '{{.Id}}' 2>/dev/null || true)" = "$id" ]; then
+            if [ -n "$prev_id" ]; then podman tag "$prev_id" "$tag"; else podman untag "$id" "$tag" || true; fi
+        fi
         echo "==> ERROR: could not write ${state_file}; ${tag} left as it was" >&2
         exit 1
     fi

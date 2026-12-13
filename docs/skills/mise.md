@@ -319,8 +319,10 @@ temporary tag or directory.
 off between members reads as a normal end of archive: `tarfile` raises nothing, and only
 the checkout's exit status shows the artifact was incomplete. Inside the loader, `pipefail`
 stops on that status before the tag moves. It also writes the new state to a `mktemp` file
-before moving the tag, serializes loads on `<state-file>.lock`, and puts the tag back if
-the final rename fails. `mise run oci-assemble-test` covers each of those failures.
+before moving the tag, serializes loads into one tag on a per-tag lock in
+`$XDG_RUNTIME_DIR` (shared by every worktree), and puts the tag back if the final rename
+fails and the tag still holds its own image. It runs and hashes one private copy of the
+assembler, so the recorded hash always matches the code that produced the image. `mise run oci-assemble-test` covers each of those failures.
 
 Two things this replaces `build-oci` for, and why each matters:
 
