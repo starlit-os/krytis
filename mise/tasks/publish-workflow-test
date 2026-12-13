@@ -1,0 +1,51 @@
+#!/usr/bin/env python3
+#MISE description="Check publish routing and exercise the main-tip gate offline"
+import subprocess
+from pathlib import Path
+
+import yaml
+
+workflows = Path(".github/workflows")
+jobs = yaml.safe_load((workflows / "publish.yml").read_text())["jobs"]
+cache = yaml.safe_load((workflows / "cache-warm.yml").read_text())
+warm = jobs["warm"]
+publish = jobs["publish"]
+assert warm["needs"] == ["gate", "check"]
+assert warm["uses"] == "./.github/workflows/cache-warm.yml"
+assert warm["permissions"] == cache["permissions"] == {"contents": "read"}
+assert warm["secrets"] == {
+    token: "${{ secrets." + token + " }}"
+    for token in ("BUILDBARN_PUSH_TOKEN", "BUILDBARN_PULL_TOKEN")
+}
+assert warm["with"] == {"publish_sha": "${{ github.sha }}"}
+vps = cache["jobs"]["warm-cache"]
+assert "krytis-vps" in vps["runs-on"] and "environment" not in vps
+checkout = next(step for step in vps["steps"] if "checkout@" in step.get("uses", ""))
+assert checkout["with"]["ref"] == "${{ github.sha }}"
+assert "inputs.publish_sha" in cache["concurrency"]["group"]
+assert jobs["repro"]["needs"] == "gate"
+assert jobs["revalidate"]["needs"] == "warm"
+assert publish["needs"] == ["warm", "revalidate"]
+assert publish["runs-on"].startswith("blacksmith-")
+for condition in ("needs.gate.result == 'success'", "needs.check.outputs.publish != 'false'",
+                  "!inputs.repro_test", "!cancelled()"):
+    assert condition in warm["if"]
+for job in (jobs["revalidate"], publish):
+    assert "needs.warm.result == 'success'" in job["if"]
+    assert job["steps"][0] == jobs["gate"]["steps"][0]
+assert "needs.revalidate.result == 'success'" in publish["if"]
+names = {step["name"] for step in publish["steps"]}
+assert {"Toolchain cache gate", "Gate on warm bow cache"} <= names
+
+# Execute the actual gate with a stub API and no credentials.
+main = "refs/heads/main"
+for ref, tip, expected in [(main, "abc", True), (main, "def", False),
+                           (main, "", False), ("refs/tags/main", "abc", False)]:
+    result = subprocess.run(
+        ["/bin/bash", "-ec", 'gh() { echo "$TIP_REPLY"; }\n' + jobs["gate"]["steps"][0]["run"]],
+        env={"RUN_REF": ref, "RUN_SHA": "abc", "TIP_REPLY": tip, "PATH": "/nonexistent"},
+        capture_output=True,
+        check=False,
+    )
+    assert (result.returncode == 0) == expected, (ref, tip, result)
+print("Publish workflow and offline main-tip checks passed")
