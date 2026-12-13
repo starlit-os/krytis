@@ -5,18 +5,8 @@ on:
     # 03:30 UTC, weekdays (#824 option A). Not top-of-the-hour, for the
     # GitHub-scheduler-delay reason in track-bst-sources.yml's comment.
     #
-    # Last link in the weekday chain, ~110min after cache-warm.yml's 01:41:
-    #   00:13 track -> 01:41 cache-warm -> 03:30 publish (here)
-    # `mise run build --pull` reads the same bow cache cache-warm pushes to,
-    # so the spacing is what makes a scheduled publish cheap rather than a
-    # cold build. A publish that lands on a tree cache-warm has not covered —
-    # it is still running, or something heavy merged behind it — is refused
-    # by the "Gate on warm bow cache" step below rather than compiled here.
-    #
-    # `1-5` matches cache-warm.yml deliberately. A weekend publish would run
-    # against a cache no cache-warm had refreshed that day, which is the one
-    # case where the spacing above buys nothing — and it would publish an
-    # image built from a tree nobody was around to have merged to.
+    # GitHub can delay the daily cache-warm run past this weekday job.
+    # "Gate on warm bow cache" checks coverage before the build.
     #
     # Option B (routing this to the krytis-vps runner) was investigated and
     # declined — see docs/plans/done/2026-09-25-publish-on-krytis-vps-verification.md.

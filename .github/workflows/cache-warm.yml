@@ -15,21 +15,10 @@ on:
       - pyproject.toml
       - uv.lock
   schedule:
-    # 01:41 UTC, not top-of-the-hour (see track-bst-sources.yml's cron
-    # comment — same GitHub-scheduler-delay finding, both workflows were on
-    # '0 6' and drifted in lockstep). ~90min after track-bst-sources.yml's
-    # 00:13. Tracking PRs merge themselves at any hourly pass once their
-    # Merge-At passes (scripts/tracking-merge.sh), so this builds whatever
-    # has landed by 01:41; the 00:13 pass's merges get a window to land
-    # first.
-    #
-    # Moved 5h earlier (was 06:41) with the rest of the chain in #824, which
-    # added publish.yml's own schedule downstream of this one:
-    #   00:13 track -> 01:41 cache-warm (here) -> 03:30 publish
-    # The 90min spacing above is unchanged; publish sits a further ~110min
-    # out. Weekday-only is also unchanged, and publish.yml matches it
-    # (`30 3 * * 1-5`) so neither runs against a cache the other skipped.
-    - cron: '41 1 * * 1-5'
+    # Daily backstop (#2063). GitHub can create the run hours after
+    # 01:41 UTC, even after publish. See docs/skills/ci-runner.md
+    # § Scheduled Workflow Cron Delay.
+    - cron: '41 1 * * *'
   workflow_dispatch:
 
 permissions: read-all

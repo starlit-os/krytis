@@ -139,7 +139,7 @@ Likely causes, in order, and what to check:
    cache report).
 4. **The junction ref, `project.conf` or `include/` changed** in the branch or on `main`.
    This one is a real cache miss; the user still decides whether to spend the hours now.
-   The nightly cache-warm builds `main` only, so a junction-bump branch never gets its
+   The daily cache-warm builds `main` only, so a junction-bump branch never gets its
    toolchain warmed by waiting. Once the user approves, dispatch it on the branch:
    `gh workflow run cache-warm.yml --ref <branch>`. A bare `gh workflow run cache-warm.yml`
    warms `main` again and leaves the branch's toolchain missing. On 2026-10-31 the
