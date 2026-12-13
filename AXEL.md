@@ -174,18 +174,33 @@ So split a Rex pane beside the thread's stream pane and run the task there. Veri
 `mise run boot-test` on 2026-11-29 (#1567). The owner entered the PIN and touched the key in
 the new pane, and the test passed.
 
-1. Find the stream pane. Its label is the thread's opening prompt:
+1. Find the thread pane: the big stream pane that shows the thread's conversation. Each
+   thread is a window in the `axel` session, and the **window's** label is the thread's
+   opening prompt. Inside it, the stream pane is the block labelled `thread`. Its neighbours
+   are the small `compose` box (where the owner types) and the `tokens` bar.
 
    ```shell
-   rex session ls --json                        # the session labelled "axel"
-   rex session inspect <session-id> --json      # the block whose label starts with the prompt
+   S=$(rex session ls --json | jq -r '.sessions[] | select(.label=="axel") | .session_id')
+   rex session inspect "$S" --json | jq -r --arg p "<start of the opening prompt>" \
+     '.windows[] | select(.label | startswith($p)) as $w
+      | $w.layers[].blocks[] | select(.label=="thread") | "\(.block_id)\t\($w.label)"'
    ```
+
+   It prints one `block-id<TAB>window label` line per match. Use the block only when exactly
+   one line comes back. Two threads can open with the same words, so if several match, make
+   the prompt prefix longer until one is left. Never pick the first match blindly, or the
+   pane opens in another thread's window.
+
+   Anchor on that `thread` block. Don't use the window's `focused_block_id`: that is usually
+   the `compose` box. A split beside it is squeezed into the bottom row under the input,
+   where the owner has to hunt for the PIN prompt. That happened on #1582 (2026-12-12): four
+   root-step panes opened beside `compose` instead of beside the thread.
 
 2. Split beside it. Run the task from the worktree, keep the pane open when it exits, and
    tee to a log the agent can read:
 
    ```shell
-   rex split -s <session-id> -b <stream-block-id> --split=right --ratio 45 \
+   rex split -s "$S" -b <thread-block-id> --split=right --ratio 45 \
      --label "boot-test #<issue>" --keep-open --focus=false -c <worktree> --json -- \
      sh -c 'mise run heavy-lock -- mise run boot-test --image localhost/krytis:gh<issue> 2>&1 | tee /var/tmp/<branch>-boot-test.log; echo "exit=$?" >>/var/tmp/<branch>-boot-test.log'
    ```
