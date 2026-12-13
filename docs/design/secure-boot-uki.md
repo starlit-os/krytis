@@ -451,7 +451,7 @@ tools; `oci/krytis/stack.bst` pulls the stack in.
 
 **Prerequisite for registry publishes**, and it is met. `publish.yml` builds and
 publishes the sealed image after the unsigned one is pushed, signed and verified,
-on every run (the per-run `publish_sealed=false` opt-out was removed in #2084). Key
+on every publish (the per-run `publish_sealed=false` opt-out was removed in #2084). Key
 custody took the *variant* of the plan in decision 4 above: the six UEFI keys are
 **not** GitHub secrets — they stay in the Proton
 Pass vault `fnox.toml` points at, and CI holds one `PROTON_PASS_PAT` to reach them.
