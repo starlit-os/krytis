@@ -878,7 +878,9 @@ The `image.bst` script must run steps in this order:
 4. `glib-compile-schemas /layer/usr/share/glib-2.0/schemas`
 5. `ldconfig -r /layer -f /etc/ld.so.conf.build` (see § `ldconfig -r <root>` below)
 6. `FONTCONFIG_SYSROOT=/layer fc-cache -f`
-7. `oci-metadata-dump /layer` — record the modes, owners and xattrs the CAS will drop
+7. `oci-metadata-dump --architecture "%{go-arch}" /layer` — record the modes, owners and
+   xattrs the CAS will drop, plus the image architecture, in a header line the assembler
+   requires
 
 There is no `build-oci` step any more (#2078): the artifact is `/layer` itself
 (`install-root: /layer`), and `load-image` assembles the OCI layer outside BuildStream

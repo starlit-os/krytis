@@ -35,7 +35,7 @@ TEST_REPO = f"localhost/krytis-oci-load-test-{os.getpid()}"
 TEST_TAG = f"{TEST_REPO}:latest"
 
 
-def artifact_tar(records, entries):
+def artifact_tar(records, entries, architecture="amd64"):
     """A tar shaped like BuildStream's export_to_tar: './' names, sorted, 0:0."""
     buf = io.BytesIO()
     with tarfile.open(fileobj=buf, mode="w", format=tarfile.GNU_FORMAT) as t:
@@ -53,7 +53,8 @@ def artifact_tar(records, entries):
                 info.size = len(data)
                 t.addfile(info, io.BytesIO(data))
         if records is not None:
-            add(MANIFEST, "file", "".join(json.dumps(r, sort_keys=True) + "\n" for r in records).encode())
+            lines = ([{"image": {"architecture": architecture}}] if architecture else []) + records
+            add(MANIFEST, "file", "".join(json.dumps(r, sort_keys=True) + "\n" for r in lines).encode())
         for entry in entries:
             add(*entry)
     return buf.getvalue()
@@ -208,6 +209,16 @@ class AssembleTest(unittest.TestCase):
         self.assertEqual(config["created"], "2011-11-11T11:11:11Z")
         self.assertEqual(config["config"]["Labels"]["containers.bootc"], "1")
         self.assertEqual(config["history"], [{"comment": "Import Krytis layer"}])
+        self.assertEqual(config["architecture"], "amd64")
+
+    def test_architecture_comes_from_the_manifest(self):
+        digest = assemble(artifact_tar(SAMPLE_RECORDS, SAMPLE_ENTRIES, architecture="arm64"), self.tmp / "out")
+        config = json.loads((self.tmp / "out/blobs/sha256" / digest.split(":")[1]).read_text())
+        self.assertEqual(config["architecture"], "arm64")
+
+    def test_manifest_without_header_is_refused(self):
+        with self.assertRaisesRegex(ASM["AssembleError"], "no image header"):
+            assemble(artifact_tar(SAMPLE_RECORDS, SAMPLE_ENTRIES, architecture=None), self.tmp / "out")
 
     def test_manifest_must_come_first(self):
         data = artifact_tar(None, [("aaa", "file", b"x")] + [(MANIFEST, "file", b"")] + SAMPLE_ENTRIES)

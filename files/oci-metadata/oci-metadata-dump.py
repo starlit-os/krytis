@@ -106,14 +106,16 @@ def dump(root):
 
 
 def main(argv):
-    if len(argv) != 2:
-        sys.exit(f"usage: {argv[0]} <root>")
-    root = argv[1]
+    if len(argv) != 4 or argv[1] != "--architecture" or not argv[2]:
+        sys.exit(f"usage: {argv[0]} --architecture <oci-arch> <root>")
+    architecture, root = argv[2], argv[3]
     records = dump(root)
     with open(os.path.join(root, MANIFEST_NAME), "w", encoding="utf-8") as out:
+        # Header line: image-level facts the assembler can't read off the tree.
+        out.write(json.dumps({"image": {"architecture": architecture}}, sort_keys=True) + "\n")
         for record in records:
             out.write(json.dumps(record, sort_keys=True) + "\n")
-    print(f"oci-metadata-dump: recorded {len(records)} entries in {MANIFEST_NAME}")
+    print(f"oci-metadata-dump: recorded {len(records)} entries for {architecture} in {MANIFEST_NAME}")
 
 
 if __name__ == "__main__":

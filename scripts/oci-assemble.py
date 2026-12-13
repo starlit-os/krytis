@@ -85,12 +85,17 @@ class HashingWriter:
 
 
 def read_manifest(source, member):
+    """Return (image, records): the header line's image facts, and records by path."""
+    lines = source.extractfile(member).read().decode("utf-8").splitlines()
+    header = json.loads(lines[0]) if lines else {}
+    image = header.get("image")
+    if not isinstance(image, dict) or not image.get("architecture"):
+        raise AssembleError(f"{MANIFEST_NAME} has no image header line; rebuild image.bst with this oci-metadata-dump")
     records = {}
-    data = source.extractfile(member).read().decode("utf-8")
-    for line in data.splitlines():
+    for line in lines[1:]:
         record = json.loads(line)
         records[record["path"]] = record
-    return records
+    return image, records
 
 
 def apply_record(info, record):
@@ -127,7 +132,7 @@ def _copy_members(source, out, writer):
         name = normalize(member.name)
         if manifest is None:
             if name == MANIFEST_NAME:
-                manifest = read_manifest(source, member)
+                image, manifest = read_manifest(source, member)
                 continue
             if member.isdir() and name == ".":
                 continue
@@ -173,7 +178,7 @@ def _copy_members(source, out, writer):
         raise AssembleError(f"{len(manifest)} manifest entries never appeared in the artifact: {missing}")
     out.close()
     source.close()
-    return writer.sha.hexdigest(), writer.size
+    return writer.sha.hexdigest(), writer.size, image
 
 
 def write_blob(blobs, data):
@@ -188,12 +193,13 @@ def assemble(source_stream, outdir):
     os.makedirs(blobs)
     tmp_layer = os.path.join(blobs, ".layer.tmp")
     with open(tmp_layer, "wb") as layer_file:
-        layer_digest, layer_size = write_layer(source_stream, layer_file)
+        layer_digest, layer_size, image = write_layer(source_stream, layer_file)
     os.rename(tmp_layer, os.path.join(blobs, layer_digest))
 
     config = {
         "created": CREATED,
-        "architecture": "amd64",
+        # From image.bst's %{go-arch}, as build-oci used it.
+        "architecture": image["architecture"],
         "os": "linux",
         "config": IMAGE_CONFIG,
         "rootfs": {"type": "layers", "diff_ids": [f"sha256:{layer_digest}"]},

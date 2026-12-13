@@ -133,4 +133,6 @@ config:
       # /layer/.krytis-oci-metadata.jsonl. fakecap (LD_PRELOAD above) answers
       # the xattr reads for capabilities the initial scripts set. load-image's
       # scripts/oci-assemble.py re-applies it and drops the file (#2078).
-      %{libexecdir}/krytis/oci-metadata-dump /layer
+      # The image config's architecture comes from here too, as it did for
+      # build-oci.
+      %{libexecdir}/krytis/oci-metadata-dump --architecture "%{go-arch}" /layer
