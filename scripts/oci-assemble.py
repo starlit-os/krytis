@@ -24,6 +24,7 @@ of its artifact (files/oci-metadata/oci-metadata-dump.py). This script:
 Usage: oci-assemble.py <output-dir> < artifact.tar
 """
 
+import contextlib
 import hashlib
 import json
 import os
@@ -109,6 +110,17 @@ def write_layer(source_stream, layer_file):
     source = tarfile.open(fileobj=source_stream, mode="r|")
     writer = HashingWriter(layer_file)
     out = tarfile.open(fileobj=writer, mode="w|", format=tarfile.PAX_FORMAT)
+    try:
+        return _copy_members(source, out, writer)
+    except BaseException:
+        # Close the half-written stream now, while the caller's file is still
+        # open; otherwise tarfile flushes it from __del__ into a closed file.
+        with contextlib.suppress(Exception):
+            out.close()
+        raise
+
+
+def _copy_members(source, out, writer):
     manifest = None
     seen_root = False
     for member in source:

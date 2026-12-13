@@ -260,7 +260,7 @@ class LoadTest(unittest.TestCase):
         out = subprocess.run(
             ["podman", "unshare", "sh", "-c",
              f'm=$(podman image mount {TEST_TAG}); stat -c "%a %n" "$m/usr/bin/sudo" "$m/etc/shadow"; '
-             f'getfattr -n security.capability -e hex --only-values "$m/usr/bin/newuidmap" | od -An -tx1 | tr -d " \\n"; '
+             f'python3 -I -c "import os, sys; print(os.getxattr(sys.argv[1], \'security.capability\').hex())" "$m/usr/bin/newuidmap" 2>&1; '
              f'podman image unmount {TEST_TAG} >/dev/null'],
             check=True, capture_output=True, text=True,
         ).stdout
