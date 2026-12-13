@@ -25,24 +25,12 @@ on:
     - cron: '30 3 * * 1-5'
   workflow_dispatch:
     inputs:
-      report_only:
-        description: 'Report vulnerabilities without blocking the run (default: block on Critical)'
-        type: boolean
-        default: false
-      publish_sealed:
-        description: 'Also build and publish the sealed (signed UKI) image to :sealed. Needs the PROTON_PASS_PAT secret; runs after the unsigned image is published and verified.'
-        type: boolean
-        default: true
       force_publish:
         description: 'Publish even if this version is already pushed and promoted (re-sign, refresh the SBOM and vulnerability report)'
         type: boolean
         default: false
-      allow_cold_cache:
-        description: 'Build even when bow lacks most of the tree (a multi-hour from-scratch compile on this runner). Default: refuse and point at cache-warm.yml.'
-        type: boolean
-        default: false
       repro_test:
-        description: 'Publish nothing: build and load the unsigned image, pull the UEFI keys, and run mise run seal-repro-test (two no-cache seals, byte-compared). Runs even when this version is already published. The other inputs except allow_cold_cache are ignored. #1582'
+        description: 'Publish nothing: build and load the unsigned image, pull the UEFI keys, and run mise run seal-repro-test (two no-cache seals, byte-compared). Runs even when this version is already published. force_publish is ignored. #1582'
         type: boolean
         default: false
 
@@ -57,21 +45,16 @@ concurrency:
 
 env:
   MISE_TASK_RUN_AUTO_INSTALL: "false"
-  # Every `inputs.*` is null on a `schedule` event, so a bare
-  # `if: inputs.publish_sealed` would silently skip the whole sealed
-  # half of the publish job on every cron run — republishing :latest and
-  # never refreshing :sealed, which is the artifact users actually boot
-  # under Secure Boot. Resolved once here rather than repeated at each
-  # sealed step, so they cannot drift apart. Workflow-level because the
-  # check job reads it too.
+  # Every `inputs.*` is null on a `schedule` event. Both inputs are safe
+  # when null: force_publish falsy means the check below decides, and
+  # repro_test falsy means the publish job runs and the repro job doesn't.
+  # A scheduled run always carries the default branch, which the ref gate
+  # accepts.
   #
-  # The other inputs are safe when null and deliberately left alone:
-  # report_only falsy means the severity gate blocks (the strict default),
-  # force_publish falsy means the check below decides, allow_cold_cache falsy means the cold-cache gate
-  # enforces, repro_test falsy means the publish job runs and the repro job
-  # doesn't. A scheduled run always carries the default branch, which the
-  # ref gate accepts.
-  PUBLISH_SEALED: ${{ github.event_name == 'schedule' || inputs.publish_sealed }}
+  # Every publish blocks on Critical findings, refuses a cold bow cache and
+  # publishes :sealed too. The dispatch inputs that relaxed those
+  # (report_only, allow_cold_cache, publish_sealed) were removed in #2084:
+  # each let one run publish what the default never would.
 
 jobs:
   gate:
@@ -158,9 +141,10 @@ jobs:
         # Raw call: it needs only git, curl and jq, which the runner has, so
         # no mise setup. A raw call gets no flag parsing; the task reads its
         # flags from usage_* variables, which `mise run` would set from
-        # `--sealed`, so set the one it needs here.
+        # `--sealed`, so set the one it needs here. Every publish has a
+        # sealed half, so the check always covers :sealed too.
         env:
-          usage_sealed: ${{ env.PUBLISH_SEALED }}
+          usage_sealed: "true"
         run: ./mise/tasks/publish-check
 
   publish:
@@ -328,13 +312,7 @@ jobs:
         # buildstream-sbom reads static element/source metadata via
         # `bst show` — it does not require the image to be built.
         id: vuln-scan
-        run: |
-          if [[ "${{ inputs.report_only }}" == "true" ]]; then
-            echo "::notice::report_only=true — vulnerability scan will not block the build"
-            mise run vuln-scan
-          else
-            mise run vuln-scan --fail-on critical
-          fi
+        run: mise run vuln-scan --fail-on critical
 
       - name: Gate on warm bow cache
         # The toolchain gate above stops the worst case, a compiler rebuild.
@@ -347,12 +325,10 @@ jobs:
         # `mise run bow-cache-check` counts the elements the build below would
         # actually compile (bst's own plan, not the closure) and fails above
         # 100. Warm days cost one remote query. See docs/skills/ci-runner.md
-        # § Publish refuses a cold bow cache.
-        #
-        # allow_cold_cache is null on schedule -> falsy -> the gate enforces,
-        # which is the safe answer for the unattended run.
+        # § Publish refuses a cold bow cache. There is no override: warm bow
+        # first (cache-warm.yml, or `mise run build --push` on a machine with
+        # the push token), then re-run.
         id: cache-gate
-        if: ${{ !inputs.allow_cold_cache }}
         env:
           BUILDBARN_PULL_TOKEN: ${{ secrets.BUILDBARN_PULL_TOKEN }}
           # Same cap as the toolchain check above (#1507).
@@ -383,13 +359,7 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         # --version-only: :latest moves later, in the promote step, and only to
         # a digest whose signature verifies (#1458).
-        run: |
-          if [[ "${{ inputs.report_only }}" == "true" ]]; then
-            echo "::notice::report_only=true — vulnerability scan will not block this run"
-            mise run push --version-only
-          else
-            mise run push --version-only --fail-on critical
-          fi
+        run: mise run push --version-only --fail-on critical
 
       # Key custody: neither the static cosign key (#418) nor the six UEFI keys
       # are GitHub secrets. They live in the Proton Pass vault the whole project
@@ -493,13 +463,12 @@ jobs:
       # ── Sealed image (#448) ────────────────────────────────────────────────
       # Deliberately after the unsigned image is published, signed, verified
       # and promoted: the sealed build is the newer, less-exercised path, and a
-      # failure in it must not cost us the primary artifact. Everything below is
-      # skipped when publish_sealed=false.
+      # failure in it must not cost us the primary artifact. Every publish runs
+      # it, scheduled or dispatched (#2084).
       #
       # The sealed half reuses the Proton Pass session from 'Authenticate to
       # Proton Pass' above for the six UEFI keys.
       - name: Pull secure boot keys
-        if: env.PUBLISH_SEALED == 'true'
         run: mise run pull-keys
 
       - name: Build sealed image
@@ -519,7 +488,6 @@ jobs:
         # proof that two seals match. `mise run seal-repro-test` checks that,
         # and the `repro` job below runs it here (repro_test=true). The epoch
         # keeps clock-epoch's mtime, which systemd's boot clock check reads (#1595).
-        if: env.PUBLISH_SEALED == 'true'
         run: mise run seal-uki
 
       - name: Rechunk :sealed into component layers
@@ -529,12 +497,10 @@ jobs:
         # verify-composefs-digest on the result before returning, so a
         # mismatch fails here instead of on a user's install
         # (docs/skills/secure-boot.md § Chunk after sealing, not before).
-        if: env.PUBLISH_SEALED == 'true'
         run: mise run chunkify --tag localhost/krytis:sealed --drop-root-copy
 
       - name: Push sealed version tag
         id: push-sealed
-        if: env.PUBLISH_SEALED == 'true'
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         # A separate digest file: the unsigned push already wrote
@@ -542,17 +508,11 @@ jobs:
         # here would silently re-point the primary image's signature record at
         # the sealed one. --version-only for the same reason as the unsigned
         # push: :sealed moves in the promote step below (#1458).
-        run: |
-          if [[ "${{ inputs.report_only }}" == "true" ]]; then
-            mise run push --sealed --version-only --digest-file krytis-sealed-digests.env
-          else
-            mise run push --sealed --version-only --fail-on critical --digest-file krytis-sealed-digests.env
-          fi
+        run: mise run push --sealed --version-only --fail-on critical --digest-file krytis-sealed-digests.env
 
       - name: Sign sealed image with cosign
         # Same contract as the unsigned image: blocking, and :sealed only moves
         # once this succeeds.
-        if: env.PUBLISH_SEALED == 'true'
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: mise run sign --only image --digest-file krytis-sealed-digests.env
@@ -563,7 +523,6 @@ jobs:
         # db key pulled above, so build-iso never needs a key: it finds the UKI
         # as an OCI referrer of the payload's digest. Blocking and before the
         # promote, so no :sealed ever exists without its live UKI.
-        if: env.PUBLISH_SEALED == 'true'
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: mise run seal-live-uki --attach --digest-file krytis-sealed-digests.env
@@ -574,27 +533,24 @@ jobs:
         # Dakota's live hook, with the seed's live command line. Same key and the
         # same reason as the step above; build-live-iso finds it by the payload's
         # config digest.
-        if: env.PUBLISH_SEALED == 'true'
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: mise run seal-seed-live-uki --attach --digest-file krytis-sealed-digests.env
 
       - name: Promote :sealed to the verified image
-        if: env.PUBLISH_SEALED == 'true'
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: mise run promote --sealed --digest-file krytis-sealed-digests.env --identity-regexp "${SIGNER_IDENTITY}"
 
       - name: Sign sealed SBOM and vulnerability report with cosign
         id: sign-sealed-referrers
-        if: env.PUBLISH_SEALED == 'true'
         continue-on-error: true
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: mise run sign --only referrers --digest-file krytis-sealed-digests.env
 
       - name: Verify sealed SBOM and vulnerability report signatures
-        if: env.PUBLISH_SEALED == 'true' && steps.sign-sealed-referrers.outcome == 'success'
+        if: steps.sign-sealed-referrers.outcome == 'success'
         run: |
           # shellcheck disable=SC1091
           source krytis-sealed-digests.env
@@ -613,8 +569,8 @@ jobs:
       - name: Revoke Proton Pass session and wipe keys
         # always(): the keys must not survive a failure either. The runner is
         # ephemeral, but a job that leaves private keys on disk between steps is
-        # a habit worth not forming. Not gated on PUBLISH_SEALED: the Proton Pass
-        # session is opened on every run since #418.
+        # a habit worth not forming. The Proton Pass session is opened on every
+        # run since #418.
         if: always()
         run: |
           shred -u files/boot-keys/*.key files/boot-keys/*.crt 2>/dev/null || true
@@ -634,12 +590,12 @@ jobs:
         if: always()
         run: |
           if [[ "${{ steps.push.outcome }}" == "success" ]]; then
-            echo "::notice::Push passed the severity gate ($([[ '${{ inputs.report_only }}' == 'true' ]] && echo 'report-only' || echo 'blocking at Critical')); signing and promotion are reported by their own steps"
+            echo "::notice::Push passed the severity gate (blocking at Critical); signing and promotion are reported by their own steps"
           elif [[ "${{ steps.vuln-scan.outcome }}" == "failure" ]]; then
             echo "::error::Vulnerability scan blocked this run before the build started — see the 'Scan for vulnerabilities (pre-build gate)' step above"
             exit 1
           elif [[ "${{ steps.cache-gate.outcome }}" == "failure" ]]; then
-            echo "::error::bow is cold for this commit — nothing was built. Dispatch cache-warm.yml on it, then re-run publish (or re-dispatch with allow_cold_cache=true to compile here)"
+            echo "::error::bow is cold for this commit — nothing was built. Dispatch cache-warm.yml on it (or run mise run build --push on a machine with the push token), then re-run publish"
             exit 1
           else
             echo "::error::Publish step failed — see logs above (push's own scan-before-push re-check, or a build/push failure)"
@@ -695,7 +651,6 @@ jobs:
     # half about 5 min including the push. This job drops the vulnerability
     # scan, rechunk, pushes and signing, and adds a second seal, both seals
     # uncached, so it should finish well inside the bound.
-    # allow_cold_cache=true can make the build itself hours long, as there.
     timeout-minutes: 420
     # contents: read for the checkout, id-token: write for the Tailscale OIDC
     # token. No packages: write, so nothing here can push to ghcr.
@@ -772,7 +727,6 @@ jobs:
         run: mise run toolchain-cache-check --pull
 
       - name: Gate on warm bow cache
-        if: ${{ !inputs.allow_cold_cache }}
         env:
           BUILDBARN_PULL_TOKEN: ${{ secrets.BUILDBARN_PULL_TOKEN }}
           BST_CACHE_QUOTA: 50G

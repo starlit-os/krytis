@@ -1086,7 +1086,7 @@ support ticket instead of another cron-minute shuffle.
 On a `schedule` event there are no inputs at all — every `inputs.<name>` is
 null, including ones declared with `default: true`. A `default:` belongs to the
 `workflow_dispatch` form, not to the workflow. So a step guarded by
-`if: inputs.publish_sealed` does not run on the cron trigger, and nothing
+`if: inputs.publish_sealed` did not run on the cron trigger, and nothing
 reports an error: the step shows as skipped, the job is green, and the artifact
 that step produced is simply never refreshed.
 
@@ -1097,22 +1097,16 @@ every scheduled run would have republished `:latest` and never touched `:sealed`
 healthy. `verify-sealed.yml` would have kept passing too, because it tests
 whatever `:sealed` currently is, not whether this run produced it.
 
-Resolve it once rather than at each guard, so the sites cannot drift apart. It
-was job-level until 2026-11-04 and is workflow-level now, because the `check`
-job reads it too:
-
-```yaml
-env:
-  PUBLISH_SEALED: ${{ github.event_name == 'schedule' || inputs.publish_sealed }}
-```
-
-then `if: env.PUBLISH_SEALED == 'true'` on each step (string comparison — env
-values are strings).
+The fix then was a workflow-level `PUBLISH_SEALED: ${{ github.event_name ==
+'schedule' || inputs.publish_sealed }}` tested by each sealed step. #2084 removed
+the input instead: every publish now has a sealed half, so there is nothing to
+resolve. Where an input must stay, resolve it once in `env:` like that, not at
+each guard, so the sites cannot drift apart.
 
 **Audit every input when adding a trigger, not just the one you came for.** The
-null default is only wrong where falsy is not the safe answer. In the same
-workflow `report_only` (falsy → the severity gate blocks) was *correct* when null and needed no
-change. Only a `default: true` input is a live trap.
+null default is only wrong where falsy is not the safe answer. `publish.yml`'s
+remaining inputs, `force_publish` and `repro_test`, are both safe when null.
+Only a `default: true` input is a live trap.
 
 ---
 
@@ -1258,9 +1252,11 @@ after a junction bump (#993) had merged behind that day's cache-warm, found 37 o
 local CAS. Nothing published, five Blacksmith hours spent.
 
 The `Gate on warm bow cache` step runs `mise run bow-cache-check` before the build
-and fails above 100 elements to compile. `allow_cold_cache=true` on a dispatch skips
-it; on `schedule` the input is null, so the gate always enforces there. The remedy
-the failure prints is to dispatch `cache-warm.yml` on the commit, then re-run.
+and fails above 100 elements to compile. It has no override: the `allow_cold_cache`
+dispatch input that skipped it was removed in #2084, so a cold tree is never compiled
+on the publish runner. The remedy the failure prints is to warm bow first, with
+`cache-warm.yml` on the commit or `mise run build --push` on a machine holding the push
+token, then re-run.
 
 **It runs after the toolchain gate and covers what that gate can't.**
 `toolchain-cache-check` only asks whether `bootstrap/*`, `llvm` and `rust` can be
@@ -2585,8 +2581,7 @@ steps in `repro`, so a change to those in `publish` belongs in `repro` too.
 - `repro` needs `gate` only, not `check`: it runs even when the version is already
   published, which is the usual case for a reproducibility check. `check` still runs and
   its answer is ignored.
-- `allow_cold_cache` still applies; `report_only`, `force_publish` and `publish_sealed` are
-  ignored.
+- The warm-cache gate applies as in the publish job; `force_publish` is ignored.
 - `inputs.repro_test` is null on `schedule`, so the cron run never takes this path
   (§ Adding `schedule:` to a dispatch-only workflow silently disables every `if: inputs.*` step).
 - The run still concludes success, so `verify-sealed.yml` fires. Its `published` job sees
