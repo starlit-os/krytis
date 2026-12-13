@@ -128,11 +128,11 @@ and re-applied outside it.
 
 ## Steps
 
-- [ ] 1. `files/oci-metadata/oci-metadata-dump.py`, with a unit test on a temp tree:
+- [x] 1. `files/oci-metadata/oci-metadata-dump.py`, with a unit test on a temp tree:
   - chmod 4755, 0400 and 0700 entries;
   - a fake `security.capability` set through a stub getxattr;
   - a FIFO and a hardlink, which must make it fail.
-- [ ] 2. `scripts/oci-assemble.py`, with unit tests:
+- [x] 2. `scripts/oci-assemble.py`, with unit tests:
   - a manifest-first stream applies mode, owner and xattrs;
   - a **binary xattr round trip**: a value with NUL and non-UTF-8 bytes survives dump, then
     manifest, then PAX header, then storage, byte for byte;
@@ -141,17 +141,17 @@ and re-applied outside it.
   - two runs on the same input give byte-identical layouts (same config, manifest and layer
     digests);
   - the manifest file is absent from the layer.
-- [ ] 3. `image.bst`: set `install-root: /layer`, drop `build-oci` and `oci-builder.bst`, and
+- [x] 3. `image.bst`: set `install-root: /layer`, drop `build-oci` and `oci-builder.bst`, and
   add the dump command. `load-image`: switch to the assemble pipeline, with the temporary
   ref and promote-on-success, and the new state contents. Add the assembler to
   `#MISE sources` and to `IMAGE_INPUTS`.
-- [ ] 4. **load-image behaviour tests**, as `mise run load-image-test` (fixture-sized, no full
+- [x] 4. **load-image behaviour tests**, as `mise run load-image-test` (fixture-sized, no full
   build):
   - changing only `scripts/oci-assemble.py` triggers a reload;
   - an unchanged key and assembler hash skips;
   - a manifest mismatch late in the stream exits non-zero, leaves `latest` and
     `.load-image-state` as they were, and leaves no temporary tag or layout directory behind.
-- [ ] 5. **Equivalence check.** This is the acceptance gate, run under `heavy-lock` on melog.
+- [x] 5. **Equivalence check.** This is the acceptance gate, run under `heavy-lock` on melog.
   - Build `origin/main`'s `krytis-input` and this branch's, with the **same pinned
     `include/image-version.yml`**, so `oci/os-release` is identical.
   - Add `scripts/oci-layer-diff.py`, which compares two images' layers member by member:
@@ -163,22 +163,22 @@ and re-applied outside it.
   - Compare the complete `getcap -r` output of both mounted images. It must be identical.
   - Compare the image configs (`podman inspect`): labels, architecture, os, created,
     history, Env and Cmd.
-- [ ] 6. Gates:
+- [x] 6. Gates:
   - `mise run build` (lint and all image gates);
   - `mise run boot-test`;
   - in the booted VM: `sudo -n true` fails with a password prompt rather than "must be owned
     by uid 0 and have the setuid bit set", `getcap /usr/bin/newuidmap` shows
     `cap_setuid=ep`, and `stat -c %a /etc/shadow` shows `400`;
   - `mise run seal-uki` and `mise run chunkify` succeed on the new image.
-- [ ] 7. Reproducibility:
+- [x] 7. Reproducibility:
   - two `load-image --force` runs of the same commit must give the same image ID;
   - two `seal-uki` runs must give the same sealed-image digest **and** the same UKI digest. Coordinate with the #1582 thread,
     which is working on sealed-UKI reproducibility right now: the layer digest changes once
     with this PR, while the rootfs content stays the same.
-- [ ] 8. Measure on melog: `image.bst` build time and output size before and after, and
+- [x] 8. Measure on melog: `image.bst` build time and output size before and after, and
   `load-image`'s checkout+import time against checkout+load. Report the cache-warm
   saving in the PR.
-- [ ] 9. Docs:
+- [x] 9. Docs:
   - `docs/skills/bst.md`: rewrite § OCI script assembly order (no step 7; the metadata
     dump is last) and correct the setuid pattern note, which says the chmod is "recorded in
     `/fakecap`". It isn't: fakecap answers only xattr calls, and the mode survives through
@@ -186,7 +186,51 @@ and re-applied outside it.
   - `docs/skills/mise.md` § load-image: describe the import pipeline.
   - Grep `docs/` and open issues for `build-oci` and `podman load` and fix any stale claims.
   - Run `mise run docs-links`.
-- [ ] 10. Move this plan to `docs/plans/done/` in the same PR.
+- [x] 10. Move this plan to `docs/plans/done/` in the same PR.
+
+## Results (melog, 2026-12-12/13)
+
+Deviations from the steps above, then the evidence.
+
+- **Names.** The manifest is `.krytis-oci-metadata.jsonl` (JSON lines, so paths and binary
+  values need no escaping), not `.tsv`. Steps 1, 2 and 4 live in one task,
+  `mise run oci-assemble-test` (14 tests), not a separate `load-image-test`.
+- **Step 1 dependency.** `oci/krytis/metadata-dump.bst` needs
+  `public-stacks/runtime-gnu.bst` as a build-dependency: the first build failed with "Staged
+  artifacts do not provide command 'sh'".
+- **Step 5, layer diff.** `oci-layer-diff` compares the mounted root filesystems, not tar
+  headers, so the PAX checksum header never shows up. The first run found exactly one
+  difference: `build-oci` writes its history entry with no `created`. The assembler now
+  matches that. The second run: **237,757 / 237,757 entries identical** (content sha256,
+  mode, owner, mtime, link target, xattrs), the same 2 capabilities in `getcap -r`, and
+  identical configs. Both images were built from 874ba827 with the same pinned
+  `image-version.yml`. Neither contains the manifest.
+- **Step 6, in-VM checks.** These became a permanent `boot-test` assertion instead of one-off
+  commands: the setuid bits on `sudo su passwd pkexec mount fusermount3 unix_chkpwd`, no
+  group or world access to `/etc/shadow` and `/etc/gshadow`, and the `newuidmap` and
+  `newgidmap` capabilities. `boot-test` on `localhost/krytis:gh2078`: **PASSED** (system
+  state `running`, the new check reported all metadata present). `mise run build --pull`
+  passed every gate (lint 17 checks, `umbriel-config-validate`, `cracklib-dict-check`,
+  `portal-routing-check`, `dbus-activation-check`, `sigpolicy-check`, `swap-audit`).
+  `seal-uki` built and verified both baked composefs digests. `chunkify` produced 120
+  layers.
+- **Step 7.** Two branch loads gave the same image ID (`2decc7c0…` twice before the history
+  fix). Two-seal UKI reproducibility can't be tested until #1582 lands: two seals differ on
+  `main` as well. What this PR could change is the composefs digest the UKI pins.
+  `bootc container compute-composefs-digest` gives **the same digest**, `3cf3b8e6…`, for
+  `main`'s `krytis-input` (built by `build-oci`) and this branch's.
+- **Step 8, timings on melog** (warm cache, same host):
+
+  | | Before (`build-oci`) | After |
+  |---|---|---|
+  | `image.bst` build | 2m08 (Running commands 1m54) | 35 s (Running commands 21 s) |
+  | buildbox capture of the commands' output | 14.5 GB | 7.4 GB, mostly unchanged files the CAS already holds |
+  | `load-image` checkout + load | 29 s | 54 s with a warm page cache, 94–108 s cold |
+
+  A local `mise run build` breaks even or comes out slightly slower: about 93 s saved in
+  the build, 25–79 s added to the load. cache-warm doesn't load, so it keeps the whole
+  saving, an estimated ~3 min per image change on krytis-vps (from #2068's 2.1× ratio for
+  this phase). publish builds and loads, so it lands in between.
 
 ## Risks
 
