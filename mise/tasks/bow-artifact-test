@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+#MISE description="Test Bow verification, probe retries and repair selection offline"
+set -eu
+cd "$(git rev-parse --show-toplevel)"
+exec uv run --quiet python3 scripts/bow-artifact-test.py
