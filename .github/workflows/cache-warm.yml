@@ -1,6 +1,19 @@
 name: Warm BST Cache
 
 on:
+  # Warm shared dependencies after broad invalidations (#2059). Ordinary
+  # image updates can wait for the scheduled run on the single VPS runner.
+  push:
+    branches: [main]
+    paths:
+      - elements/freedesktop-sdk.bst
+      - elements/gnome-build-meta.bst
+      - project.conf
+      - patches/freedesktop-sdk/**
+      - patches/gnome-build-meta/**
+      - elements/overrides/**
+      - pyproject.toml
+      - uv.lock
   schedule:
     # 01:41 UTC, not top-of-the-hour (see track-bst-sources.yml's cron
     # comment — same GitHub-scheduler-delay finding, both workflows were on
