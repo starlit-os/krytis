@@ -182,8 +182,14 @@ the new pane, and the test passed.
    ```shell
    S=$(rex session ls --json | jq -r '.sessions[] | select(.label=="axel") | .session_id')
    rex session inspect "$S" --json | jq -r --arg p "<start of the opening prompt>" \
-     '.windows[] | select(.label | startswith($p)) | .layers[].blocks[] | select(.label=="thread") | .block_id'
+     '.windows[] | select(.label | startswith($p)) as $w
+      | $w.layers[].blocks[] | select(.label=="thread") | "\(.block_id)\t\($w.label)"'
    ```
+
+   It prints one `block-id<TAB>window label` line per match. Use the block only when exactly
+   one line comes back. Two threads can open with the same words, so if several match, make
+   the prompt prefix longer until one is left. Never pick the first match blindly, or the
+   pane opens in another thread's window.
 
    Anchor on that `thread` block. Don't use the window's `focused_block_id`: that is usually
    the `compose` box. A split beside it is squeezed into the bottom row under the input,
