@@ -21,7 +21,8 @@ plus untracked files, so a human gets the same answer before committing.
 - project.conf, include/**, a junction element, or anything else under
   elements/: these can change every cache key in the graph, and building the
   changed elements would then compile most of it. The build is skipped, with
-  the reason printed. `mise run validate` still resolves the graph.
+  the reason printed. An oo7 re-pin still builds the daemon and portal
+  for the private-bus test (#2092).
 - elements/oci/**: not built. That is image assembly, publish.yml's job.
 - Everything else (docs, mise tasks, workflows, scripts) is not a BuildStream
   input.
@@ -80,6 +81,37 @@ def source_owners() -> list[tuple[str, str]]:
     return owners
 
 
+GBM = "elements/gnome-build-meta.bst"
+OO7_TARGETS = ["gnome-build-meta.bst:core-deps/oo7-" + part + ".bst" for part in ("daemon", "portal")]
+
+
+def oo7_sources(junction: str) -> str:
+    """Compare the shared source list, including vendored Cargo dependencies."""
+    match = re.search(r"^ +ref: (?:[^\s]+-g)?([0-9a-f]{40}) *$", junction, re.MULTILINE)
+    if not match:
+        sys.exit("Cannot identify the pinned GNOME junction for the oo7 portal check")
+    url = f"https://gitlab.gnome.org/GNOME/gnome-build-meta/-/raw/{match[1]}/elements/core-deps/oo7.inc"
+    data = subprocess.run(
+        ["curl", "--fail", "--silent", "--show-error", "--retry", "2", "--max-time", "25", url],
+        check=True, stdout=subprocess.PIPE, text=True,
+    ).stdout
+    if "github:linux-credentials/oo7.git" not in data:
+        sys.exit(f"Expected oo7 sources at {url}")
+    return data
+
+
+def needs_portal_test(paths: set[str], merge_base: str) -> bool:
+    # The VPS consumes the hosted planner's decision for the same merge SHA.
+    # Avoid a second pair of GitLab requests under the runner lock.
+    if os.environ.get("OO7_PORTAL_PLANNED") in ("true", "false"):
+        return os.environ["OO7_PORTAL_PLANNED"] == "true"
+    if paths & {"elements/config/oo7-login-helper.bst", "mise/tasks/oo7-portal-test", "scripts/oo7-checkout.sh"}:
+        return True
+    if GBM not in paths:
+        return False
+    return oo7_sources(git("show", f"{merge_base}:{GBM}")) != oo7_sources(Path(GBM).read_text())
+
+
 def plan(merge_base: str):
     build: set[str] = set()
     graph_wide: list[str] = []
@@ -87,7 +119,8 @@ def plan(merge_base: str):
     ignored: list[str] = []
     owners = source_owners()
 
-    for status, path in changed_paths(merge_base):
+    changes = changed_paths(merge_base)
+    for status, path in changes:
         if path in GRAPH_WIDE_FILES or path.startswith(GRAPH_WIDE_DIRS):
             graph_wide.append(f"{path} (project-wide BuildStream input)")
         elif path.startswith("elements/"):
@@ -111,7 +144,12 @@ def plan(merge_base: str):
         else:
             ignored.append(path)
 
-    return sorted(build), graph_wide, not_built, ignored
+    portal = needs_portal_test({path for _, path in changes}, merge_base)
+    if graph_wide:
+        build.clear()
+    if portal:
+        build.update(OO7_TARGETS)
+    return sorted(build), graph_wide, not_built, ignored, portal
 
 
 def concurrency() -> tuple[int, int]:
@@ -144,7 +182,7 @@ def main() -> int:
     dry_run = os.environ.get("usage_dry_run") == "true"
 
     merge_base = git("merge-base", base, "HEAD").strip()
-    build, graph_wide, not_built, ignored = plan(merge_base)
+    build, graph_wide, not_built, ignored, portal = plan(merge_base)
 
     print(f"==> Changes since {merge_base[:12]} (merge base with {base}):")
     for label, rows in (
@@ -157,18 +195,21 @@ def main() -> int:
             print(f"    {label:<24} {row}")
 
     if dry_run and (output := os.environ.get("GITHUB_OUTPUT")):
-        has_targets = bool(build) and not graph_wide
+        has_targets = bool(build)
         with Path(output).open("a") as f:
             print(f"has-targets={str(has_targets).lower()}", file=f)
+            print(f"oo7-portal={str(portal).lower()}", file=f)
 
     if graph_wide:
         notice(
-            "Skipped: this change touches "
+            "Skipping general build: this change touches "
             + ", ".join(graph_wide)
             + ". That can change every cache key, so building the changed elements"
-            " could compile most of the graph. Only publish builds this change."
+            " could compile most of the graph. Only publish builds the whole image."
         )
-        return 0
+        if not portal:
+            return 0
+        notice("Building only the oo7 portal test inputs (#2092).")
     if not build:
         notice("Nothing to build: no element or element source changed.")
         return 0

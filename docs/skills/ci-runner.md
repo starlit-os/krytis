@@ -810,8 +810,17 @@ files:
 | `elements/**/*.bst` | built |
 | `files/**`, `patches/**` | the elements whose `kind: local`/`kind: patch` source `path:` contains the file are built; an unreferenced file (e.g. `files/runner-vps/`) is ignored |
 | `elements/oci/**` | not built: image assembly is `publish`'s job |
-| `project.conf`, `include/**`, a `kind: junction` element, a non-`.bst` file under `elements/` | **whole build skipped**, with a `::notice::` naming the file |
+| `project.conf`, `include/**`, a `kind: junction` element, a non-`.bst` file under `elements/` | general build skipped, with the oo7 exception below |
 | anything else | not a BuildStream input, ignored |
+
+**oo7 portal gate (#2092).** For a GNOME junction change, compare the pinned
+`core-deps/oo7.inc` files on GNOME GitLab. An unreadable source list
+fails planning. A changed list builds the daemon and portal even on a graph-wide
+diff. Changes to the portal test, checkout script or login drop-in exercise the
+same gate. The VPS packages just the three executables for the hosted Ubuntu
+job, which runs `mise run oo7-portal-test` on a private D-Bus session.
+A failure fails the workflow and therefore `CI passed`. Fork PRs skip this
+workflow, so obtain local test evidence before merging an oo7 change from a fork.
 
 Before building, the task runs `toolchain-cache-check --pull`. The CI invocation then
 checks the combined BuildStream build plan for the changed targets. It counts shared
@@ -850,9 +859,9 @@ Also not covered: retargeting a PR to a new base. Only `opened`, `synchronize` a
 **Why the workflow is shaped this way:**
 
 - **Plan before reserving the VPS.** The GitHub-hosted job invokes the task's dry-run
-  path with only Git and Python, and exports whether any targets can be built.
+  path with Git, Python and curl, and exports whether any targets can be built.
   Both jobs use the event's merge commit and compare against its first parent.
-  No-target and graph-wide changes finish without waiting for the VPS. A failed
+  Changes without targets finish without waiting for the VPS. A failed
   preflight fails the workflow, which `CI passed` reads as a single result.
 - **Its own workflow, not a `checks.yml` job.** `checks.yml` also runs on `edited`
   (`docs/skills/workflow.md` § Retargeted PRs Skip CI Without `edited` in the Workflow

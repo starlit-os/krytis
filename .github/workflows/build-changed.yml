@@ -33,6 +33,7 @@ jobs:
     timeout-minutes: 5
     outputs:
       has-targets: ${{ steps.plan.outputs.has-targets }}
+      oo7-portal: ${{ steps.plan.outputs.oo7-portal }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -42,12 +43,15 @@ jobs:
           fetch-depth: 2
           persist-credentials: false
 
+      - name: Test build planning
+        run: python3 scripts/test-build-changed.py
+
       - name: Plan changed elements
         id: plan
         env:
           usage_base: HEAD^1
           usage_dry_run: "true"
-        # Planning uses only Git and the Python standard library.
+        # GNOME junction updates also use curl to compare the two pinned oo7 source lists.
         run: ./mise/tasks/build-changed
 
   build-changed:
@@ -104,6 +108,7 @@ jobs:
 
       - name: Build changed elements
         env:
+          OO7_PORTAL_PLANNED: ${{ needs.plan.outputs.oo7-portal }}
           # Pull-only: a PR build must never write to bow.
           BUILDBARN_PULL_TOKEN: ${{ secrets.BUILDBARN_PULL_TOKEN }}
           # Match cache-warm's casd quota on this box (200G since #1155). Since
@@ -113,3 +118,48 @@ jobs:
           # artifacts every later job here relies on.
           BST_CACHE_QUOTA: 200G
         run: mise run build-changed --base HEAD^1 --max-builds 25
+
+      # Keep the candidate binaries away from the persistent runner's session
+      # and credentials. Only the disposable hosted VM runs them.
+      - name: Collect oo7 test binaries
+        if: needs.plan.outputs.oo7-portal == 'true'
+        run: |
+          scripts/oo7-checkout.sh "$RUNNER_TEMP/oo7" daemon portal
+          tar -C "$RUNNER_TEMP/oo7" -cf "$RUNNER_TEMP/oo7.tar" usr/libexec/{oo7-daemon,oo7-daemon-login,oo7-portal}
+
+      - name: Upload oo7 test binaries
+        if: needs.plan.outputs.oo7-portal == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: oo7-binaries
+          path: ${{ runner.temp }}/oo7.tar
+          retention-days: 1
+          overwrite: true
+          if-no-files-found: error
+
+  oo7-portal:
+    name: Test oo7 Secret portal
+    needs: [plan, build-changed]
+    if: needs.plan.outputs.oo7-portal == 'true'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: oo7-binaries
+          path: ${{ runner.temp }}
+      - name: Exercise tokenless RetrieveSecret on a private bus
+        run: |
+          if ! command -v dbus-run-session || ! /usr/bin/python3 -c 'from gi.repository import Gio'; then
+            sudo apt-get update
+            sudo apt-get install -y dbus-daemon python3-gi gir1.2-glib-2.0
+          fi
+          if [ ! -d "/run/user/$(id -u)" ]; then
+            sudo install -d -m 700 -o "$(id -u)" -g "$(id -g)" "/run/user/$(id -u)"
+          fi
+          mkdir "$RUNNER_TEMP/oo7"
+          tar -C "$RUNNER_TEMP/oo7" -xf "$RUNNER_TEMP/oo7.tar"
+          ./mise/tasks/oo7-portal-test --artifact "$RUNNER_TEMP/oo7"
