@@ -274,7 +274,7 @@ current architecture.
 
 **CI signing is a hard prerequisite for publishing to a registry that secure-boot users track.** If CI publishes unsigned images, a secure-boot user who runs `bootc upgrade` pulls an unsigned UKI → firmware rejects it → unbootable. This is not a "future nicety" — it's required from day one.
 
-**Resolution:** CI signs using a single Proton Pass personal access token, stored as a secret of the GitHub Actions environment `publish`. That environment deploys only from `main`, so no other branch, and no workflow that doesn't name the environment, can read it. `publish.yml` runs `pass-cli login --pat "${PROTON_PASS_PAT}"` → `mise run pull-keys` → `mise run seal-uki` → publishes the **signed** image. One token instead of 6 key files. The secret shipped as `PROTON_PASS_PAT`, not the longer `PROTON_PASS_PERSONAL_ACCESS_TOKEN` this design sketched, and the sealed leg is on by default with a `publish_sealed=false` opt-out per run.
+**Resolution:** CI signs using a single Proton Pass personal access token, stored as a secret of the GitHub Actions environment `publish`. That environment deploys only from `main`, so no other branch, and no workflow that doesn't name the environment, can read it. `publish.yml` runs `pass-cli login --pat "${PROTON_PASS_PAT}"` → `mise run pull-keys` → `mise run seal-uki` → publishes the **signed** image. One token instead of 6 key files. The secret shipped as `PROTON_PASS_PAT`, not the longer `PROTON_PASS_PERSONAL_ACCESS_TOKEN` this design sketched, and the sealed leg runs on every publish (its `publish_sealed=false` opt-out was removed in #2084).
 
 Both images are published: the unsigned one first (`:latest` + a version tag), then the sealed one (`:sealed`) only after the first is pushed, signed and verified — deliberately last, so a failure in the newer sealed path cannot cost the primary artifact.
 
@@ -451,7 +451,7 @@ tools; `oci/krytis/stack.bst` pulls the stack in.
 
 **Prerequisite for registry publishes**, and it is met. `publish.yml` builds and
 publishes the sealed image after the unsigned one is pushed, signed and verified,
-opt-out per run with `publish_sealed=false` (the input defaults to `true`). Key
+on every run (the per-run `publish_sealed=false` opt-out was removed in #2084). Key
 custody took the *variant* of the plan in decision 4 above: the six UEFI keys are
 **not** GitHub secrets — they stay in the Proton
 Pass vault `fnox.toml` points at, and CI holds one `PROTON_PASS_PAT` to reach them.

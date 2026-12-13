@@ -138,7 +138,7 @@ cosign verify --key cosign.pub --new-bundle-format=false ghcr.io/starlit-os/kryt
 
 `SIGNER_IDENTITY` is a job-level env var in `publish.yml`, pinned to the run's own ref (`main` on the normal path; see § Verifying a Signature), so every verification in the job uses the same regexp. The "only main may publish" policy is enforced by a ref gate that runs before the build.
 
-The sealed half repeats the same five steps against `krytis-sealed-digests.env`. It runs only when `publish_sealed` is set (the `workflow_dispatch` input defaults to `true`, and scheduled runs always set it), and deliberately *after* the unsigned image is published, signed, verified and promoted: the sealed build is the newer, less-exercised path, and a failure in it must not cost the primary artifact.
+The sealed half repeats the same five steps against `krytis-sealed-digests.env`. Every publish runs it, scheduled or dispatched (the `publish_sealed` opt-out was removed in #2084), and deliberately *after* the unsigned image is published, signed, verified and promoted: the sealed build is the newer, less-exercised path, and a failure in it must not cost the primary artifact.
 
 A `repro_test=true` dispatch signs nothing. It skips the `publish` job whole and runs a separate `repro` job that pulls the UEFI keys only to seal twice and compare (`mise run seal-repro-test`), with no `packages: write` and no push, sign or promote step. See [`ci-runner.md`](ci-runner.md) § Checking seal reproducibility in CI: `repro_test` (#1582).
 

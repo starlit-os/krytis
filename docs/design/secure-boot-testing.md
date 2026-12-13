@@ -27,7 +27,7 @@ in §2.
 | `elements/config/secureboot-loader-conf.bst`, `loader.conf` handling | T2 (`enroll-test`) + T4 | Enrollment policy is firmware-visible; the VM answer differs from hardware |
 | `mise/tasks/{build-iso,iso-container-build,verify-iso-payload}`, `scripts/iso-sd-boot.sh`, `live/` | T3 | The ISO is the only artifact that exercises the offline payload (the `/OCI` layout and its `media-input.json` receipt) |
 | Kernel cmdline / `files/bootc-config/*.toml` | T1 + T2 + T4 | A UKI freezes the cmdline; FIDO2 unlock depends on it (trap T-9) |
-| Publishing (`push`, `publish.yml`) | T1 (CI now runs `enroll-test` against the published `:sealed` tag automatically — the sealed-publishing part of G-1 is resolved, see §6) | `publish.yml` builds and pushes sealed since #450; `publish_sealed=false` opts a run out |
+| Publishing (`push`, `publish.yml`) | T1 (CI now runs `enroll-test` against the published `:sealed` tag automatically — the sealed-publishing part of G-1 is resolved, see §6) | `publish.yml` builds and pushes sealed since #450, on every run since #2084 |
 | Nothing — periodic confidence check | T0 + T1 + T2 | ~10 minutes, catches drift from dependency bumps |
 
 ---
@@ -354,8 +354,8 @@ this gap.
 
 **Resolved (#448, option A): `publish.yml` now builds and publishes the sealed image**
 after the unsigned one is pushed, signed and verified — deliberately last, because the
-sealed path is newer and a failure in it must not cost the primary artifact. Opt out
-per-run with `publish_sealed=false`.
+sealed path is newer and a failure in it must not cost the primary artifact. Every run
+publishes it; the per-run `publish_sealed=false` opt-out was removed in #2084.
 
 Key custody took the variant, not the letter, of option A. The six UEFI keys are **not**
 GitHub secrets: they stay in the Proton Pass vault `fnox.toml` already points at, and CI
