@@ -3,14 +3,12 @@
 import importlib
 import io
 import os
-import subprocess
 import sys
-import tempfile
 import unittest
 from contextlib import redirect_stdout
-from pathlib import Path
+from uuid import uuid4
 from threading import Event
-from unittest.mock import Mock, patch
+from unittest.mock import MagicMock, Mock, patch
 
 import grpc
 
@@ -35,7 +33,7 @@ class BowTests(unittest.TestCase):
         self.fetch = Mock()
         self.cas = Mock()
         for target, name, result in (
-            (bow, "channel", Mock()),
+            (bow, "channel", MagicMock()),
             (bow.remote_asset_pb2_grpc, "FetchStub", self.fetch),
             (bow.re_grpc, "ContentAddressableStorageStub", self.cas),
         ):
@@ -45,7 +43,7 @@ class BowTests(unittest.TestCase):
         data = "".join(f"{e}.bst\tk\n" for e in elements)
         with patch.object(sys, "stdin", io.StringIO(data)), redirect_stdout(io.StringIO()) as out, \
                 patch.object(sys, "argv", ["check", "idx", "store", __file__]), \
-                patch.dict(os.environ, BOW_TOKEN="test"):
+                patch.dict(os.environ, BOW_TOKEN=uuid4().hex):
             self.assertEqual(bow.main(), expected)
         return out.getvalue().splitlines()
 
@@ -144,52 +142,24 @@ class BowTests(unittest.TestCase):
         self.assertEqual(storage.return_value.cancel.call_count, 4)
         self.assertEqual(sleep.call_count, 3)
 
-    def test_repair_only_local_index_miss(self):
-        # Exercise the actual shell selection and recheck with no remote writes.
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            subprocess.run(["git", "init", "-q"], cwd=root, check=True)
-            tasks = root / "mise/tasks"
-            tasks.mkdir(parents=True)
-            prefix = "freedesktop-sdk.bst:bootstrap/"
-            key = "a" * 64
-            bst = tasks / "bst"
-            bst.write_text(f"""#!/bin/bash
-if [[ $1 == show ]]; then
-    echo 'cached|{key}|{prefix}a.bst'
-    echo 'cached|{key}|{prefix}b.bst'
-    echo 'waiting|{key}|{prefix}c.bst'
-else
-    echo "$*" >> push
-fi
-""")
-            bst.chmod(0o755)
-            uv = root / "uv"
-            uv.write_text(f"""#!/bin/bash
-if [[ $4 == scripts/bow-index-repush.py ]]; then
-    cat > repush
-elif [[ -f repush ]]; then
-    cat > recheck
-    printf 'ok\\t{prefix}a.bst\\t1 blobs in storage\\n'
-else
-    cat > initial
-    printf 'missing\\t{prefix}a.bst\\tnot in index\\n'
-    printf 'missing\\t{prefix}b.bst\\tin index, but storage lacks the Artifact proto\\n'
-    printf 'missing\\t{prefix}c.bst\\tnot in index\\n'
-    exit 1
-fi
-""")
-            uv.chmod(0o755)
-            result = subprocess.run(
-                ["bash", str(Path("mise/tasks/toolchain-cache-check").resolve())],
-                cwd=root, capture_output=True, text=True,
-                env={"PATH": f"{tmp}:/usr/bin:/bin", "usage_push": "true", "usage_repair": "true",
-                     "BUILDBARN_PUSH_TOKEN": "fixture"})
-            self.assertEqual(result.returncode, 1, result.stderr)
-            self.assertIn("2 toolchain artifact(s)", result.stdout)
-            self.assertEqual((root / "push").read_text(), f"--push artifact push --deps none {prefix}a.bst\n")
-            for path in ("repush", "recheck"):
-                self.assertEqual((root / path).read_text(), f"{prefix}a.bst\t{key}\n")
+    def test_rpc_failure_cancels_blocked_read(self):
+        started = Event()
+        closed = Event()
+        cancelled = Event()
+        bow.channel.return_value.__exit__.side_effect = lambda *_: closed.set()
+
+        def check(fetch, cas, name):
+            if name == "krytis/a/k":
+                self.assertTrue(started.wait(3))
+                raise Failure(grpc.StatusCode.UNAVAILABLE)
+            started.set()
+            if closed.wait(3):
+                cancelled.set()
+            return "ok", "0 blobs in storage"
+
+        with patch.object(bow, "check", check):
+            self.assertEqual(self.verify("ab", 2), ["error\ta.bst\tUNAVAILABLE: failed"])
+        self.assertTrue(cancelled.is_set())
 
 
 if __name__ == "__main__":

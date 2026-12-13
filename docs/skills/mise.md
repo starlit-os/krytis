@@ -187,7 +187,8 @@ How to spot it:
   on 2026-10-03 (#1094). It fails differently when bow can't be queried at all (token,
   network), because that is not evidence the toolchain is missing. Four workers share the two
   channels (#2095). Consume results in input order and stop reporting at the first
-  RPC failure, even if later reads already finished. Repair depends on exit 1 and
+  RPC failure. Close both channels before joining the pool to cancel outstanding
+  reads on failure. Repair depends on exit 1 and
   the exact detail `not in index`. A stale index with missing storage must stay
   distinct. Run `mise run bow-artifact-test` to exercise this offline. `publish.yml` runs it as its first
   build-related step (#1077). The plan the build prints only reflects the local cache:

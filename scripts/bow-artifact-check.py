@@ -218,10 +218,15 @@ def main():
         rc, detail = probe(index, storage, cert, token)
         print(detail, file=sys.stderr if rc else sys.stdout, flush=True)
         return rc
-    fetch = remote_asset_pb2_grpc.FetchStub(channel(index, cert, token))
-    cas = re_grpc.ContentAddressableStorageStub(channel(storage, cert, token))
-
-    with ThreadPoolExecutor(max_workers=WORKERS) as pool:
+    # Exit the channels before joining the pool. Closing cancels later RPCs
+    # on an ordered failure instead of waiting for their individual deadlines.
+    with (
+        ThreadPoolExecutor(max_workers=WORKERS) as pool,
+        channel(index, cert, token) as index_channel,
+        channel(storage, cert, token) as storage_channel,
+    ):
+        fetch = remote_asset_pb2_grpc.FetchStub(index_channel)
+        cas = re_grpc.ContentAddressableStorageStub(storage_channel)
         return verify(pool, fetch, cas, sys.stdin)
 
 

@@ -2,4 +2,51 @@
 #MISE description="Test Bow verification, probe retries and repair selection offline"
 set -eu
 cd "$(git rev-parse --show-toplevel)"
-exec uv run --quiet python3 scripts/bow-artifact-test.py
+uv run --quiet python3 scripts/bow-artifact-test.py
+
+# Exercise the real repair selection and recheck with stubbed reads and writes.
+task="$PWD/mise/tasks/toolchain-cache-check"
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+cd "$tmp"
+git init -q
+mkdir -p mise/tasks
+export prefix=freedesktop-sdk.bst:bootstrap/
+printf -v key '%064d' 1
+export key
+cat >mise/tasks/bst <<'BST'
+#!/usr/bin/env bash
+if [[ $1 == show ]]; then
+    echo "cached|$key|${prefix}a.bst"
+    echo "cached|$key|${prefix}b.bst"
+    echo "waiting|$key|${prefix}c.bst"
+else
+    echo "$*" >> push
+fi
+BST
+cat >uv <<'UV'
+#!/usr/bin/env bash
+if [[ $4 == scripts/bow-index-repush.py ]]; then
+    cat > repush
+elif [[ -f repush ]]; then
+    cat > recheck
+    printf 'ok\t%sa.bst\t1 blobs in storage\n' "$prefix"
+else
+    cat > initial
+    printf 'missing\t%sa.bst\tnot in index\n' "$prefix"
+    printf 'missing\t%sb.bst\tin index, but storage lacks the Artifact proto\n' "$prefix"
+    printf 'missing\t%sc.bst\tnot in index\n' "$prefix"
+    exit 1
+fi
+UV
+chmod +x mise/tasks/bst uv
+rc=0
+PATH="$tmp:$PATH" usage_push=true usage_repair=true BUILDBARN_PUSH_TOKEN="$key" \
+    bash "$task" > result || rc=$?
+[[ $rc == 1 ]]
+grep -qF '2 toolchain artifact(s)' result
+[[ $(cat push) == "--push artifact push --deps none ${prefix}a.bst" ]]
+printf '%sa.bst\t%s\n' "$prefix" "$key" > expected
+cmp expected repush
+cmp expected recheck
+echo "Bow repair selection passed"
