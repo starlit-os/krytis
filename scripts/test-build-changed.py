@@ -109,6 +109,20 @@ class WarmWait(unittest.TestCase):
         with self.assertRaisesRegex(SystemExit, "Timed out"):
             self.simulate([[self.run_info("bump")]], timeout=60)
 
+    def test_first_poll_refreshes_main_before_accepting_success(self):
+        refs = {"base": "bump", "origin/main": "bump"}
+
+        def git(*args):
+            if args[0] == "fetch":
+                refs["origin/main"] = "new"
+            return "bump"
+
+        with patch.dict(wait.__globals__, {
+            "last_change": refs.get, "git": git,
+            "runs": lambda: [self.run_info("bump", "success")],
+        }), self.assertRaisesRegex(SystemExit, "superseded"):
+            wait("base")
+
     def test_superseded_head_cannot_queue(self):
         with patch.dict(os.environ, {"PR_NUMBER": "42", "PR_HEAD": "old"}), \
                 patch("subprocess.check_output", return_value="new"):

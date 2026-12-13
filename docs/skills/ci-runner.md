@@ -830,6 +830,8 @@ matching the push paths in `cache-warm.yml`. A successful main warm at that comm
 or a later first-parent commit with the same inputs releases the build. A schedule
 or manual dispatch can replace a cancelled push. Sharing the warm concurrency
 group would let a pending PR displace the warm itself.
+Refresh `origin/main` before accepting a warm on every poll, including the first.
+A new input change can land between checkout and the first successful lookup.
 
 `scripts/wait-cache-warm.py` allows two minutes for a missing or replacement run
 to appear and waits up to 285 minutes for active runs, leaving time for the VPS
