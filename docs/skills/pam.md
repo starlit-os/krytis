@@ -582,7 +582,7 @@ Two halves remain deliberately independent, because either can regress on its ow
   the no-helper timeout. Krytis first pins this commit without its former downstream patch
   on 2026-10-25.
 - **`oo7-daemon.service.d/10-krytis-login-helper-wait.conf`**, installed by
-  `elements/desktop/oo7.bst` — an `ExecStartPre` that waits up to 500 ms for
+  `elements/config/oo7-login-helper.bst` — an `ExecStartPre` that waits up to 500 ms for
   `%t/oo7-daemon-login.sock`. Ordering at the unit level, so a future retry regression cannot
   silently restore the race.
 
@@ -638,9 +638,8 @@ object path from the keyring *label*, giving `/org/freedesktop/secrets/collectio
 capital L. **0.7.0.alpha uses lowercase `login`**, matching gnome-keyring, and logs
 `Setting up collection 'login' (alias: default)` at startup.
 
-**krytis is on the lowercase one.** `elements/desktop/oo7.bst` tracks oo7's release tags
-(0.7.1 as of 2026-11-10; it followed `refs/heads/main` before that). Images built while it
-tracked main have refs that read `v0.6.0-alpha-<n>-g<sha>`, which is not a version (see
+**krytis is on the lowercase one.** GNOME’s junction supplies oo7 0.7.1 at the
+#2091 migration. Older images built while Krytis tracked upstream main have refs that read `v0.6.0-alpha-<n>-g<sha>`, which is not a version (see
 `docs/skills/bst.md` § The track job's PR title/version). Ask the running system instead.
 This works whatever the pin says, and it does not depend on journal retention:
 

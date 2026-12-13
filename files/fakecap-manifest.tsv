@@ -130784,7 +130784,7 @@
 /./usr/lib/debug/usr/lib/x86_64-linux-gnu/security/pam_motd.so.debug	components/linux-pam-base.bst	monthly
 /./usr/lib/debug/usr/lib/x86_64-linux-gnu/security/pam_namespace.so.debug	components/linux-pam-base.bst	monthly
 /./usr/lib/debug/usr/lib/x86_64-linux-gnu/security/pam_nologin.so.debug	components/linux-pam-base.bst	monthly
-/./usr/lib/debug/usr/lib/x86_64-linux-gnu/security/pam_oo7.so.debug	desktop/oo7.bst	monthly
+/./usr/lib/debug/usr/lib/x86_64-linux-gnu/security/pam_oo7.so.debug	core-deps/oo7-pam.bst	monthly
 /./usr/lib/debug/usr/lib/x86_64-linux-gnu/security/pam_permit.so.debug	components/linux-pam-base.bst	monthly
 /./usr/lib/debug/usr/lib/x86_64-linux-gnu/security/pam_pwhistory.so.debug	components/linux-pam-base.bst	monthly
 /./usr/lib/debug/usr/lib/x86_64-linux-gnu/security/pam_pwquality.so.debug	components/pwquality.bst	monthly
@@ -131159,9 +131159,9 @@
 /./usr/lib/debug/usr/libexec/nm-initrd-generator.debug	core-deps/NetworkManager.bst	monthly
 /./usr/lib/debug/usr/libexec/nm-libnm-helper.debug	core-deps/NetworkManager.bst	monthly
 /./usr/lib/debug/usr/libexec/nm-priv-helper.debug	core-deps/NetworkManager.bst	monthly
-/./usr/lib/debug/usr/libexec/oo7-daemon-login.debug	desktop/oo7.bst	monthly
-/./usr/lib/debug/usr/libexec/oo7-daemon.debug	desktop/oo7.bst	monthly
-/./usr/lib/debug/usr/libexec/oo7-portal.debug	desktop/oo7.bst	monthly
+/./usr/lib/debug/usr/libexec/oo7-daemon-login.debug	core-deps/oo7-daemon.bst	monthly
+/./usr/lib/debug/usr/libexec/oo7-daemon.debug	core-deps/oo7-daemon.bst	monthly
+/./usr/lib/debug/usr/libexec/oo7-portal.debug	core-deps/oo7-portal.bst	monthly
 /./usr/lib/debug/usr/libexec/p11-kit/p11-kit-remote.debug	components/p11-kit.bst	monthly
 /./usr/lib/debug/usr/libexec/p11-kit/p11-kit-server.debug	components/p11-kit.bst	monthly
 /./usr/lib/debug/usr/libexec/plymouth/plymouthd-fd-escrow.debug	components/plymouth.bst	monthly
@@ -158097,14 +158097,14 @@
 /./usr/lib/systemd/user/capsule@.target	core-deps/systemd.bst	monthly
 /./usr/lib/systemd/user/dbus-org.bluez.obex.service	components/_private/bluez-base.bst	monthly
 /./usr/lib/systemd/user/dbus-org.bluez.obex.service	components/bluez.bst	monthly
-/./usr/lib/systemd/user/dbus-org.freedesktop.impl.portal.desktop.oo7.service	desktop/oo7.bst	monthly
+/./usr/lib/systemd/user/dbus-org.freedesktop.impl.portal.desktop.oo7.service	core-deps/oo7-portal.bst	monthly
 /./usr/lib/systemd/user/dbus-org.freedesktop.import1.service	core-deps/systemd-base.bst	monthly
 /./usr/lib/systemd/user/dbus-org.freedesktop.import1.service	core-deps/systemd.bst	monthly
 /./usr/lib/systemd/user/dbus-org.freedesktop.machine1.service	core-deps/systemd-base.bst	monthly
 /./usr/lib/systemd/user/dbus-org.freedesktop.machine1.service	core-deps/systemd.bst	monthly
 /./usr/lib/systemd/user/dbus-org.freedesktop.portable1.service	core-deps/systemd-base.bst	monthly
 /./usr/lib/systemd/user/dbus-org.freedesktop.portable1.service	core-deps/systemd.bst	monthly
-/./usr/lib/systemd/user/dbus-org.freedesktop.secrets.service	desktop/oo7.bst	monthly
+/./usr/lib/systemd/user/dbus-org.freedesktop.secrets.service	core-deps/oo7-daemon.bst	monthly
 /./usr/lib/systemd/user/dbus.service	components/_private/dbus-base.bst	monthly
 /./usr/lib/systemd/user/dbus.service	components/dbus.bst	monthly
 /./usr/lib/systemd/user/dbus.socket	components/_private/dbus-base.bst	monthly
@@ -158122,6 +158122,7 @@
 /./usr/lib/systemd/user/gcr-ssh-agent.service	sdk/gcr.bst	monthly
 /./usr/lib/systemd/user/gcr-ssh-agent.socket	sdk/gcr.bst	monthly
 /./usr/lib/systemd/user/glib-pacrunner.service	sdk/glib-networking.bst	monthly
+/./usr/lib/systemd/user/gnome-session.target.wants/oo7-daemon.service	core-deps/oo7-daemon.bst	monthly
 /./usr/lib/systemd/user/graphical-session-pre.target	core-deps/systemd-base.bst	monthly
 /./usr/lib/systemd/user/graphical-session-pre.target	core-deps/systemd.bst	monthly
 /./usr/lib/systemd/user/graphical-session.target	core-deps/systemd-base.bst	monthly
@@ -158152,9 +158153,9 @@
 /./usr/lib/systemd/user/noctalia.service	config/noctalia-service.bst	monthly
 /./usr/lib/systemd/user/obex.service	components/_private/bluez-base.bst	monthly
 /./usr/lib/systemd/user/obex.service	components/bluez.bst	monthly
-/./usr/lib/systemd/user/oo7-daemon.service	desktop/oo7.bst	monthly
-/./usr/lib/systemd/user/oo7-daemon.service.d/10-krytis-login-helper-wait.conf	desktop/oo7.bst	monthly
-/./usr/lib/systemd/user/oo7-portal.service	desktop/oo7.bst	monthly
+/./usr/lib/systemd/user/oo7-daemon.service	core-deps/oo7-daemon.bst	monthly
+/./usr/lib/systemd/user/oo7-daemon.service.d/10-krytis-login-helper-wait.conf	config/oo7-login-helper.bst	monthly
+/./usr/lib/systemd/user/oo7-portal.service	core-deps/oo7-portal.bst	monthly
 /./usr/lib/systemd/user/paths.target	core-deps/systemd-base.bst	monthly
 /./usr/lib/systemd/user/paths.target	core-deps/systemd.bst	monthly
 /./usr/lib/systemd/user/pipewire-pulse.service	components/_private/pipewire-base.bst	monthly
@@ -168596,7 +168597,7 @@
 /./usr/lib/x86_64-linux-gnu/security/pam_motd.so	components/linux-pam-base.bst	monthly
 /./usr/lib/x86_64-linux-gnu/security/pam_namespace.so	components/linux-pam-base.bst	monthly
 /./usr/lib/x86_64-linux-gnu/security/pam_nologin.so	components/linux-pam-base.bst	monthly
-/./usr/lib/x86_64-linux-gnu/security/pam_oo7.so	desktop/oo7.bst	monthly
+/./usr/lib/x86_64-linux-gnu/security/pam_oo7.so	core-deps/oo7-pam.bst	monthly
 /./usr/lib/x86_64-linux-gnu/security/pam_permit.so	components/linux-pam-base.bst	monthly
 /./usr/lib/x86_64-linux-gnu/security/pam_pwhistory.so	components/linux-pam-base.bst	monthly
 /./usr/lib/x86_64-linux-gnu/security/pam_pwquality.so	components/pwquality.bst	monthly
@@ -169123,9 +169124,9 @@
 /./usr/libexec/nm-initrd-generator	core-deps/NetworkManager.bst	monthly
 /./usr/libexec/nm-libnm-helper	core-deps/NetworkManager.bst	monthly
 /./usr/libexec/nm-priv-helper	core-deps/NetworkManager.bst	monthly
-/./usr/libexec/oo7-daemon	desktop/oo7.bst	monthly
-/./usr/libexec/oo7-daemon-login	desktop/oo7.bst	monthly
-/./usr/libexec/oo7-portal	desktop/oo7.bst	monthly
+/./usr/libexec/oo7-daemon	core-deps/oo7-daemon.bst	monthly
+/./usr/libexec/oo7-daemon-login	core-deps/oo7-daemon.bst	monthly
+/./usr/libexec/oo7-portal	core-deps/oo7-portal.bst	monthly
 /./usr/libexec/p11-kit/p11-kit-remote	components/p11-kit.bst	monthly
 /./usr/libexec/p11-kit/p11-kit-server	components/p11-kit.bst	monthly
 /./usr/libexec/p11-kit/trust-extract-compat	components/p11-kit.bst	monthly
@@ -170178,7 +170179,7 @@
 /./usr/share/applications/gtk3-widget-factory.desktop	sdk/gtk+-3.bst	monthly
 /./usr/share/applications/gvim.desktop	overrides/vim.bst	monthly
 /./usr/share/applications/nautilus-autorun-software.desktop	core/nautilus.bst	monthly
-/./usr/share/applications/oo7-portal.desktop	desktop/oo7.bst	monthly
+/./usr/share/applications/oo7-portal.desktop	core-deps/oo7-portal.bst	monthly
 /./usr/share/applications/org.freedesktop.Xwayland.desktop	components/xwayland.bst	monthly
 /./usr/share/applications/org.gnome.Adwaita1.Demo.desktop	sdk/libadwaita.bst	monthly
 /./usr/share/applications/org.gnome.DiskUtility.desktop	desktop/gnome-disk-utility.bst	monthly
@@ -173046,7 +173047,7 @@
 /./usr/share/dbus-1/services/org.freedesktop.impl.portal.PermissionStore.service	components/xdg-desktop-portal.bst	monthly
 /./usr/share/dbus-1/services/org.freedesktop.impl.portal.desktop.gnome.service	core-deps/xdg-desktop-portal-gnome.bst	monthly
 /./usr/share/dbus-1/services/org.freedesktop.impl.portal.desktop.gtk.service	core-deps/xdg-desktop-portal-gtk.bst	monthly
-/./usr/share/dbus-1/services/org.freedesktop.impl.portal.desktop.oo7.service	desktop/oo7.bst	monthly
+/./usr/share/dbus-1/services/org.freedesktop.impl.portal.desktop.oo7.service	core-deps/oo7-portal.bst	monthly
 /./usr/share/dbus-1/services/org.freedesktop.impl.portal.desktop.umbriel.service	desktop/xdg-desktop-portal-umbriel.bst	monthly
 /./usr/share/dbus-1/services/org.freedesktop.import1.service	core-deps/systemd-base.bst	monthly
 /./usr/share/dbus-1/services/org.freedesktop.import1.service	core-deps/systemd.bst	monthly
@@ -329846,6 +329847,9 @@
 /./usr/share/licenses/gnome/msgraph/COPYING	core-deps/msgraph.bst	monthly
 /./usr/share/licenses/gnome/nautilus/LICENSE	core/nautilus.bst	monthly
 /./usr/share/licenses/gnome/nautilus/libnautilus-extension/LICENSE	core/nautilus.bst	monthly
+/./usr/share/licenses/gnome/oo7-pam/LICENSE	core-deps/oo7-pam.bst	monthly
+/./usr/share/licenses/gnome/oo7-portal/LICENSE	core-deps/oo7-portal.bst	monthly
+/./usr/share/licenses/gnome/oo7/LICENSE	core-deps/oo7-daemon.bst	monthly
 /./usr/share/licenses/gnome/osinfo-db-tools/COPYING	core-deps/osinfo-db-tools.bst	monthly
 /./usr/share/licenses/gnome/osinfo-db-tools/tests/data/license	core-deps/osinfo-db-tools.bst	monthly
 /./usr/share/licenses/gnome/pango/COPYING	sdk/pango.bst	monthly
@@ -330623,7 +330627,7 @@
 /./usr/share/locale/bg/LC_MESSAGES/libsoup-3.0.mo	sdk/libsoup.bst	monthly
 /./usr/share/locale/bg/LC_MESSAGES/localsearch3.mo	core-deps/localsearch.bst	monthly
 /./usr/share/locale/bg/LC_MESSAGES/nautilus.mo	core/nautilus.bst	monthly
-/./usr/share/locale/bg/LC_MESSAGES/oo7-daemon.mo	desktop/oo7.bst	monthly
+/./usr/share/locale/bg/LC_MESSAGES/oo7-daemon.mo	core-deps/oo7-daemon.bst	monthly
 /./usr/share/locale/bg/LC_MESSAGES/p11-kit.mo	components/p11-kit.bst	monthly
 /./usr/share/locale/bg/LC_MESSAGES/pipewire.mo	components/_private/pipewire-base.bst	monthly
 /./usr/share/locale/bg/LC_MESSAGES/pipewire.mo	components/pipewire.bst	monthly
@@ -331034,7 +331038,7 @@
 /./usr/share/locale/cs/LC_MESSAGES/localsearch3.mo	core-deps/localsearch.bst	monthly
 /./usr/share/locale/cs/LC_MESSAGES/man-db.mo	components/man-db.bst	monthly
 /./usr/share/locale/cs/LC_MESSAGES/nautilus.mo	core/nautilus.bst	monthly
-/./usr/share/locale/cs/LC_MESSAGES/oo7-daemon.mo	desktop/oo7.bst	monthly
+/./usr/share/locale/cs/LC_MESSAGES/oo7-daemon.mo	core-deps/oo7-daemon.bst	monthly
 /./usr/share/locale/cs/LC_MESSAGES/osinfo-db-tools.mo	core-deps/osinfo-db-tools.bst	monthly
 /./usr/share/locale/cs/LC_MESSAGES/p11-kit.mo	components/p11-kit.bst	monthly
 /./usr/share/locale/cs/LC_MESSAGES/pam_winbind.mo	components/samba.bst	monthly
@@ -331865,7 +331869,7 @@
 /./usr/share/locale/eu/LC_MESSAGES/libsoup-3.0.mo	sdk/libsoup.bst	monthly
 /./usr/share/locale/eu/LC_MESSAGES/localsearch3.mo	core-deps/localsearch.bst	monthly
 /./usr/share/locale/eu/LC_MESSAGES/nautilus.mo	core/nautilus.bst	monthly
-/./usr/share/locale/eu/LC_MESSAGES/oo7-daemon.mo	desktop/oo7.bst	monthly
+/./usr/share/locale/eu/LC_MESSAGES/oo7-daemon.mo	core-deps/oo7-daemon.bst	monthly
 /./usr/share/locale/eu/LC_MESSAGES/p11-kit.mo	components/p11-kit.bst	monthly
 /./usr/share/locale/eu/LC_MESSAGES/plymouth.mo	components/plymouth.bst	monthly
 /./usr/share/locale/eu/LC_MESSAGES/pulseaudio.mo	components/libpulse.bst	monthly
@@ -332005,7 +332009,7 @@
 /./usr/share/locale/fi/LC_MESSAGES/localsearch3.mo	core-deps/localsearch.bst	monthly
 /./usr/share/locale/fi/LC_MESSAGES/man-db.mo	components/man-db.bst	monthly
 /./usr/share/locale/fi/LC_MESSAGES/nautilus.mo	core/nautilus.bst	monthly
-/./usr/share/locale/fi/LC_MESSAGES/oo7-daemon.mo	desktop/oo7.bst	monthly
+/./usr/share/locale/fi/LC_MESSAGES/oo7-daemon.mo	core-deps/oo7-daemon.bst	monthly
 /./usr/share/locale/fi/LC_MESSAGES/osinfo-db-tools.mo	core-deps/osinfo-db-tools.bst	monthly
 /./usr/share/locale/fi/LC_MESSAGES/p11-kit.mo	components/p11-kit.bst	monthly
 /./usr/share/locale/fi/LC_MESSAGES/pam_winbind.mo	components/samba.bst	monthly
@@ -332719,7 +332723,7 @@
 /./usr/share/locale/hu/LC_MESSAGES/libsoup-3.0.mo	sdk/libsoup.bst	monthly
 /./usr/share/locale/hu/LC_MESSAGES/localsearch3.mo	core-deps/localsearch.bst	monthly
 /./usr/share/locale/hu/LC_MESSAGES/nautilus.mo	core/nautilus.bst	monthly
-/./usr/share/locale/hu/LC_MESSAGES/oo7-daemon.mo	desktop/oo7.bst	monthly
+/./usr/share/locale/hu/LC_MESSAGES/oo7-daemon.mo	core-deps/oo7-daemon.bst	monthly
 /./usr/share/locale/hu/LC_MESSAGES/p11-kit.mo	components/p11-kit.bst	monthly
 /./usr/share/locale/hu/LC_MESSAGES/pam_winbind.mo	components/samba.bst	monthly
 /./usr/share/locale/hu/LC_MESSAGES/parted.mo	components/parted.bst	monthly
@@ -333032,7 +333036,7 @@
 /./usr/share/locale/it/LC_MESSAGES/localsearch3.mo	core-deps/localsearch.bst	monthly
 /./usr/share/locale/it/LC_MESSAGES/man-db.mo	components/man-db.bst	monthly
 /./usr/share/locale/it/LC_MESSAGES/nautilus.mo	core/nautilus.bst	monthly
-/./usr/share/locale/it/LC_MESSAGES/oo7-daemon.mo	desktop/oo7.bst	monthly
+/./usr/share/locale/it/LC_MESSAGES/oo7-daemon.mo	core-deps/oo7-daemon.bst	monthly
 /./usr/share/locale/it/LC_MESSAGES/osinfo-db-tools.mo	core-deps/osinfo-db-tools.bst	monthly
 /./usr/share/locale/it/LC_MESSAGES/p11-kit.mo	components/p11-kit.bst	monthly
 /./usr/share/locale/it/LC_MESSAGES/pam_winbind.mo	components/samba.bst	monthly
@@ -333256,7 +333260,7 @@
 /./usr/share/locale/ka/LC_MESSAGES/mit-krb5.mo	sdk/krb5.bst	monthly
 /./usr/share/locale/ka/LC_MESSAGES/nautilus.mo	core/nautilus.bst	monthly
 /./usr/share/locale/ka/LC_MESSAGES/net.mo	components/samba.bst	monthly
-/./usr/share/locale/ka/LC_MESSAGES/oo7-daemon.mo	desktop/oo7.bst	monthly
+/./usr/share/locale/ka/LC_MESSAGES/oo7-daemon.mo	core-deps/oo7-daemon.bst	monthly
 /./usr/share/locale/ka/LC_MESSAGES/osinfo-db-tools.mo	core-deps/osinfo-db-tools.bst	monthly
 /./usr/share/locale/ka/LC_MESSAGES/p11-kit.mo	components/p11-kit.bst	monthly
 /./usr/share/locale/ka/LC_MESSAGES/pam_winbind.mo	components/samba.bst	monthly
@@ -333380,7 +333384,7 @@
 /./usr/share/locale/kk/LC_MESSAGES/libsoup-3.0.mo	sdk/libsoup.bst	monthly
 /./usr/share/locale/kk/LC_MESSAGES/localsearch3.mo	core-deps/localsearch.bst	monthly
 /./usr/share/locale/kk/LC_MESSAGES/nautilus.mo	core/nautilus.bst	monthly
-/./usr/share/locale/kk/LC_MESSAGES/oo7-daemon.mo	desktop/oo7.bst	monthly
+/./usr/share/locale/kk/LC_MESSAGES/oo7-daemon.mo	core-deps/oo7-daemon.bst	monthly
 /./usr/share/locale/kk/LC_MESSAGES/p11-kit.mo	components/p11-kit.bst	monthly
 /./usr/share/locale/kk/LC_MESSAGES/pipewire.mo	components/_private/pipewire-base.bst	monthly
 /./usr/share/locale/kk/LC_MESSAGES/pipewire.mo	components/pipewire.bst	monthly
@@ -334061,7 +334065,7 @@
 /./usr/share/locale/nb/LC_MESSAGES/libsoup-3.0.mo	sdk/libsoup.bst	monthly
 /./usr/share/locale/nb/LC_MESSAGES/localsearch3.mo	core-deps/localsearch.bst	monthly
 /./usr/share/locale/nb/LC_MESSAGES/nautilus.mo	core/nautilus.bst	monthly
-/./usr/share/locale/nb/LC_MESSAGES/oo7-daemon.mo	desktop/oo7.bst	monthly
+/./usr/share/locale/nb/LC_MESSAGES/oo7-daemon.mo	core-deps/oo7-daemon.bst	monthly
 /./usr/share/locale/nb/LC_MESSAGES/p11-kit.mo	components/p11-kit.bst	monthly
 /./usr/share/locale/nb/LC_MESSAGES/pam_winbind.mo	components/samba.bst	monthly
 /./usr/share/locale/nb/LC_MESSAGES/popt.mo	components/popt.bst	monthly
@@ -334271,7 +334275,7 @@
 /./usr/share/locale/nn/LC_MESSAGES/libbytesize.mo	components/libbytesize.bst	monthly
 /./usr/share/locale/nn/LC_MESSAGES/libgsf.mo	core-deps/libgsf.bst	monthly
 /./usr/share/locale/nn/LC_MESSAGES/nautilus.mo	core/nautilus.bst	monthly
-/./usr/share/locale/nn/LC_MESSAGES/oo7-daemon.mo	desktop/oo7.bst	monthly
+/./usr/share/locale/nn/LC_MESSAGES/oo7-daemon.mo	core-deps/oo7-daemon.bst	monthly
 /./usr/share/locale/nn/LC_MESSAGES/p11-kit.mo	components/p11-kit.bst	monthly
 /./usr/share/locale/nn/LC_MESSAGES/parted.mo	components/parted.bst	monthly
 /./usr/share/locale/nn/LC_MESSAGES/pipewire.mo	components/_private/pipewire-base.bst	monthly
@@ -334560,7 +334564,7 @@
 /./usr/share/locale/pl/LC_MESSAGES/localsearch3.mo	core-deps/localsearch.bst	monthly
 /./usr/share/locale/pl/LC_MESSAGES/man-db.mo	components/man-db.bst	monthly
 /./usr/share/locale/pl/LC_MESSAGES/nautilus.mo	core/nautilus.bst	monthly
-/./usr/share/locale/pl/LC_MESSAGES/oo7-daemon.mo	desktop/oo7.bst	monthly
+/./usr/share/locale/pl/LC_MESSAGES/oo7-daemon.mo	core-deps/oo7-daemon.bst	monthly
 /./usr/share/locale/pl/LC_MESSAGES/osinfo-db-tools.mo	core-deps/osinfo-db-tools.bst	monthly
 /./usr/share/locale/pl/LC_MESSAGES/p11-kit.mo	components/p11-kit.bst	monthly
 /./usr/share/locale/pl/LC_MESSAGES/pam_winbind.mo	components/samba.bst	monthly
@@ -334779,7 +334783,7 @@
 /./usr/share/locale/pt_BR/LC_MESSAGES/localsearch3.mo	core-deps/localsearch.bst	monthly
 /./usr/share/locale/pt_BR/LC_MESSAGES/man-db.mo	components/man-db.bst	monthly
 /./usr/share/locale/pt_BR/LC_MESSAGES/nautilus.mo	core/nautilus.bst	monthly
-/./usr/share/locale/pt_BR/LC_MESSAGES/oo7-daemon.mo	desktop/oo7.bst	monthly
+/./usr/share/locale/pt_BR/LC_MESSAGES/oo7-daemon.mo	core-deps/oo7-daemon.bst	monthly
 /./usr/share/locale/pt_BR/LC_MESSAGES/osinfo-db-tools.mo	core-deps/osinfo-db-tools.bst	monthly
 /./usr/share/locale/pt_BR/LC_MESSAGES/p11-kit.mo	components/p11-kit.bst	monthly
 /./usr/share/locale/pt_BR/LC_MESSAGES/pam_winbind.mo	components/samba.bst	monthly
@@ -335006,7 +335010,7 @@
 /./usr/share/locale/ru/LC_MESSAGES/localsearch3.mo	core-deps/localsearch.bst	monthly
 /./usr/share/locale/ru/LC_MESSAGES/man-db.mo	components/man-db.bst	monthly
 /./usr/share/locale/ru/LC_MESSAGES/nautilus.mo	core/nautilus.bst	monthly
-/./usr/share/locale/ru/LC_MESSAGES/oo7-daemon.mo	desktop/oo7.bst	monthly
+/./usr/share/locale/ru/LC_MESSAGES/oo7-daemon.mo	core-deps/oo7-daemon.bst	monthly
 /./usr/share/locale/ru/LC_MESSAGES/osinfo-db-tools.mo	core-deps/osinfo-db-tools.bst	monthly
 /./usr/share/locale/ru/LC_MESSAGES/p11-kit.mo	components/p11-kit.bst	monthly
 /./usr/share/locale/ru/LC_MESSAGES/pam_winbind.mo	components/samba.bst	monthly
@@ -335261,7 +335265,7 @@
 /./usr/share/locale/sl/LC_MESSAGES/libsoup-3.0.mo	sdk/libsoup.bst	monthly
 /./usr/share/locale/sl/LC_MESSAGES/localsearch3.mo	core-deps/localsearch.bst	monthly
 /./usr/share/locale/sl/LC_MESSAGES/nautilus.mo	core/nautilus.bst	monthly
-/./usr/share/locale/sl/LC_MESSAGES/oo7-daemon.mo	desktop/oo7.bst	monthly
+/./usr/share/locale/sl/LC_MESSAGES/oo7-daemon.mo	core-deps/oo7-daemon.bst	monthly
 /./usr/share/locale/sl/LC_MESSAGES/p11-kit.mo	components/p11-kit.bst	monthly
 /./usr/share/locale/sl/LC_MESSAGES/parted.mo	components/parted.bst	monthly
 /./usr/share/locale/sl/LC_MESSAGES/pipewire.mo	components/_private/pipewire-base.bst	monthly
@@ -335418,7 +335422,7 @@
 /./usr/share/locale/sr/LC_MESSAGES/localsearch3.mo	core-deps/localsearch.bst	monthly
 /./usr/share/locale/sr/LC_MESSAGES/man-db.mo	components/man-db.bst	monthly
 /./usr/share/locale/sr/LC_MESSAGES/nautilus.mo	core/nautilus.bst	monthly
-/./usr/share/locale/sr/LC_MESSAGES/oo7-daemon.mo	desktop/oo7.bst	monthly
+/./usr/share/locale/sr/LC_MESSAGES/oo7-daemon.mo	core-deps/oo7-daemon.bst	monthly
 /./usr/share/locale/sr/LC_MESSAGES/p11-kit.mo	components/p11-kit.bst	monthly
 /./usr/share/locale/sr/LC_MESSAGES/parted.mo	components/parted.bst	monthly
 /./usr/share/locale/sr/LC_MESSAGES/pipewire.mo	components/_private/pipewire-base.bst	monthly
@@ -335593,7 +335597,7 @@
 /./usr/share/locale/sv/LC_MESSAGES/localsearch3.mo	core-deps/localsearch.bst	monthly
 /./usr/share/locale/sv/LC_MESSAGES/man-db.mo	components/man-db.bst	monthly
 /./usr/share/locale/sv/LC_MESSAGES/nautilus.mo	core/nautilus.bst	monthly
-/./usr/share/locale/sv/LC_MESSAGES/oo7-daemon.mo	desktop/oo7.bst	monthly
+/./usr/share/locale/sv/LC_MESSAGES/oo7-daemon.mo	core-deps/oo7-daemon.bst	monthly
 /./usr/share/locale/sv/LC_MESSAGES/p11-kit.mo	components/p11-kit.bst	monthly
 /./usr/share/locale/sv/LC_MESSAGES/pam_winbind.mo	components/samba.bst	monthly
 /./usr/share/locale/sv/LC_MESSAGES/parted.mo	components/parted.bst	monthly
@@ -335898,7 +335902,7 @@
 /./usr/share/locale/tr/LC_MESSAGES/localsearch3.mo	core-deps/localsearch.bst	monthly
 /./usr/share/locale/tr/LC_MESSAGES/man-db.mo	components/man-db.bst	monthly
 /./usr/share/locale/tr/LC_MESSAGES/nautilus.mo	core/nautilus.bst	monthly
-/./usr/share/locale/tr/LC_MESSAGES/oo7-daemon.mo	desktop/oo7.bst	monthly
+/./usr/share/locale/tr/LC_MESSAGES/oo7-daemon.mo	core-deps/oo7-daemon.bst	monthly
 /./usr/share/locale/tr/LC_MESSAGES/osinfo-db-tools.mo	core-deps/osinfo-db-tools.bst	monthly
 /./usr/share/locale/tr/LC_MESSAGES/p11-kit.mo	components/p11-kit.bst	monthly
 /./usr/share/locale/tr/LC_MESSAGES/pam_winbind.mo	components/samba.bst	monthly
@@ -336081,7 +336085,7 @@
 /./usr/share/locale/uk/LC_MESSAGES/localsearch3.mo	core-deps/localsearch.bst	monthly
 /./usr/share/locale/uk/LC_MESSAGES/man-db.mo	components/man-db.bst	monthly
 /./usr/share/locale/uk/LC_MESSAGES/nautilus.mo	core/nautilus.bst	monthly
-/./usr/share/locale/uk/LC_MESSAGES/oo7-daemon.mo	desktop/oo7.bst	monthly
+/./usr/share/locale/uk/LC_MESSAGES/oo7-daemon.mo	core-deps/oo7-daemon.bst	monthly
 /./usr/share/locale/uk/LC_MESSAGES/osinfo-db-tools.mo	core-deps/osinfo-db-tools.bst	monthly
 /./usr/share/locale/uk/LC_MESSAGES/p11-kit.mo	components/p11-kit.bst	monthly
 /./usr/share/locale/uk/LC_MESSAGES/parted.mo	components/parted.bst	monthly
@@ -336390,7 +336394,7 @@
 /./usr/share/locale/zh_CN/LC_MESSAGES/localsearch3.mo	core-deps/localsearch.bst	monthly
 /./usr/share/locale/zh_CN/LC_MESSAGES/man-db.mo	components/man-db.bst	monthly
 /./usr/share/locale/zh_CN/LC_MESSAGES/nautilus.mo	core/nautilus.bst	monthly
-/./usr/share/locale/zh_CN/LC_MESSAGES/oo7-daemon.mo	desktop/oo7.bst	monthly
+/./usr/share/locale/zh_CN/LC_MESSAGES/oo7-daemon.mo	core-deps/oo7-daemon.bst	monthly
 /./usr/share/locale/zh_CN/LC_MESSAGES/p11-kit.mo	components/p11-kit.bst	monthly
 /./usr/share/locale/zh_CN/LC_MESSAGES/pam_winbind.mo	components/samba.bst	monthly
 /./usr/share/locale/zh_CN/LC_MESSAGES/parted.mo	components/parted.bst	monthly
@@ -368706,7 +368710,7 @@
 /./usr/share/wireplumber/wireplumber.conf.d/alsa-vm.conf	components/wireplumber.bst	monthly
 /./usr/share/xdg-desktop-portal/portals/gnome.portal	core-deps/xdg-desktop-portal-gnome.bst	monthly
 /./usr/share/xdg-desktop-portal/portals/gtk.portal	core-deps/xdg-desktop-portal-gtk.bst	monthly
-/./usr/share/xdg-desktop-portal/portals/oo7-portal.portal	desktop/oo7.bst	monthly
+/./usr/share/xdg-desktop-portal/portals/oo7-portal.portal	core-deps/oo7-portal.bst	monthly
 /./usr/share/xdg-desktop-portal/portals/umbriel.portal	desktop/xdg-desktop-portal-umbriel.bst	monthly
 /./usr/share/xdg-desktop-portal/umbriel-portals.conf	desktop/xdg-desktop-portal-umbriel.bst	monthly
 /./usr/share/xfsprogs/mkfs/dax_x86_64.conf	components/xfsprogs.bst	monthly

@@ -121,7 +121,7 @@ element does, its row's text is a review question.
 | `desktop/xdg-desktop-portal-gtk4.bst` | GTK4 portal backend for Access, Notification, Inhibit and Email, built with only those four features (#1889). |
 | `desktop/xdg-desktop-portal-umbriel.bst` | Umbriel's Screencast/Screenshot portal backend. |
 | `config/xdg-desktop-portal-routing.bst` | krytis's portal routing for Umbriel (#1028, #1029). |
-| `desktop/oo7.bst` | oo7 Secret Service daemon, `pam_oo7.so` and Secret portal backend. Replaces gnome-keyring. |
+| `config/oo7-login-helper.bst` | Wait for the PAM login helper before starting GNOME’s oo7 daemon (#806). |
 | `desktop/krytis-prompter.bst` | Standalone D-Bus-activated `org.gnome.keyring.SystemPrompter` for oo7's unlock prompts (#1502). |
 | `config/ssh-agent-env.bst` | fish drop-in pointing `SSH_AUTH_SOCK` at gcr-ssh-agent. |
 | `config/proton-pass-keyring.bst` | Keeps pass-cli's local key in the Secret Service instead of the kernel keyring. |

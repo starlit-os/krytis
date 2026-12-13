@@ -2164,7 +2164,7 @@ coming from the lower file. Two traps:
 | `portals/gnome.portal`, `portals/gtk.portal` | gnome-build-meta core-deps (xdg-desktop-portal-gnome / -gtk); nothing routes to `gtk` since #1889 |
 | `portals/gtk4.portal` | `desktop/xdg-desktop-portal-gtk4.bst`, krytis-written: four interfaces, not upstream's file (§ A feature-limited backend needs its own `.portal`) |
 | `portals/umbriel.portal` | `desktop/xdg-desktop-portal-umbriel.bst` |
-| `portals/oo7-portal.portal` | `desktop/oo7.bst` (oo7's `portal/` sub-project) |
+| `portals/oo7-portal.portal` | `gnome-build-meta.bst:core-deps/oo7-portal.bst` |
 
 **krytis's routing file** lives in `files/xdg-desktop-portal/`. (A second one,
 `niri-portals.conf`, went with niri in #1567.) The routing value is the `.portal` file's

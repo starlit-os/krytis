@@ -1,12 +1,20 @@
 # Secrets Service: gnome-keyring vs. oo7
 
 Krytis ships [oo7](https://github.com/linux-credentials/oo7)
-(`elements/desktop/oo7.bst`) as its `org.freedesktop.secrets` provider and
+from gnome-build-meta as its `org.freedesktop.secrets` provider and
 PAM-unlocked login keyring, wired in `stacks/desktop.bst` and
 `elements/config/greetd-config.bst`. It replaced `gnome-keyring` in PR #594
 (2026-08-15). This doc is the record of why that took from #84 to #594, which
 upstream defects krytis still carries workarounds for, and what would let them be
 dropped.
+
+## Where the binaries come from
+
+Since #2091 the desktop stack uses gnome-build-meta’s `core-deps/oo7-daemon.bst`,
+`oo7-pam.bst` and `oo7-portal.bst`. Their common 0.7.1 release includes the PAM
+link fix (oo7#546), session detection (#558 upstream) and helper retry (#615 upstream).
+Krytis retains the #806 ordering guard in `elements/config/oo7-login-helper.bst`.
+The historical local recipe and independent tracking job are retired.
 
 ## Why oo7 is attractive
 
@@ -25,7 +33,7 @@ dropped.
 
 - **#84** (2026-06-20): investigation opened.
 - **#178** (2026-06-26, closed without merge): implementation attempt. Added
-  `elements/desktop/oo7.bst`, swapped `pam_gnome_keyring.so` → `pam_oo7.so` on all three
+  `desktop/oo7.bst`, swapped `pam_gnome_keyring.so` → `pam_oo7.so` on all three
   PAM lines in `greetd-config.bst`, built successfully. Abandoned after discovering the
   FIDO2 login gap below — the stated goal of unblocking #129/#133 wasn't actually achieved.
 - **#189** (2026-06-27): rescued the skill-file learnings from #178's branch into
@@ -468,7 +476,7 @@ oo7-daemon` re-lock scenario.
 
 ### Upgraded to 0.7.0.alpha: one blocker gone, one remains (2026-08-14)
 
-`elements/desktop/oo7.bst` was re-pinned `0.6.0` → `0.7.0.alpha` (`94a8e42`) and the machine
+`desktop/oo7.bst` was re-pinned `0.6.0` → `0.7.0.alpha` (`94a8e42`) and the machine
 now runs that image (`oo7-daemon 0.7.0-alpha`). The pin had been inherited verbatim from #178
 and never tracked, leaving it 221 commits behind.
 
@@ -552,8 +560,7 @@ Re-pinned to check whether upstream had fixed anything since the migration shipp
 **one bug fixed, one fixed-then-reopened-by-another-route, two untouched.** The element now
 tracks `refs/heads/main` rather than a tag glob, because no tag carries any of it.
 
-`elements/desktop/oo7.bst` has been tracked forward since and sits at
-`v0.6.0-alpha-256-g886813eb` today. The one row of this table that moved is the first:
+The former local element later reached `v0.6.0-alpha-256-g886813eb`. The one row of this table that moved is the first:
 oo7#558 / `f6a8624a` landed 2026-08-25 and the krytis patch was deleted 2026-08-27
 (#588) — see the Revisit trigger below.
 
@@ -686,7 +693,7 @@ through it. Until #1028 the image had **no backend** for the impl side,
 `org.freedesktop.impl.portal.Secret`: niri v26.04's `niri-portals.conf` routes it to
 `gnome-keyring` (gone since #594) and umbriel's routes it nowhere.
 
-**What ships.** `elements/desktop/oo7.bst` builds oo7's third meson sub-project, `portal/`:
+**What ships.** GNOME’s `core-deps/oo7-portal.bst` builds oo7's third meson sub-project, `portal/`:
 `/usr/libexec/oo7-portal`, `oo7-portal.portal` (`DBusName=org.freedesktop.impl.portal.desktop.oo7`),
 a D-Bus `.service` that hands off to the `oo7-portal.service` user unit
 (`Requisite=graphical-session.target`, which both sessions reach), and a `NoDisplay` desktop
@@ -777,7 +784,7 @@ workaround?". Re-read this doc when any of these move:
   unlocking and searching again when a locked collection returns nothing, would each fire it.
 - ~~**oo7 handles a peer logind cannot attribute**~~ → **fired 2026-08-27.**
   `patches/oo7/prompter-detect-session-type.patch` and its wiring in
-  `elements/desktop/oo7.bst` are deleted. The trigger was correctly written as "a follow-up
+  `desktop/oo7.bst` are deleted. The trigger was correctly written as "a follow-up
   fix, not oo7#530" — the follow-up turned out to be `f6a8624a` / oo7#558, which upstream
   found independently. It surfaced downstream as the `desktop/oo7.bst` leg of
   `track-bst-sources.yml`'s `track` matrix (branch `auto/track-oo7`) going red, because
@@ -790,8 +797,11 @@ workaround?". Re-read this doc when any of these move:
   image through `desktop/krytis-prompter.bst`.
 - ~~**`desktop/niri.bst` pins a release containing niri `02fdd8e758`**~~ → **moot
   2026-11-29:** #1567 removed niri and `niri-portals.conf` with it.
-- **Any oo7 re-pin that touches `portal/` or the client's `default_collection`/`search_items`**
-  → run `mise run oo7-portal-test` before merging; it is the only thing that sees R1.
+- **Any oo7 re-pin, including a GNOME junction update** → require a passing
+  `mise run oo7-portal-test` on the candidate before merging (#2092). The
+  0.7.3 tracking PR skipped this test. The regression in linux-credentials/oo7#737
+  rejected tokenless `RetrieveSecret` calls with `missing field 'token'`.
+  Seven checks failed on 0.7.3 and all 15 passed on 0.7.1.
 
 Until then the workarounds stay. Each is annotated at its call site with the issue number, so
 `git grep 585` finds everything that has to change. (`git grep 588` was the other half of

@@ -91,7 +91,10 @@ depends:
   # transitively and that is how gcr-prompter reached the image; this testbed drops
   # it on purpose. Unlock prompts go to org.gnome.keyring.SystemPrompter, served by
   # krytis-prompter below. See docs/design/secrets-service.md.
-  - desktop/oo7.bst
+  - gnome-build-meta.bst:core-deps/oo7-daemon.bst
+  - gnome-build-meta.bst:core-deps/oo7-pam.bst
+  - gnome-build-meta.bst:core-deps/oo7-portal.bst
+  - config/oo7-login-helper.bst
   #
   # krytis-prompter: the standalone, D-Bus-activated SystemPrompter oo7 calls for
   # every unlock prompt (#1502). Activated on demand, so it answers whether or not

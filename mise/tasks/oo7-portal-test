@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #MISE description="Assert oo7-portal hands each app a stable token and never mints a new one while Login is locked (krytis#1028)"
-#USAGE flag "--artifact <dir>" help="Directory holding an already-checked-out desktop/oo7.bst artifact (default: check out a fresh one)"
+#USAGE flag "--artifact <dir>" help="Directory holding the merged oo7 install tree (default: check out the required artifacts)"
 #USAGE flag "--keep" help="Keep the scratch directory and print its path"
 
 # Guards the one failure of the Secret portal that loses data silently.
@@ -60,6 +60,7 @@ done
 
 HELPER_SOCKET="/run/user/$(id -u)/oo7-daemon-login.sock"
 if [ -e "$HELPER_SOCKET" ]; then
+    if [ "${CI:-}" = true ]; then echo "Cannot skip the portal gate in CI" >&2; exit 1; fi
     echo "==> SKIPPED: $HELPER_SOCKET already exists — a real login helper is live."
     echo "    It self-removes within 120s of login; re-run after that."
     exit 0
@@ -78,11 +79,7 @@ trap cleanup EXIT
 
 if [ -z "$ARTIFACT" ]; then
     ARTIFACT="$SCRATCH/artifact"
-    echo "==> Checking out desktop/oo7.bst..."
-    mise run bst artifact checkout desktop/oo7.bst --directory "$ARTIFACT" >/dev/null || {
-        echo "==> FAILED to check out desktop/oo7.bst — build it first."
-        exit 1
-    }
+    ./scripts/oo7-checkout.sh "$ARTIFACT" daemon portal || exit 1
 fi
 
 for bin in oo7-daemon oo7-daemon-login oo7-portal; do

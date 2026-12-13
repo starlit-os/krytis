@@ -861,10 +861,6 @@ jobs:
             element: desktop/xdg-utils.bst
             branch: auto/track-xdg-utils
             title: "chore(deps): update xdg-utils"
-          - group: manual-merge
-            element: desktop/oo7.bst
-            branch: auto/track-oo7
-            title: "chore(deps): update oo7"
           # Overrides freedesktop-sdk's components/openssh.bst (prepended
           # Include lines, #410), so a junction bump no longer moves it.
           # Tracked on its own V_* tags instead; sshd + PAM, so human review.
