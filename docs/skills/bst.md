@@ -2023,6 +2023,13 @@ would be reverted by the next track. The fix is to add `'x.y.0.*'` to that eleme
 If the exception is dropped, add the standard patterns. oo7 has used `.alpha`, `.beta` and
 `-beta.3` (`0.1.0-beta.3`).
 
+The exact exclusions for oo7 0.7.2 and 0.7.3 cover a separate regression
+(linux-credentials/oo7#737). On every re-pin, including `auto/track-oo7`, run
+`mise run oo7-portal-test` against the candidate artifact before merging.
+The routing check can find the correct backend even when that backend rejects
+a tokenless `RetrieveSecret` call. See [the Secret portal gate](../design/secrets-service.md)
+and #2092. Verify the fixed release before removing those exclusions.
+
 **Junction mirrors are the exception: leave their `track:` exactly as upstream wrote it,
 with no added `exclude:`.** `elements/overrides/{btrfs-progs,libdecor,libportal,plymouth}.bst`
 copy an fdsdk or gnome-build-meta element verbatim. They are deliberately kept out of the
