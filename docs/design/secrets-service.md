@@ -765,6 +765,17 @@ never matches (always mint) fails T1 (`a repeat call returns the same token`) an
 its T1 token back`) — while the item count stays at two, because `replace=true` overwrites
 silently. That is exactly the failure this gate exists to catch on an oo7 re-pin.
 
+**The gate was skipped once, and the image shipped broken.** The `auto/track-oo7`
+tracking PR moved the pin to 0.7.3, and neither CI nor `boot-test` runs this task, so it
+merged unchecked. 0.7.2 and 0.7.3 vendor ashpd 0.14.2, whose backend rejects a
+`RetrieveSecret` call with no `token` option (``Backend call failed: missing field
+`token` ``) — the call most Flatpak apps make, and the one this driver makes. On
+2026-12-13 the task failed T3 on 0.7.3 with exactly that error, melog's
+26.08.202612091740 image logged it from real apps, and 0.7.1 passed all 15 checks.
+`elements/desktop/oo7.bst` now excludes both tags until 0.7.4 ships ashpd 0.14.3
+([linux-credentials/oo7#737](https://github.com/linux-credentials/oo7/issues/737),
+open as of 2026-12-13). gnome-build-meta's `gnome-51` branch excludes the same two.
+
 ## Revisit trigger
 
 The migration has shipped, so this is no longer "should we start?" but "can we drop a
@@ -790,8 +801,10 @@ workaround?". Re-read this doc when any of these move:
   image through `desktop/krytis-prompter.bst`.
 - ~~**`desktop/niri.bst` pins a release containing niri `02fdd8e758`**~~ → **moot
   2026-11-29:** #1567 removed niri and `niri-portals.conf` with it.
-- **Any oo7 re-pin that touches `portal/` or the client's `default_collection`/`search_items`**
-  → run `mise run oo7-portal-test` before merging; it is the only thing that sees R1.
+- **Any oo7 re-pin, including the `auto/track-oo7` bot PR** → run `mise run oo7-portal-test`
+  before merging; it is the only thing that sees R1, and the only check that makes the
+  token-less call 0.7.2 and 0.7.3 broke. A change to the portal's vendored crates
+  (ashpd) breaks it as surely as one under `portal/`.
 
 Until then the workarounds stay. Each is annotated at its call site with the issue number, so
 `git grep 585` finds everything that has to change. (`git grep 588` was the other half of
