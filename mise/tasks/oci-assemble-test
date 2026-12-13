@@ -256,6 +256,13 @@ class LoadTest(unittest.TestCase):
         self.state = self.state_dir / "state"
         self.env = dict(os.environ, OCI_LOAD_NEED_KB="1024", TMPDIR=str(self.tmp))
         self.layouts_before = set(self.layout_dirs())
+        # oci-load.sh keeps its per-tag lock in $XDG_RUNTIME_DIR (else next to
+        # the state file, inside self.tmp). The tag is per run, so remove the
+        # lock or every run leaves one behind.
+        if os.environ.get("XDG_RUNTIME_DIR"):
+            safe_tag = "".join(c if c.isalnum() or c in "._-" else "_" for c in TEST_TAG)
+            lock = Path(os.environ["XDG_RUNTIME_DIR"]) / f"krytis-oci-load.{safe_tag}.lock"
+            self.addCleanup(lock.unlink, missing_ok=True)
 
     def load(self, data, key="key1", env=None, exit_code=0):
         artifact = self.tmp / "artifact.tar"
@@ -275,7 +282,7 @@ class LoadTest(unittest.TestCase):
     def layout_dirs(self):
         return [p for base in ("/var/tmp", str(self.tmp), os.environ.get("XDG_RUNTIME_DIR", "/nonexistent"))
                 if os.path.isdir(base) for pattern in ("krytis-oci-load.*", "krytis-oci-assemble.*")
-                for p in Path(base).glob(pattern)]
+                for p in Path(base).glob(pattern) if p.suffix != ".lock"]
 
     def leftovers(self):
         tags = podman("images", "--format", "{{.Repository}}:{{.Tag}}").stdout.split()
