@@ -91,7 +91,9 @@ the gate couldn't verify its own signatures under a branch identity.
   `main`, `HEAD` is always a GitHub-created merge commit, whose time never goes backwards.
   Because only the current tip may publish and the `krytis-publish` concurrency group
   serializes runs, published times don't go backwards. Only `publish.yml` publishes sealed
-  images: a local `mise run push --sealed` refuses outright unless `GITHUB_ACTIONS=true` (#1582).
+  images: `mise run push --sealed` refuses outright unless `GITHUB_ACTIONS=true`, and in CI also
+  unless `GITHUB_REF=refs/heads/main`, `HEAD` is `GITHUB_SHA` and the tracked seal inputs are
+  unmodified (#1582).
   A local guard could not close the race where a CI run passes its gate at commit A, a local push
   then publishes the newer commit B while that run is still building, and the run promotes A,
   moving `:sealed` and its `EFI_TIME` backwards. That keeps an older KEK-signed

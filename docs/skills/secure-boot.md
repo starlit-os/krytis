@@ -1402,8 +1402,10 @@ result is from the #535 ThinkPad (`21HES06C1G`, UEFI N3QET52W 1.52) on 2026-10-1
   - Only the tip of `main` publishes, and the `krytis-publish` concurrency group
     serializes runs. So published times don't go backwards either. Two guards make that
     true. In CI the gate job from #2053 (`docs/skills/signing.md`) refuses anything but the
-    tip. Locally, `mise run push --sealed` refuses outright unless `GITHUB_ACTIONS=true`,
-    before anything is sealed or pushed, and the error names #1582. Only `publish.yml`
+    tip. `mise run push --sealed` refuses outright unless `GITHUB_ACTIONS=true`, and in CI
+    it also requires `GITHUB_REF=refs/heads/main`, `HEAD` equal to `GITHUB_SHA` and
+    unmodified tracked seal inputs. It checks all of this before anything is sealed or
+    pushed, and the error names #1582. Only `publish.yml`
     publishes sealed images. An earlier local guard (a clean tree at `origin/main`'s tip,
     re-checked before each push) could not close one race: a CI run passes its gate at
     commit A and is still building when a local push publishes the newer commit B, and the

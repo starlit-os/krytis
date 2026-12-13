@@ -145,9 +145,20 @@ fi
 declare -A ID_SEALED ID_BASE
 for run in a b; do
     echo "==> seal-repro-test: seal ${run} (--no-cache)"
-    ./mise/tasks/seal-uki --no-cache
+    pre_sealed=$(podman image inspect --format '{{.Id}}' localhost/krytis:sealed 2>/dev/null || true)
+    pre_base=$(podman image inspect --format '{{.Id}}' localhost/krytis:sealed-base 2>/dev/null || true)
+    seal_rc=0
+    ./mise/tasks/seal-uki --no-cache || seal_rc=$?
     sealed_id=$(podman image inspect --format '{{.Id}}' localhost/krytis:sealed 2>/dev/null || true)
     base_id=$(podman image inspect --format '{{.Id}}' localhost/krytis:sealed-base 2>/dev/null || true)
+    # The lock is held, so a tag that moved during this seal was moved by it. Record
+    # it at once, even when the seal failed partway, so the EXIT trap restores it.
+    [ -n "${sealed_id}" ] && [ "${sealed_id}" != "${pre_sealed}" ] && LAST_SEALED=${sealed_id}
+    [ -n "${base_id}" ] && [ "${base_id}" != "${pre_base}" ] && LAST_BASE=${base_id}
+    if [ "${seal_rc}" -ne 0 ]; then
+        echo "==> ERROR: run ${run}: seal-uki failed (exit ${seal_rc})" >&2
+        exit 1
+    fi
     if [ -z "${sealed_id}" ] || [ -z "${base_id}" ]; then
         echo "==> ERROR: run ${run}: seal-uki left no :sealed or :sealed-base image" >&2
         exit 1
@@ -157,8 +168,6 @@ for run in a b; do
         echo "==> ERROR: input image moved during the test: ${INPUT_TAG} was ${INPUT_ID} before run a, ${now_input:-missing} after run ${run}" >&2
         exit 1
     fi
-    LAST_SEALED=${sealed_id}
-    LAST_BASE=${base_id}
     ID_SEALED[$run]=${sealed_id}
     ID_BASE[$run]=${base_id}
     extract "${run}" "${sealed_id}" "${base_id}"
