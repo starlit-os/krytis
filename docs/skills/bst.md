@@ -2014,14 +2014,12 @@ freedesktop-sdk tags `26.08beta.4` and `26.08rc.2`, and Solaar `1.1.20rc3`. Extr
 lists before this and kept them. Branch-tracking sources (`refs/heads/main`, `master`,
 `gnome-51`) and single-tag pins (`efibootmgr` `18`) need none.
 
-**The one deliberate exception is `desktop/oo7.bst` (2026-11-10).** It tracks
-`'[0-9]*.[0-9]*.[0-9]*'` with no pre-release excludes, because the maintainer chose to
-follow oo7's `x.y.0.alpha`/`.beta` tags for now. The price is the sort quirk above.
-After upstream tags `x.y.0` stable, track keeps returning `x.y.0.beta`. A hand-bumped `ref:`
-would be reverted by the next track. The fix is to add `'x.y.0.*'` to that element's
-`exclude:` and re-track. The leading digit keeps out upstream's stray `v0.6.0-alpha` tag.
-If the exception is dropped, add the standard patterns. oo7 has used `.alpha`, `.beta` and
-`-beta.3` (`0.1.0-beta.3`).
+**oo7 follows the GNOME junction (#2091).** The former local recipe tracked
+pre-releases as well as stable tags. Its independent update to 0.7.3 broke
+tokenless Secret portal requests. The daemon, PAM module and portal now share
+GNOME’s `core-deps/oo7.inc`. Build the three `gnome-build-meta.bst:core-deps/oo7-*.bst`
+elements and `config/oo7-login-helper.bst` before running the three oo7 tests.
+Each test checks out only its required artifacts. See [the portal gate](../design/secrets-service.md).
 
 **Junction mirrors are the exception: leave their `track:` exactly as upstream wrote it,
 with no added `exclude:`.** `elements/overrides/{btrfs-progs,libdecor,libportal,plymouth}.bst`
@@ -3528,7 +3526,7 @@ leave the commands alone.
   - `desktop/scx-loader.bst`
   - `desktop/scx-scheds.bst`
   - `desktop/presence-bridge.bst`
-- **`$(nproc)`.** `desktop/oo7.bst` (`ninja -v -j$(nproc)`) and `dev/qemu.bst`
+- **`$(nproc)`.** `dev/qemu.bst`
   (`make-args: -j$(nproc)`).
 - **Inline `%{max-jobs}`.** None: `grep -rn 'max-jobs' elements` finds only libdecor's
   nocache `LTOJOBS`.
@@ -4341,7 +4339,7 @@ BST validates `kind: local` paths at resolution time (before any build), so the 
    Watch for headers hiding behind a "host tool" label while trimming: `sign-efi-sig-list` is an ordinary ELF binary but `#include`s `<efi.h>` for the `EFI_SIGNATURE_LIST`/`EFI_TIME` layouts it writes, so `gnu-efi` stays a build-dep even with every EFI target removed. The failure is a plain `fatal error: efi.h: No such file or directory` 47 minutes into a cold build — check the includes of what you are keeping before deciding a dependency is EFI-only.
 4. **Cross-junction element swap, not a path change at all.** `gnome-build-meta.bst:core/gnome-keyring.bst` didn't move or rename — GNOME replaced it with a different project entirely (`oo7`, Rust) partway through the 26.08 cycle. Nothing in fdsdk's own changelog mentions this (it's a gnome-build-meta-side change, not fdsdk's). Found via `.../repository/commits?path=<old-path>&ref_name=master` on the gnome-build-meta project — GitLab's commits-by-path endpoint still returns history for a path that no longer exists at the target ref, and the commit titled "Replace gnome-keyring with oo7" names the replacement directly. When a `core/`-level (not `core-deps/`) element vanishes with no rename, check the *other* junction's own commit history by path before assuming it's a straightforward fdsdk-side rename.
 
-   Knowing the replacement's *name* is not the same as adopting the junction's packaging of it. krytis took neither `gnome-build-meta.bst:core-deps/oo7-daemon.bst` nor its siblings: `main` had already vendored `elements/desktop/oo7.bst` (built from upstream `linux-credentials/oo7` with krytis's own prompter patch) for reasons independent of this bump, so the fdsdk 26.08 branch inherits that on rebase and the swap costs nothing here. See `docs/design/secrets-service.md`.
+   Knowing the replacement's *name* is not the same as adopting the junction's packaging of it. At that bump krytis took neither `gnome-build-meta.bst:core-deps/oo7-daemon.bst` nor its siblings: `main` had already vendored `desktop/oo7.bst` (built from upstream `linux-credentials/oo7` with krytis's own prompter patch) for reasons independent of this bump, so the fdsdk 26.08 branch inherits that on rebase and the swap costs nothing here. See `docs/design/secrets-service.md`.
 5. **A mirrored element drifts without breaking anything (found on the 2026-08-18 rebase onto `main`).** Mirrors are hand-copies of an upstream element: `overrides/rust-bindgen.bst` mirrored fdsdk's `components/rust-bindgen.bst` until #1222, `desktop/gnome-disk-utility.bst` mirrors gnome-build-meta's `core/gnome-disk-utility.bst` (and `overrides/systemd-base.bst` mirrored gnome-build-meta's `core-deps/systemd-base.bst` until #483). Every path inside them still resolves after a bump, so the grep-and-batch-check above finds nothing and `mise run validate` passes clean; the copy just keeps building the *old* recipe. The `runtime-minimal` split is exactly the trap: upstream's own `rust-bindgen.bst` gained `bootstrap/bash.bst` + `bootstrap/coreutils.bst` in the 26.08 bump (they used to arrive implicitly via `runtime-minimal`) and the mirror inherited neither. **After any junction bump, run every drift check** (the "Element pin checks" row in [`mise.md`](mise.md)). They are the only thing that sees this class. Baseline them against `main` first: a check that already fails there (as `systemd-base-check` did for weeks, see § Mirroring a junction element to patch its *source*) means a failure on a bump branch is not automatically the bump's fault.
 
    The drift checks strip krytis's `freedesktop-sdk.bst:` dependency prefix before diffing against upstream, and the since-removed `rust-bindgen-check` wrote that strip as `s/freedesktop-sdk\.bst:components\///` — narrow enough that the first `bootstrap/` dependency to appear reported a false mismatch on top of the real one. Strip the junction prefix, not one path under it: `s/^- freedesktop-sdk\.bst:/- /`.

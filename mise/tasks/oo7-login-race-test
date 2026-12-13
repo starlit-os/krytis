@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #MISE description="Assert oo7-daemon still collects the login secret when it wins the startup race (krytis#806)"
-#USAGE flag "--artifact <dir>" help="Directory holding an already-checked-out desktop/oo7.bst artifact (default: check out a fresh one)"
+#USAGE flag "--artifact <dir>" help="Directory holding the merged oo7 install tree (default: check out the required artifacts)"
 #USAGE flag "--keep" help="Keep the scratch directory and print its path"
 
 # Guards the bug that leaves the login collection locked for an entire session
@@ -75,11 +75,7 @@ trap cleanup EXIT
 
 if [ -z "$ARTIFACT" ]; then
     ARTIFACT="$SCRATCH/artifact"
-    echo "==> Checking out desktop/oo7.bst..."
-    mise run bst artifact checkout desktop/oo7.bst --directory "$ARTIFACT" >/dev/null || {
-        echo "==> FAILED to check out desktop/oo7.bst — build it first."
-        exit 1
-    }
+    ./scripts/oo7-checkout.sh "$ARTIFACT" daemon login-helper || exit 1
 fi
 
 DAEMON="$ARTIFACT/usr/libexec/oo7-daemon"
