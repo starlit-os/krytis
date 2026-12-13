@@ -60,11 +60,15 @@ if [[ "${EXPLICIT}" -eq 0 ]]; then
     # In CI the seal step has just run, so an existing :sealed whose label
     # doesn't match means something after it (chunkify, say) dropped or changed
     # the label. Re-sealing would silently push an unchunked image instead of
-    # the rechunked one that was verified. A missing :sealed still seals below.
-    if [[ "${HAVE}" != "${WANT}" && "${GITHUB_ACTIONS:-}" == "true" ]] \
-        && podman image exists "${SEALED_TAG}"; then
-        echo "==> ERROR: ${SEALED_TAG} exists but its ${LABEL} ('${HAVE}') doesn't match the current inputs ('${WANT}') in CI (#1582)." >&2
-        echo "    The seal step ran just before this, so a step after it (chunkify?) changed or dropped the label. Not re-sealing: that would push an unchunked image." >&2
+    # the rechunked one that was verified. A missing :sealed fails too: the seal
+    # step should have made it, and sealing here would skip chunkify.
+    if [[ "${HAVE}" != "${WANT}" && "${GITHUB_ACTIONS:-}" == "true" ]]; then
+        if podman image exists "${SEALED_TAG}"; then
+            echo "==> ERROR: ${SEALED_TAG} exists but its ${LABEL} ('${HAVE}') doesn't match the current inputs ('${WANT}') in CI (#1582)." >&2
+            echo "    The seal step ran just before this, so a step after it (chunkify?) changed or dropped the label. Not re-sealing: that would push an unchunked image." >&2
+        else
+            echo "==> ERROR: ${SEALED_TAG} is missing in CI (#1582). The workflow's seal step should have built it; not sealing here, which would skip chunkify." >&2
+        fi
         exit 1
     fi
 

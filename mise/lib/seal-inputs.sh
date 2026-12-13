@@ -99,6 +99,7 @@ seal_timestamp() {
 # On bad arguments it prints the error to stderr and returns 1.
 seal_inputs() {
     local source_id="${1:-}" epoch="${2:-}" ts="${3:-}" f
+    source_id=${source_id#sha256:}
     if [[ ! "${source_id}" =~ ^[0-9a-f]{64}$ || ! "${epoch}" =~ ^[1-9][0-9]*$ || ! "${ts}" =~ ^[1-9][0-9]*$ ]]; then
         echo "==> ERROR: seal_inputs <image-id> <seal-epoch> <timestamp>, got '${source_id}' '${epoch}' '${ts}'" >&2
         return 1

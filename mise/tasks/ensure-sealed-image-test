@@ -261,10 +261,10 @@ podman untag localhost/krytis:sealed localhost/krytis:sealed
 : >"$SEAL_LOG"
 (cd "$TREE" && GITHUB_ACTIONS=true ./scripts/ensure-sealed-image.sh) >"$ROOT/out.log" 2>&1
 rc=$?
-if [ "$rc" -eq 0 ] && [ "$(wc -l <"$SEAL_LOG")" -eq 1 ]; then
-    ok "(g) GITHUB_ACTIONS=true, no :sealed: seals"
+if [ "$rc" -ne 0 ] && [ ! -s "$SEAL_LOG" ] && grep -q "missing in CI (#1582)" "$ROOT/out.log"; then
+    ok "(g) GITHUB_ACTIONS=true, no :sealed: fails, no seal"
 else
-    bad "(g) GITHUB_ACTIONS=true, no :sealed: exit $rc, $(wc -l <"$SEAL_LOG") seal-uki call(s), want 0 and 1"
+    bad "(g) GITHUB_ACTIONS=true, no :sealed: exit $rc, $(wc -l <"$SEAL_LOG") seal-uki call(s), want non-zero and 0"
     sed 's/^/        /' "$ROOT/out.log"
 fi
 
