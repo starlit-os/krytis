@@ -1283,9 +1283,7 @@ local CAS. Nothing published, five Blacksmith hours spent.
 The `Gate on warm bow cache` step runs `mise run bow-cache-check` before the build
 and fails above 100 elements to compile. It has no override: the `allow_cold_cache`
 dispatch input that skipped it was removed in #2084, so a cold tree is never compiled
-on the publish runner. The remedy the failure prints is to warm bow first, with
-`cache-warm.yml` on the commit or `mise run build --push` on a machine holding the push
-token, then re-run.
+on the publish runner. Inspect the warm job and bow storage before dispatching publish again.
 
 **It runs after the toolchain gate and covers what that gate can't.**
 `toolchain-cache-check` only asks whether `bootstrap/*`, `llvm` and `rust` can be
@@ -2267,16 +2265,28 @@ timestamp", "can never cache-match across separate runs") was wrong even before:
 the stamp was HEAD's commit date, never wall-clock time.
 
 Since 2026-11-04 the publish is skipped when there is nothing new to publish.
-`publish.yml`'s first job, `check`, runs `mise run publish-check`, which
+After the main-tip gate, `publish.yml`'s `check` job runs `mise run publish-check`, which
 reports `publish=false` only when `:<version>` is pushed **and** `:latest`
 resolves to the same digest (with the sealed half, the same holds for
 `:<version>-sealed` and `:sealed`). It doesn't stop at "the tag exists": a
 run that pushed the version tag and then failed to sign or promote leaves
 `:latest` on the old digest, and skipping then would strand it until the next
-image change. The `publish` job runs on `!cancelled() &&
-needs.check.outputs.publish != 'false'`. A failed check, a registry error and
-the `force_publish` dispatch input all leave the output anything but `false`,
-so each costs a redundant publish, never a missed one. Two consequences:
+image change. A positive skip decision suppresses both warming and publishing.
+A failed lookup or `force_publish` still allows warming.
+
+Dispatch publish once from main (#2061). Except in repro mode, an eligible
+run calls `cache-warm.yml` on the VPS at the event SHA with only contents
+read access and the two Buildbarn tokens. The called workflow uses a separate
+concurrency group because a standalone push can replace a pending warm even
+with `cancel-in-progress: false`. Standalone pushes keep their workflow identity.
+The VPS checks main again before checkout so a long queue cannot start a
+stale build. Publish calls require a push token even though standalone runs
+can build without one. A successful warm is mandatory. The hosted gate checks main again before
+Blacksmith starts. Blacksmith repeats that check before checkout in case
+someone retries only the publish job. If main moved, dispatch a fresh run.
+Both cache checks still run because bow can evict artifacts after warming.
+
+Two consequences:
 - A skipped run concludes **success**, which fires `verify-sealed.yml`
   (`workflow_run` on success). Its `published` job reads the run's jobs
   through the API and skips the enrollment test when the `publish` job

@@ -21,10 +21,24 @@ on:
     - cron: '41 1 * * *'
   workflow_dispatch:
 
-permissions: read-all
+  workflow_call:
+    inputs:
+      publish_sha:
+        type: string
+        required: true
+    secrets:
+      BUILDBARN_PUSH_TOKEN:
+        required: true
+      BUILDBARN_PULL_TOKEN:
+        required: true
+
+permissions:
+  contents: read
 
 concurrency:
-  group: krytis-cache-warm
+  # A newer standalone run can replace a pending run even with cancellation
+  # disabled. Publish serializes its own calls, separate from that queue.
+  group: krytis-cache-warm${{ inputs.publish_sha && '-publish' || '' }}
   cancel-in-progress: false
 
 # A task run must not install missing [tools]: each job's Setup mise
@@ -56,6 +70,31 @@ jobs:
     # llvm or rust. Self-hosted jobs may run up to 5 days.
     timeout-minutes: 1440
     steps:
+      - name: Check caller revision
+        if: inputs.publish_sha
+        env:
+          REQUESTED_SHA: ${{ inputs.publish_sha }}
+          EVENT_SHA: ${{ github.sha }}
+          REPO: ${{ github.repository }}
+          API_URL: ${{ github.api_url }}
+          GH_TOKEN: ${{ github.token }}
+          BUILDBARN_PUSH_TOKEN: ${{ secrets.BUILDBARN_PUSH_TOKEN }}
+        shell: bash
+        run: |
+          test "$REQUESTED_SHA" = "$EVENT_SHA"
+          if [[ -z "$BUILDBARN_PUSH_TOKEN" ]]; then
+            echo "::error::Publish requires the bow push token"
+            exit 1
+          fi
+          # The VPS may have queued this call for hours since the hosted gate.
+          tip=$(curl -fsS -H "Authorization: Bearer $GH_TOKEN" \
+            "$API_URL/repos/$REPO/git/ref/heads/main" |
+            python3 -c 'import json, sys; print(json.load(sys.stdin)["object"]["sha"])')
+          if [[ "$tip" != "$EVENT_SHA" ]]; then
+            echo "::error::main moved before warming. Dispatch publish again."
+            exit 1
+          fi
+
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         # Full history, blobless: generate-image-version stamps the last
@@ -63,6 +102,7 @@ jobs:
         # stamp feeds the top of the graph, so it has to match publish's and
         # local builds' for those artifacts to be cache hits.
         with:
+          ref: ${{ github.sha }}
           fetch-depth: 0
           filter: blob:none
 

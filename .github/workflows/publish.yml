@@ -54,7 +54,8 @@ jobs:
     permissions:
       contents: read
     steps:
-      - name: Refuse anything but the tip of main
+      - &require_main_tip
+        name: Refuse anything but the tip of main
         # Its own job, FIRST: no checkout and no repository code runs before it,
         # and it holds only contents: read. A branch run would otherwise push,
         # sign and promote :latest under a non-main identity.
@@ -89,7 +90,7 @@ jobs:
           if [[ -z "${TIP}" || "${TIP}" != "${RUN_SHA}" ]]; then
             echo "::error::Refusing to publish ${RUN_SHA}: main is now at ${TIP:-<unknown>}."
             echo "  A re-run of an older run would publish older content after newer (#1582)."
-            echo "  Nothing has been built or pushed. Dispatch a new run from main instead."
+            echo "  Dispatch a new run from main instead."
             exit 1
           fi
           echo "::notice::Publishing main at ${RUN_SHA} — signatures will satisfy the strict verification policy"
@@ -104,8 +105,8 @@ jobs:
     # :<version>-sealed and :sealed when the sealed half runs); a run that
     # failed before promote, or any registry error, gives publish=true.
     #
-    # force_publish skips the check, so its output is empty and the publish
-    # job runs. So does a failed check job: see the publish job's `if`.
+    # force_publish skips the check, so its output is empty and the warm
+    # job runs. A failed check also allows warming.
     name: Check for an unpublished version
     needs: gate
     runs-on: ubuntu-26.04
@@ -122,6 +123,7 @@ jobs:
         # changed the image, which a depth-1 clone can't find. It has to be
         # the stamp the publish job will compute.
         with:
+          ref: ${{ github.sha }}
           fetch-depth: 0
           filter: blob:none
 
@@ -137,8 +139,33 @@ jobs:
           usage_sealed: "true"
         run: ./mise/tasks/publish-check
 
-  publish:
+  warm:
     needs: [gate, check]
+    # Only an explicit false suppresses an otherwise eligible publish.
+    if: ${{ !cancelled() && needs.gate.result == 'success' && needs.check.outputs.publish != 'false' && !inputs.repro_test }}
+    permissions:
+      contents: read
+    uses: ./.github/workflows/cache-warm.yml
+    with:
+      publish_sha: ${{ github.sha }}
+    secrets:
+      BUILDBARN_PUSH_TOKEN: ${{ secrets.BUILDBARN_PUSH_TOKEN }}
+      BUILDBARN_PULL_TOKEN: ${{ secrets.BUILDBARN_PULL_TOKEN }}
+
+  revalidate:
+    needs: warm
+    # The version lookup may have failed upstream. Require the warm itself.
+    if: ${{ !cancelled() && needs.warm.result == 'success' }}
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - *require_main_tip
+
+  publish:
+    needs: [warm, revalidate]
+    if: ${{ !cancelled() && needs.warm.result == 'success' && needs.revalidate.result == 'success' }}
     # PROTON_PASS_PAT, the token that reaches the cosign key and the six UEFI
     # keys, is a secret of the `publish` environment, not of the repository.
     # The environment deploys only from main (a branch policy in the repo
@@ -146,18 +173,6 @@ jobs:
     # re-run of a run from before this change uses its old workflow file,
     # which doesn't name the environment, so it can't reach the keys.
     environment: publish
-    # Runs unless the check positively said there is nothing to publish.
-    # `!cancelled()` instead of the default `success()` so a failed check job
-    # (empty output) still publishes: a broken check costs a redundant
-    # publish, never a missed one. A failed or skipped gate is different: it
-    # must stop the publish, so its result is checked explicitly.
-    #
-    # A repro_test run publishes nothing: this whole job is skipped and the
-    # `repro` job below runs instead. Skipping at the job, not step by step,
-    # means no push, sign or promote step here needs its own repro guard, and
-    # one added later can't run in that mode by omission. repro_test is null
-    # on schedule, so `!` makes it true and the cron run publishes as before.
-    if: ${{ !cancelled() && needs.gate.result == 'success' && needs.check.outputs.publish != 'false' && !inputs.repro_test }}
     # Blacksmith only. Every sealed image this project has published was built
     # there, and those artifacts are hardware-validated. A force_self_hosted
     # input used to route this job to any runner with GitHub's default labels;
@@ -183,12 +198,14 @@ jobs:
       # still can't verify under a branch identity.
       SIGNER_IDENTITY: '^https://github\.com/${{ github.repository }}/\.github/workflows/publish\.yml@refs/heads/main$'
     steps:
-
+      # Retrying just this job can reuse a previous successful revalidation.
+      - *require_main_tip
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         # Full history, blobless: generate-image-version stamps the last
         # commit that changed the image (see cache-warm.yml's checkout).
         with:
+          ref: ${{ github.sha }}
           fetch-depth: 0
           filter: blob:none
 
@@ -283,8 +300,7 @@ jobs:
         # pull-only, so hours of compiler builds would be thrown away with it.
         # That is what publish run 36552776326 did on 2026-09-29 (878 elements
         # rebuilt, nothing kept). cache-warm builds and pushes the toolchain
-        # since #1077, so this only fires when cache-warm has not run since a
-        # junction bump or bow lost the artifacts; the error names the fix.
+        # since #1077. A successful warm still cannot guarantee retention.
         # It checks bow's storage, not just its index (#1094): bow's index
         # outlived evicted llvm/rust data once, and an index-only check passed.
         env:
@@ -585,7 +601,7 @@ jobs:
             echo "::error::Vulnerability scan blocked this run before the build started — see the 'Scan for vulnerabilities (pre-build gate)' step above"
             exit 1
           elif [[ "${{ steps.cache-gate.outcome }}" == "failure" ]]; then
-            echo "::error::bow is cold for this commit — nothing was built. Dispatch cache-warm.yml on it (or run mise run build --push on a machine with the push token), then re-run publish"
+            echo "::error::bow is cold for this commit — nothing was built. Check the warm job and bow storage, then dispatch publish again from main"
             exit 1
           else
             echo "::error::Publish step failed — see logs above (push's own scan-before-push re-check, or a build/push failure)"
