@@ -632,9 +632,8 @@ from `public.initial-script`, the same mechanism the setuid bit needs (§ Juncti
 override: sudo-rs).
 
 **Until #743, no PR gate caught an element that stops building.** `Checks` is static-only,
-as `checks.yml`'s own header comment states. The only scheduled job that compiles
-elements is `cache-warm.yml` (`cron: '41 1 * * 1-5'`, i.e. 01:41 UTC Mon–Fri,
-deliberately off the hour). Until #741 its build step ended in `set +e` … `exit 0` with a
+as `checks.yml`'s own header comment states. The daily cache backstop
+in `cache-warm.yml` (`41 1 * * *`) can start hours after 01:41 UTC. Until #741 its build step ended in `set +e` … `exit 0` with a
 `::warning::`, so run 33872185343 reported **success** nine minutes after the #735 break
 landed, then pushed the failed artifact to the shared cache for `publish` to pull and
 discard. That swallow is gone: a cache-warm build failure now fails the run. Warmth is not

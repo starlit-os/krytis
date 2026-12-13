@@ -8,20 +8,12 @@ on:
     # cache-warm.yml were on '0 6' and drifted in lockstep every day — see
     # docs/skills/ci-runner.md § *Scheduled Workflow Cron Delay*).
     #
-    # The 00:13 run is the head of the daily chain, and the whole chain
-    # moved 5h earlier in #824 so that the scheduled publish it now feeds
-    # lands in the maintainer's morning rather than mid-afternoon:
-    #   00:13 track (here) -> 01:41 cache-warm -> 03:30 publish
-    # The relative spacing is unchanged; only the start moved. Tracking
-    # stays first because these jobs open PRs and cache-warm builds the image.
-    #
-    # Every other hour is outside that chain: cache-warm and publish still
-    # run once a day. The hourly passes exist for the cooldown
+    # Hourly passes keep tracking independent of the daily cache warm
+    # and weekday publish. They enforce the cooldown
     # (scripts/tracking-cooldown.sh): a PR leaves draft within about an hour
     # of Ready-At (12h), merges itself within about an hour of Merge-At (24h)
     # once CI passes, and a new release is first seen within about an hour of
-    # publication. Merges therefore land at any hour; cache-warm builds
-    # whatever has merged by 01:41. They are cheap because a run that finds nothing new
+    # publication. Merges can land at any hour. A run that finds nothing new
     # pushes nothing and edits nothing (scripts/commit-tracking-update.sh,
     # scripts/tracking-pr.sh), so open tracking PRs see no synchronize and
     # their checks don't re-run.

@@ -99,7 +99,7 @@ condition, so that job was architecturally stuck paying Blacksmith overage no ma
 how much manually-dispatched work got routed to the local container runner by hand.
 See #794 for the original cost/sizing rationale and #1145 for the move.
 
-Besides weekday and manual runs, pushes to `main` that touch a core junction,
+Besides daily and manual runs, pushes to `main` that touch a core junction,
 its patches, overrides, project configuration or BuildStream dependencies trigger
 `cache-warm.yml` (#2059). Keep the path filter narrow. Even a version stamp
 change alone can occupy the shared VPS for about 15 minutes. All three triggers
@@ -582,10 +582,10 @@ output differently with and without `--dry-run`, and the filter had been written
 dry-run wording. The script now reports the difference between `mise ls --installed` before
 and after the prune, which does not depend on mise's wording.
 
-Sunday is deliberate: `cache-warm.yml` is `41 1 * * 1-5`, so a weekend slot
-misses it by a day rather than by minutes (§ Scheduled Workflow Cron Delay).
-`publish.yml`'s `30 3 * * 1-5` (#824) is weekday-only as well, and runs on
-Blacksmith regardless, so it never competes for this runner.
+Sunday GC and the daily cache warm can queue together. The single
+`krytis-vps` runner serializes them even when GitHub delays one of the
+runs (§ Scheduled Workflow Cron Delay). Keep both on that single runner
+so GC cannot remove blobs during a build.
 
 ### `register` is re-runnable
 
@@ -1081,23 +1081,15 @@ up there — but a *sustained* multi-hour daily delay is well beyond the
 "occasional few minutes" their docs describe; this reads as scheduler
 backlog specific to this repo/account, not routine jitter.
 
-**Fix applied:** moved both off `:00` to arbitrary non-round minutes, and
-in #824 the whole chain moved 5h earlier so the scheduled publish it now
-feeds lands in the maintainer's morning: `track-bst-sources.yml` →
-`13 0 * * *` (#1191 made it `13 0,12 * * *`, and since 2026-10-15 it is `13 * * * *`:
-the passes other than 00:13 sit outside the chain and only shorten the tracking
-cooldown), `cache-warm.yml` → `41 1 * * 1-5`, `publish.yml` →
-`30 3 * * 1-5`. The relative spacing is what matters and is unchanged —
-~90min from tracking to cache-warm so tracking PRs have a window to land
-before cache-warm builds, ~110min from cache-warm to publish so publish
-pulls a warmed bow cache (see each file's own cron comment). This addresses
-the documented top-of-hour contention factor; it will not necessarily fix a
-genuine account-level scheduler backlog if that's the real cause. Check
-`gh api repos/starlit-os/krytis/actions/workflows/<file>/runs --paginate -q
-'.workflow_runs[] | select(.event=="schedule") | .created_at'` again after
-a couple of weeks — if delay from the new trigger times is still growing,
-top-of-hour contention wasn't the (whole) story and it's worth a GitHub
-support ticket instead of another cron-minute shuffle.
+Moving off the hour reduced exposure to top-of-hour contention, but
+GitHub still created scheduled cache warms at 02:32–23:22 UTC, typically
+around 08:45, in the [#2054 sample starting 2026-11-01](https://github.com/starlit-os/krytis/issues/2057#issuecomment-7649083484).
+Creation time precedes any wait for the VPS runner.
+
+Treat `cache-warm.yml` (`41 1 * * *`) as a backstop sometime each day,
+including weekends (#2063). Its nominal 01:41 UTC slot guarantees no
+ordering with hourly tracking (`13 * * * *`) or weekday publish
+(`30 3 * * 1-5`). Publish checks cache coverage independently.
 
 ### Adding `schedule:` to a dispatch-only workflow silently disables every `if: inputs.*` step
 

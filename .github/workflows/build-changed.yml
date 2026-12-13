@@ -102,7 +102,7 @@ jobs:
           cache: false
 
       # No `mise bootstrap`: provision.sh installed the host packages and
-      # cache-warm re-runs bootstrap on this box every weekday.
+      # cache-warm re-runs bootstrap on this box daily.
       - name: Install Python dependencies
         run: uv sync
 
