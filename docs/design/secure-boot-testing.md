@@ -62,6 +62,7 @@ T3 needs ~60 GB free on `/var/tmp`
 
 | Gate | Proves | Cannot prove |
 |---|---|---|
+| `mise run ensure-sealed-image-test` | `scripts/ensure-sealed-image.sh` re-seals when the `seal-inputs` label is missing or differs and not otherwise, and both seal `FROM`s follow their build args (busybox fixtures, private podman store, no keys or root; #1582) | that a real seal's label matches what the script computes — only a seal does |
 | `mise run docs-links` | every `docs/…` reference, markdown link, backticked repo-relative path and backticked `mise run <task>` resolves | nothing about behaviour |
 | `scripts/parse-efi-auth.py <f.auth>` | each signature list carries a parseable certificate, and prints its subject | that the firmware will *accept* the file (signature, timestamp ordering, variable name) |
 | `mise run generate-ovmf-vars` | the test varstore's db matches the sealed image's `db.auth` byte count, and refuses to finish when it does not | that either one is *correct* — only that they agree |
@@ -75,6 +76,7 @@ files reported `SignatureSize=16` on all five entries.
 | Gate | Time | Proves | Cannot prove |
 |---|---|---|---|
 | `mise run lint` | ~2 min | the Containerfile builds; `bootc container lint` passes | anything about the sealed stage (`SEAL_SECURE_BOOT=false` there) |
+| `mise run seal-repro-test` | two full seals (long) | two `--no-cache` seals of one tree give byte-identical `krytis.efi`, `systemd-bootx64.efi`, `.auth` files and `:sealed-base` dumpfile (#1582) | that the output is the same on another machine or after an input changes; it also doesn't check the `EFI_TIME` ordering |
 | `mise run seal-uki` | ~3.5 min | the two-phase sealed build succeeds; `systemd-sbsign` signs the loader (signing time pinned to db's notBefore, #1329); `assert_esl` confirms every signature list is non-empty; `bootc container ukify` computes a digest | that the digest *matches at install time* — only T3 checks that |
 
 `assert_esl` is a build-time gate, so a regression of #438 fails here rather than in
@@ -260,9 +262,11 @@ Ordered so each step's failure is cheap and unambiguous.
 13. T4 checklist on at least one physical machine before calling a sealed image
     releasable.
 
-**Order matters at step 2 vs 6:** `mise run lint` rebuilds `:latest`, which makes
-`:sealed` look stale to `scripts/ensure-sealed-image.sh` and triggers a re-seal on the
-next `--sealed` build. Run lint first, or accept the extra 3.5 minutes.
+**Order of steps 2 and 6 doesn't matter any more:** `scripts/ensure-sealed-image.sh` used to
+compare `Created` with `:latest`, so a `mise run lint` after the seal made `:sealed` look
+stale. Since #1582 it compares the seal's `seal-inputs` label with the current
+`krytis-input` and seal inputs, which `lint` doesn't touch (`docs/skills/secure-boot.md`
+§ Sealed-image freshness is a label, not `Created`).
 
 ---
 

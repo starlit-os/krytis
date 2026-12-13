@@ -1,0 +1,196 @@
+#!/usr/bin/env bash
+#MISE description="Seal twice with no cache and assert byte-identical signed outputs (#1582)"
+#USAGE flag "--keep" help="Keep the work directory on success too and print its path"
+set -euo pipefail
+
+# Why this exists: #1582 made the sealed UKI reproducible (seal-uki rewrites every
+# mtime with --timestamp, and the .auth EFI_TIME is pinned). This runs two full
+# no-cache seals back to back and compares the signed outputs byte for byte, so a
+# regression shows up here instead of as a different digest between two builds.
+#
+# It compares seven outputs from each run: krytis.efi, systemd-bootx64.efi, the four
+# .auth files, and base.dump, the composefs dumpfile of phase 1's sealed-base. A
+# differing krytis.efi with identical other outputs points at the UKI; a differing
+# base.dump says which file's metadata moved.
+#
+# TAGS: seal-uki always writes localhost/krytis:sealed-base and :sealed. This task
+# records the image ID each tag pointed at before the first seal and, on EXIT (pass,
+# fail or interrupt), puts each tag back on that ID, or removes it if there was none.
+# It does so only for a tag that still points at the image this test's last run
+# produced; a tag someone else's seal moved meanwhile is left alone, with a note.
+# The lock is held for the whole run, so that should not happen. The
+# two runs' images stay in storage, untagged, until `podman image prune`.
+#
+# Exit 0 when identical, 1 otherwise. On a mismatch the work directory is kept and
+# its path printed.
+
+# mise doesn't parse #USAGE for a child run directly (the re-exec below), so read
+# $@ as well.
+KEEP=false
+[ "${usage_keep:-false}" = true ] && KEEP=true
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --keep) KEEP=true; shift ;;
+        *) echo "==> ERROR: unknown argument: $1" >&2; exit 1 ;;
+    esac
+done
+
+# One lock for both seals and every comparison.
+if [ "${KRYTIS_HEAVY_LOCK_HELD:-}" != 1 ]; then
+    if [ "${KEEP}" = true ]; then
+        exec mise run heavy-lock -- "$0" --keep
+    fi
+    exec mise run heavy-lock -- "$0"
+fi
+
+TAGS=(localhost/krytis:sealed-base localhost/krytis:sealed)
+declare -A ORIG_ID
+for t in "${TAGS[@]}"; do
+    ORIG_ID[$t]=$(podman image inspect --format '{{.Id}}' "$t" 2>/dev/null || true)
+done
+
+WORK="$(mktemp -d -p /var/tmp krytis-seal-repro-XXXXXX)"
+DIGEST_TMP=""
+CID=""
+LAST_SEALED=""
+LAST_BASE=""
+RESULT=fail
+
+restore_tags() {
+    local t now mine
+    for t in "${TAGS[@]}"; do
+        now=$(podman image inspect --format '{{.Id}}' "$t" 2>/dev/null || true)
+        if [ "$t" = localhost/krytis:sealed ]; then
+            mine=${LAST_SEALED}
+        else
+            mine=${LAST_BASE}
+        fi
+        if [ -z "${mine}" ]; then
+            echo "==> note: no seal finished, so $t is left as it is (now ${now:-gone})" >&2
+            continue
+        fi
+        if [ "${now}" != "${mine}" ]; then
+            echo "==> note: $t is ${now:-gone}, not this test's image ${mine}; another seal retagged it, so it was left alone" >&2
+            continue
+        fi
+        if [ -n "${ORIG_ID[$t]}" ]; then
+            podman tag "${ORIG_ID[$t]}" "$t" >/dev/null 2>&1 || echo "==> WARNING: could not restore $t -> ${ORIG_ID[$t]}" >&2
+        else
+            podman untag "$t" "$t" >/dev/null 2>&1 || true
+        fi
+    done
+}
+cleanup() {
+    [ -n "${CID}" ] && podman rm -f "${CID}" >/dev/null 2>&1 || true
+    [ -n "${DIGEST_TMP}" ] && rm -rf "${DIGEST_TMP}"
+    restore_tags
+    if [ "${RESULT}" = pass ] && [ "${KEEP}" != true ]; then
+        rm -rf "${WORK}"
+    else
+        echo "==> seal-repro-test: work directory kept: ${WORK}"
+    fi
+}
+trap cleanup EXIT
+trap 'exit 130' INT TERM
+
+# Same O_TMPFILE-capable /var/tmp that verify-composefs-digest gives bootc.
+DIGEST_TMP="$(mktemp -d -p /var/tmp krytis-seal-repro-digest-XXXXXX)"
+
+OUTPUTS=(krytis.efi systemd-bootx64.efi PK.auth KEK.auth db.auth dbx.auth base.dump)
+AUTH_DIR=/usr/lib/bootc/install/secureboot-keys/auto
+
+extract() {
+    local run="$1" sealed_id="$2" base_id="$3" dir="${WORK}/$1"
+    mkdir -p "${dir}"
+    CID="$(podman create "${sealed_id}" true)"
+    podman cp "${CID}:/boot/EFI/Linux/krytis.efi" "${dir}/krytis.efi"
+    podman cp "${CID}:/usr/lib/systemd/boot/efi/systemd-bootx64.efi" "${dir}/systemd-bootx64.efi"
+    local a
+    for a in PK KEK db dbx; do
+        podman cp "${CID}:${AUTH_DIR}/${a}.auth" "${dir}/${a}.auth"
+    done
+    podman rm -f "${CID}" >/dev/null
+    CID=""
+
+    # Same invocation as verify-composefs-digest's verify_karg (read-only image
+    # mount, /var/tmp bind, --erofs-version), writing the dumpfile too. v2 is the
+    # `composefs=` format; the dump covers every file's metadata either way.
+    podman run --rm \
+        --mount type=image,src="${base_id}",target=/target,rw=false \
+        -v "${DIGEST_TMP}:/var/tmp" \
+        -v "${dir}:/out" \
+        "${base_id}" \
+        bootc container compute-composefs-digest --erofs-version v2 \
+            --write-dumpfile-to /out/base.dump /target >"${dir}/base.digest"
+
+    local f
+    for f in "${OUTPUTS[@]}"; do
+        if [ ! -s "${dir}/${f}" ]; then
+            echo "==> ERROR: run ${run}: ${f} is missing or empty" >&2
+            exit 1
+        fi
+    done
+}
+
+# The input both seals start from. seal-uki reads localhost/krytis-input:latest at
+# the start of each run, so if it moves between or during the runs the two seals
+# are not of the same input and a mismatch (or a match) would mean nothing.
+INPUT_TAG=localhost/krytis-input:latest
+INPUT_ID=$(podman image inspect --format '{{.Id}}' "${INPUT_TAG}" 2>/dev/null || true)
+if [ -z "${INPUT_ID}" ]; then
+    echo "==> ERROR: ${INPUT_TAG} not found locally — run mise build first" >&2
+    exit 1
+fi
+
+declare -A ID_SEALED ID_BASE
+for run in a b; do
+    echo "==> seal-repro-test: seal ${run} (--no-cache)"
+    pre_sealed=$(podman image inspect --format '{{.Id}}' localhost/krytis:sealed 2>/dev/null || true)
+    pre_base=$(podman image inspect --format '{{.Id}}' localhost/krytis:sealed-base 2>/dev/null || true)
+    seal_rc=0
+    ./mise/tasks/seal-uki --no-cache || seal_rc=$?
+    sealed_id=$(podman image inspect --format '{{.Id}}' localhost/krytis:sealed 2>/dev/null || true)
+    base_id=$(podman image inspect --format '{{.Id}}' localhost/krytis:sealed-base 2>/dev/null || true)
+    # The lock is held, so a tag that moved during this seal was moved by it. Record
+    # it at once, even when the seal failed partway, so the EXIT trap restores it.
+    [ -n "${sealed_id}" ] && [ "${sealed_id}" != "${pre_sealed}" ] && LAST_SEALED=${sealed_id}
+    [ -n "${base_id}" ] && [ "${base_id}" != "${pre_base}" ] && LAST_BASE=${base_id}
+    if [ "${seal_rc}" -ne 0 ]; then
+        echo "==> ERROR: run ${run}: seal-uki failed (exit ${seal_rc})" >&2
+        exit 1
+    fi
+    if [ -z "${sealed_id}" ] || [ -z "${base_id}" ]; then
+        echo "==> ERROR: run ${run}: seal-uki left no :sealed or :sealed-base image" >&2
+        exit 1
+    fi
+    now_input=$(podman image inspect --format '{{.Id}}' "${INPUT_TAG}" 2>/dev/null || true)
+    if [ "${now_input}" != "${INPUT_ID}" ]; then
+        echo "==> ERROR: input image moved during the test: ${INPUT_TAG} was ${INPUT_ID} before run a, ${now_input:-missing} after run ${run}" >&2
+        exit 1
+    fi
+    ID_SEALED[$run]=${sealed_id}
+    ID_BASE[$run]=${base_id}
+    extract "${run}" "${sealed_id}" "${base_id}"
+done
+
+if [ "${ID_SEALED[a]}" = "${ID_SEALED[b]}" ] || [ "${ID_BASE[a]}" = "${ID_BASE[b]}" ]; then
+    echo "==> note: run b produced an image ID identical to run a (even the image metadata is reproducible)"
+fi
+
+DIFFERENT=()
+for f in "${OUTPUTS[@]}"; do
+    HA=$(sha256sum "${WORK}/a/${f}" | cut -d' ' -f1)
+    HB=$(sha256sum "${WORK}/b/${f}" | cut -d' ' -f1)
+    printf '    %-20s %s  %s\n' "${f}" "${HA}" "${HB}"
+    [ "${HA}" = "${HB}" ] || DIFFERENT+=("${f}")
+done
+
+if [ "${#DIFFERENT[@]}" -gt 0 ]; then
+    echo "==> seal-repro-test: FAIL, differing outputs: ${DIFFERENT[*]}" >&2
+    echo "==> diff a/base.dump b/base.dump | head -40" >&2
+    diff "${WORK}/a/base.dump" "${WORK}/b/base.dump" | head -40 >&2 || true
+    exit 1
+fi
+
+RESULT=pass
+echo "==> seal-repro-test: PASS (${#OUTPUTS[@]} outputs identical)"

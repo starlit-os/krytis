@@ -2522,6 +2522,8 @@ set applies. Unrelated to any failure.
 
 ### Where sealed images are actually built — and a version guard that was wrong
 
+**Only this workflow publishes sealed images (#1582).** `mise run push --sealed` refuses outside CI (`GITHUB_ACTIONS=true`). The `krytis-publish` concurrency group serializes publish runs, and a local push would bypass it: it could publish a newer commit while a run that passed its tip gate at an older commit is still building, and that run would then promote `:sealed` backwards. See `docs/skills/signing.md` § Verifying a Signature (the sealed `EFI_TIME` bullet).
+
 **Every sealed image published before December 2026 was built on Blacksmith, with podman
 4.9.3 / buildah 1.33.7** (its image mirrors GitHub's `ubuntu-24.04`). In December 2026 the
 `publish` job moved to `blacksmith-4vcpu-ubuntu-2604`, so its engine is close to a
@@ -2556,6 +2558,48 @@ gh api repos/starlit-os/krytis/actions/runs/<id>/jobs --jq '.jobs[] | "\(.runner
 Before asserting that a toolchain version is required, check what version built the
 artifacts you have already validated. The engine-sensitivity of the squash is real; the
 fix is to **verify the baked digest** rather than to guess at version numbers.
+
+### Checking seal reproducibility in CI: `repro_test` (#1582)
+
+`seal-repro-test` passing on a workstation says nothing about the engine that seals the
+published `:sealed`. To run it on the publish runner, dispatch from `main`:
+
+```bash
+gh workflow run publish.yml --ref main -f repro_test=true
+```
+
+The run publishes nothing. `publish.yml`'s `publish` job carries `!inputs.repro_test` in its
+job-level `if:`, so it is skipped whole, and a separate `repro` job runs instead: the same
+runner, `publish` environment and setup steps, the toolchain and warm-cache gates, `mise run
+build --pull`, then Proton Pass login, `mise run pull-keys`, `mise run seal-repro-test` and the
+`always()` key wipe. It has no vulnerability scan, rechunk, push, sign, attach or promote
+step, and its `permissions:` grant no `packages: write`. Look for `PASS (7 outputs
+identical)` in the "Seal twice and compare" step and the podman version in "Record runner
+size".
+
+Why a job rather than a guard on each publish step: the `publish` job has ten steps that
+push, sign, attach or promote, and a step added there later without its own guard would
+run in repro mode. A job-level skip fails closed. The cost is repeating the setup and build
+steps in `repro`, so a change to those in `publish` belongs in `repro` too.
+
+- `repro` needs `gate` only, not `check`: it runs even when the version is already
+  published, which is the usual case for a reproducibility check. `check` still runs and
+  its answer is ignored.
+- `allow_cold_cache` still applies; `report_only`, `force_publish` and `publish_sealed` are
+  ignored.
+- `inputs.repro_test` is null on `schedule`, so the cron run never takes this path
+  (§ Adding `schedule:` to a dispatch-only workflow silently disables every `if: inputs.*` step).
+- The run still concludes success, so `verify-sealed.yml` fires. Its `published` job sees
+  the `publish` job `skipped` and skips the enrollment test, as for an already-live version.
+- `seal-repro-test` takes the heavy lock itself (`/var/tmp/krytis-heavy.lock`, created
+  world-writable when missing). Nothing else on the ephemeral runner holds it, and without a
+  user systemd manager `heavy-lock` tracks the job by its process tree
+  (`scripts/heavy-lock-lib.sh`).
+- A repro run uses its own concurrency group, `krytis-publish-repro`
+  (`krytis-publish${{ inputs.repro_test && '-repro' || '' }}`), so it neither queues behind
+  a publish nor displaces a pending one (§ `concurrency:` without `queue: max` silently
+  drops queued runs, not just cancels in-progress ones). Two repro runs still share their
+  group. The heavy lock is per runner, and each job gets its own ephemeral runner.
 
 ## `max-jobs` should only be set high when remote-execution is on
 

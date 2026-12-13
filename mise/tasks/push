@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 #MISE description="Push krytis image to ghcr.io/starlit-os/krytis — run mise build first (or mise run seal-uki --sealed)"
 #USAGE flag "--registry <registry>" default="ghcr.io/starlit-os/krytis" help="Registry and image path to push to"
-#USAGE flag "--sealed" help="Push the signed UKI image (localhost/krytis:sealed) instead of the unsigned one"
+#USAGE flag "--sealed" help="Push the signed UKI image (localhost/krytis:sealed) instead of the unsigned one. CI only: refused unless GITHUB_ACTIONS=true (#1582)"
 #USAGE flag "--skip-sbom" help="Skip SBOM generation and OCI-referrer attach (#40) — faster iteration, no supply-chain artifact"
 #USAGE flag "--skip-vuln-scan" help="Skip Grype vulnerability scan and OCI-referrer attach (#41) — faster iteration, no scan artifact"
 #USAGE flag "--fail-on <severity>" help="Exit non-zero BEFORE pushing if the vuln scan finds a vulnerability >= this severity (negligible|low|medium|high|critical) (#392). Default: warn-only, never blocks the push"
@@ -25,12 +25,41 @@ if [[ -z "$VERSION" ]]; then
 fi
 
 if [[ "$SEALED" -eq 1 ]]; then
+  # Only publish.yml publishes a sealed image (#1582). The sealed .auth files
+  # carry EFI_TIME = the commit time of HEAD, and an older signed db.auth/
+  # dbx.auth can be replayed over a newer enrollment, so a published time must
+  # never go backwards. publish.yml's gate job enforces tip-of-main and its
+  # concurrency group serializes runs. A local push cannot: it could publish a
+  # newer commit while a CI run that passed its gate at an older commit is still
+  # building, and that run would then promote :sealed backwards. So refuse
+  # before anything is sealed or pushed (docs/skills/secure-boot.md § dbx-update
+  # ordering).
+  if [[ "${GITHUB_ACTIONS:-}" != "true" ]]; then
+    echo "==> ERROR: sealed images are published only by publish.yml (#1582); local push --sealed is disabled. Seal locally with mise run seal-uki for tests and build-iso --sealed." >&2
+    exit 1
+  fi
+  # GITHUB_ACTIONS is only an environment variable, so also check what publish.yml
+  # guarantees: the run is on main, HEAD is the commit the run was started for,
+  # and no tracked seal input was modified before sealing. A misconfigured workflow or
+  # a hand-set GITHUB_ACTIONS then still can't publish another commit.
+  if [[ "${GITHUB_REF:-}" != "refs/heads/main" ]]; then
+    echo "==> ERROR: push --sealed runs only for refs/heads/main (GITHUB_REF='${GITHUB_REF:-}') (#1582)" >&2
+    exit 1
+  fi
+  if [[ -z "${GITHUB_SHA:-}" || "$(git rev-parse HEAD)" != "${GITHUB_SHA}" ]]; then
+    echo "==> ERROR: HEAD $(git rev-parse --short HEAD) is not the run's commit GITHUB_SHA='${GITHUB_SHA:-}' (#1582)" >&2
+    exit 1
+  fi
+  if ! git diff --quiet HEAD -- files Containerfile Containerfile.seal-uki mise scripts; then
+    echo "==> ERROR: tracked seal inputs differ from ${GITHUB_SHA}; refusing to publish a sealed image (#1582)" >&2
+    exit 1
+  fi
   SOURCE_TAG="localhost/krytis:sealed"
   DEST_VERSION_TAG="${REGISTRY}:${VERSION}-sealed"
   DEST_LATEST_TAG="${REGISTRY}:sealed"
 
   # Shared with build-iso --sealed — see scripts/ensure-sealed-image.sh for why
-  # .Created is the staleness signal.
+  # the seal-inputs label, not .Created, is the staleness signal.
   ./scripts/ensure-sealed-image.sh
 else
   SOURCE_TAG="localhost/krytis:latest"
@@ -128,7 +157,7 @@ podman push --digestfile "$DIGEST_FILE" "$DEST_VERSION_TAG"
 if [[ "$VERSION_ONLY" -eq 1 ]]; then
   echo "==> Done: pushed ${DEST_VERSION_TAG} (--version-only: ${DEST_LATEST_TAG} left for mise run promote)"
 else
-  podman tag "$SOURCE_TAG" "$DEST_LATEST_TAG"
+    podman tag "$SOURCE_TAG" "$DEST_LATEST_TAG"
   echo "==> Pushing ${DEST_LATEST_TAG}..."
   podman push "$DEST_LATEST_TAG"
   echo "==> Done: pushed ${DEST_VERSION_TAG} and ${DEST_LATEST_TAG}"

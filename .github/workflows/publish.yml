@@ -41,6 +41,10 @@ on:
         description: 'Build even when bow lacks most of the tree (a multi-hour from-scratch compile on this runner). Default: refuse and point at cache-warm.yml.'
         type: boolean
         default: false
+      repro_test:
+        description: 'Publish nothing: build and load the unsigned image, pull the UEFI keys, and run mise run seal-repro-test (two no-cache seals, byte-compared). Runs even when this version is already published. The other inputs except allow_cold_cache are ignored. #1582'
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -48,7 +52,7 @@ permissions:
   id-token: write
 
 concurrency:
-  group: krytis-publish
+  group: krytis-publish${{ inputs.repro_test && '-repro' || '' }}
   cancel-in-progress: false
 
 env:
@@ -64,7 +68,8 @@ env:
   # The other inputs are safe when null and deliberately left alone:
   # report_only falsy means the severity gate blocks (the strict default),
   # force_publish falsy means the check below decides, allow_cold_cache falsy means the cold-cache gate
-  # enforces. A scheduled run always carries the default branch, which the
+  # enforces, repro_test falsy means the publish job runs and the repro job
+  # doesn't. A scheduled run always carries the default branch, which the
   # ref gate accepts.
   PUBLISH_SEALED: ${{ github.event_name == 'schedule' || inputs.publish_sealed }}
 
@@ -172,7 +177,13 @@ jobs:
     # (empty output) still publishes: a broken check costs a redundant
     # publish, never a missed one. A failed or skipped gate is different: it
     # must stop the publish, so its result is checked explicitly.
-    if: ${{ !cancelled() && needs.gate.result == 'success' && needs.check.outputs.publish != 'false' }}
+    #
+    # A repro_test run publishes nothing: this whole job is skipped and the
+    # `repro` job below runs instead. Skipping at the job, not step by step,
+    # means no push, sign or promote step here needs its own repro guard, and
+    # one added later can't run in that mode by omission. repro_test is null
+    # on schedule, so `!` makes it true and the cron run publishes as before.
+    if: ${{ !cancelled() && needs.gate.result == 'success' && needs.check.outputs.publish != 'false' && !inputs.repro_test }}
     # Blacksmith only. Every sealed image this project has published was built
     # there, and those artifacts are hardware-validated. A force_self_hosted
     # input used to route this job to any runner with GitHub's default labels;
@@ -495,8 +506,19 @@ jobs:
         # Explicit, so the rechunk below sits between sealing and pushing.
         # `push --sealed` would otherwise run seal-uki itself through
         # scripts/ensure-sealed-image.sh; it skips that here because the
-        # sealed image is newer than :latest (chunkah keeps the source
-        # image's Created timestamp).
+        # org.starlit-os.krytis.seal-inputs label seal-uki writes matches the
+        # inputs it recomputes, and chunkify carries the label over (#1582).
+        # Not `Created`: seal-uki builds with --timestamp set to the epoch in
+        # the input's /usr/lib/clock-epoch, which also sets `Created` to that
+        # fixed epoch. --timestamp rewrites every file's mtime and the image's
+        # created and history times, so the time the seal ran (the Microsoft
+        # certificates, copied from the checkout so their mtime was the checkout
+        # time, the .auth files, the signed systemd-boot, the
+        # /tmp and /var directories) no longer reaches the composefs digest the
+        # UKI bakes. That removes the one variable #1582 measured; it isn't
+        # proof that two seals match. `mise run seal-repro-test` checks that,
+        # and the `repro` job below runs it here (repro_test=true). The epoch
+        # keeps clock-epoch's mtime, which systemd's boot clock check reads (#1595).
         if: env.PUBLISH_SEALED == 'true'
         run: mise run seal-uki
 
@@ -637,3 +659,165 @@ jobs:
           echo "  publish a fully signed set: a referrer signed outside publish.yml carries"
           echo "  another identity and would not verify against SIGNER_IDENTITY."
           exit 1
+
+  repro:
+    # The sealed-image reproducibility check in CI (#1582), run by hand with
+    #   gh workflow run publish.yml --ref main -f repro_test=true
+    # It builds and loads the unsigned image like the publish job, pulls the
+    # UEFI keys, and runs `mise run seal-repro-test`: two `--no-cache` seals of
+    # one input, with the seven signed outputs byte-compared. It pushes, signs,
+    # attests and promotes nothing.
+    #
+    # A job of its own, not repro guards on the publish job's steps: that job
+    # has ten steps that push, sign, attach or promote, and each would need a
+    # guard, with any step added later running in this mode if it lacked one.
+    # Here the publish job is skipped whole (its `if:`), and this job has no
+    # step that could publish and no `packages: write` to publish with. The
+    # cost is repeating the setup and build steps; keep them in step with the
+    # publish job's (same tool set and mise cache, same gates, same build).
+    #
+    # Needs only the gate, not `check`: "already published" is exactly when a
+    # reproducibility run is wanted, so check's answer must not stop it.
+    needs: gate
+    # Implicit success(): a failed gate stops this too, so a branch or a stale
+    # commit never reaches the keys. inputs.repro_test is null on schedule,
+    # so a cron run never runs this job.
+    if: ${{ inputs.repro_test == true }}
+    # Same environment as the publish job, for the same two reasons:
+    # PROTON_PASS_PAT (the UEFI keys) is an environment secret, and the
+    # Tailscale credential accepts this environment's OIDC subject.
+    environment: publish
+    # The publish job's runner: the question is whether a seal reproduces on
+    # the runner that builds the published :sealed.
+    runs-on: blacksmith-4vcpu-ubuntu-2604
+    # Same bound as the publish job. A publish took 22-36 min on a warm cache
+    # (docs/skills/ci-runner.md § Sizing the `publish.yml` runner), its sealed
+    # half about 5 min including the push. This job drops the vulnerability
+    # scan, rechunk, pushes and signing, and adds a second seal, both seals
+    # uncached, so it should finish well inside the bound.
+    # allow_cold_cache=true can make the build itself hours long, as there.
+    timeout-minutes: 420
+    # contents: read for the checkout, id-token: write for the Tailscale OIDC
+    # token. No packages: write, so nothing here can push to ghcr.
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        # Full history, blobless, as in the publish job: generate-image-version
+        # and the seal's EFI_TIME both read the history.
+        with:
+          fetch-depth: 0
+          filter: blob:none
+
+      - name: Maximize build space
+        # Same step and pin as the publish job. Two uncached seals keep four
+        # sealed images in storage on top of the build.
+        uses: hastd/free-disk-space@68572aeaadb7f76bd408246328e95926323402b5 # v0.1.2
+
+      - name: Record runner size
+        # Diagnostic only. The podman/buildah versions are part of the result:
+        # a PASS holds for the engine that ran it (#2050).
+        run: |
+          echo "==> $(nproc) vCPU, $(awk '/MemTotal/ {printf "%.1f", $2/1024/1024}' /proc/meminfo) GiB RAM"
+          df -h / || true
+          echo "==> $(podman --version 2>&1 || true); $(buildah --version 2>&1 || true)"
+
+      - name: Setup mise
+        uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca # v5.6.0
+        with:
+          # renovate: datasource=github-releases depName=jdx/mise
+          version: 2026.12.6
+          experimental: true
+          # The publish job's tool set and cache key, unchanged: one cache key
+          # per tool set, and this job runs the same tasks up to the seal.
+          install_args: python uv jq grype oras cosign fnox github:protonpass/pass-cli
+          cache_key_prefix: mise-v1-publish
+
+      - name: Install system dependencies
+        run: mise bootstrap --yes --update --only packages,task
+
+      - name: Install Python dependencies
+        run: uv sync
+
+      - name: Enable unprivileged user namespaces
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
+
+      - name: Join tailnet (bow cache)
+        # As in the publish job: bow is reachable only over the tailnet.
+        uses: tailscale/github-action@064b10558093f38325e838ddea35486bdc6b1d5c # v4.4.0
+        with:
+          oauth-client-id: ${{ vars.TS_OAUTH_CLIENT_ID }}
+          audience: ${{ vars.TS_AUDIENCE }}
+          tags: tag:ci
+
+      - name: Wait for bow cache over the tailnet
+        run: |
+          for i in $(seq 30); do
+            if timeout 3 bash -c '</dev/tcp/bst-cache.werewolf-stonecat.ts.net/7982' 2>/dev/null; then
+              echo "bow cache reachable after ${i} attempt(s)"; exit 0
+            fi
+            sleep 2
+          done
+          echo "::error::bst-cache.werewolf-stonecat.ts.net:7982 unreachable over the tailnet"
+          tailscale status || true
+          exit 1
+
+      - name: Toolchain cache gate
+        env:
+          BUILDBARN_PULL_TOKEN: ${{ secrets.BUILDBARN_PULL_TOKEN }}
+          BST_CACHE_QUOTA: 50G
+        run: mise run toolchain-cache-check --pull
+
+      - name: Gate on warm bow cache
+        if: ${{ !inputs.allow_cold_cache }}
+        env:
+          BUILDBARN_PULL_TOKEN: ${{ secrets.BUILDBARN_PULL_TOKEN }}
+          BST_CACHE_QUOTA: 50G
+        run: mise run bow-cache-check
+
+      - name: Build oci/krytis/image.bst
+        # Loads localhost/krytis-input:latest, the image seal-uki seals. No
+        # rechunk: seal-uki never reads the chunked :latest.
+        env:
+          BUILDBARN_PULL_TOKEN: ${{ secrets.BUILDBARN_PULL_TOKEN }}
+          BST_CACHE_QUOTA: 50G
+        run: mise run build --pull
+
+      - name: Authenticate to Proton Pass
+        # The publish job's key custody: one PAT, keys fetched from the vault.
+        env:
+          PROTON_PASS_PAT: ${{ secrets.PROTON_PASS_PAT }}
+        run: |
+          if [[ -z "${PROTON_PASS_PAT}" ]]; then
+            echo "::error::PROTON_PASS_PAT is not set; the seal needs it for the UEFI keys."
+            exit 1
+          fi
+          pass-cli login --pat "${PROTON_PASS_PAT}"
+          mise run assert-vault-access
+
+      - name: Pull secure boot keys
+        run: mise run pull-keys
+
+      - name: Seal twice and compare (seal-repro-test)
+        # Takes the heavy lock (/var/tmp/krytis-heavy.lock) itself; on this
+        # ephemeral runner nothing else holds it. Without a user systemd
+        # manager, heavy-lock tracks the job by its process tree
+        # (scripts/heavy-lock-lib.sh). Prints `PASS (7 outputs identical)`, or
+        # FAIL with the differing outputs and the head of the dumpfile diff.
+        run: mise run seal-repro-test
+
+      - name: Revoke Proton Pass session and wipe keys
+        # always(), as in the publish job: the keys must not survive a failure.
+        if: always()
+        run: |
+          shred -u files/boot-keys/*.key files/boot-keys/*.crt 2>/dev/null || true
+          rm -rf files/boot-keys
+          pass-cli logout 2>/dev/null || true
+
+      - name: Record disk usage after build
+        # Diagnostic only: the build plus four uncached sealed images.
+        if: always()
+        run: df -h / || true

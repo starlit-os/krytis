@@ -1,27 +1,35 @@
 #!/usr/bin/env bash
-# ensure-sealed-image.sh — guarantee localhost/krytis:sealed exists and is no
-# older than localhost/krytis:latest, re-running `mise run seal-uki` if not.
+# ensure-sealed-image.sh — guarantee localhost/krytis:sealed exists and was
+# sealed from the current inputs, re-running `mise run seal-uki` if not.
 #
-# --squash-all erases parent/layer provenance, so `.Created` is the only usable
-# content-identity proxy: podman build is content-addressed, so rebuilding
-# :latest from byte-identical inputs reuses the image ID *and* its original
-# Created timestamp. Only a genuine content change produces a fresh one. See
-# docs/skills/secure-boot.md § `--squash-all` erases parent/layer provenance.
+# Fresh means: :sealed's org.starlit-os.krytis.seal-inputs label equals
+# seal_inputs (mise/lib/seal-inputs.sh) computed now, from the ID of
+# localhost/krytis-input:latest (the Containerfile's FROM, which load-image
+# tags), the SEAL_EPOCH seal-uki would resolve, the seal timestamp read from
+# that image, and the certificates and seal files. seal-uki writes the label
+# with the same function, so the two can't disagree. A missing label (a seal
+# from before #1582) or a mismatch re-seals. Except under GITHUB_ACTIONS=true:
+# there the seal step has just run, so an existing :sealed with a mismatching
+# label is an error (something after the seal dropped it), not a reason to
+# re-seal; a missing :sealed still seals.
 #
-# Scope note: tracks :latest's content only, not signing-key freshness —
-# rotating files/boot-keys/ without another content change will not re-seal.
+# Not `Created`: seal-uki builds with `--timestamp` (#1582), which sets Created to
+# the input's clock epoch, so it says nothing about when the seal ran. chunkify
+# keeps the label, so a rechunked :sealed stays fresh. See
+# docs/skills/secure-boot.md § Sealed-image freshness is a label, not `Created`.
 #
 # Callers: mise/tasks/push --sealed, mise/tasks/build-iso --sealed. Run from the
-# repo root (it invokes ./mise/tasks/seal-uki).
+# repo root (it invokes ./mise/tasks/seal-uki and reads the seal inputs).
 #
 # With an image ref as $1, the freshness half is skipped and that image is only
 # checked for being a genuine sealed build. Building an ISO around an image
 # somebody else produced — the published one, for release validation — has no
-# local :latest to be "no older than", and re-sealing would defeat the point.
+# local inputs to compare against, and re-sealing would defeat the point.
 set -euo pipefail
 
 SEALED_TAG="${1:-localhost/krytis:sealed}"
-LATEST_TAG="localhost/krytis:latest"
+INPUT_TAG="localhost/krytis-input:latest"
+LABEL="org.starlit-os.krytis.seal-inputs"
 EXPLICIT=$([[ -n "${1:-}" ]] && echo 1 || echo 0)
 
 if [[ "${EXPLICIT}" -eq 1 ]]; then
@@ -29,42 +37,43 @@ if [[ "${EXPLICIT}" -eq 1 ]]; then
         echo "==> ERROR: ${SEALED_TAG} not found locally — pull it first" >&2
         exit 1
     }
-elif ! podman image exists "${LATEST_TAG}"; then
-    echo "==> ERROR: ${LATEST_TAG} not found locally — run mise build first (needed as the freshness reference for the sealed image)" >&2
+elif ! podman image exists "${INPUT_TAG}"; then
+    echo "==> ERROR: ${INPUT_TAG} not found locally — run mise build first (seal-uki seals it, and the freshness check compares against it)" >&2
     exit 1
 fi
 
-# `podman inspect --format '{{.Created}}'` renders Go's time.String(), e.g.
-# "2026-08-02 16:21:14.125718274 +0000 UTC". GNU date rejects that trailing
-# " UTC" outright ("date: invalid date"), which killed publish run 30754171738
-# after 20 minutes. It parses fine on this project's usual workstation because
-# CachyOS ships uutils coreutils as /usr/bin/date, and uutils is more permissive
-# than GNU — so the bug is invisible to any amount of local testing here. See
-# docs/skills/mise.md § *`/usr/bin/date` here is uutils, not GNU*.
-#
-# `--format json` is the stable interface: Go marshals time.Time as RFC3339Nano
-# regardless of podman version, and both date implementations agree on it.
-created_epoch() {
-    podman inspect --format json "$1" | python3 -c '
-import json, re, sys
-from datetime import datetime
-created = json.load(sys.stdin)[0]["Created"]
-# podman emits 9 fractional digits; fromisoformat before 3.11 accepts only 3 or 6
-created = re.sub(r"(\.\d{6})\d+", r"\1", created).replace("Z", "+00:00")
-print(int(datetime.fromisoformat(created).timestamp()))
-'
-}
-
 if [[ "${EXPLICIT}" -eq 0 ]]; then
-    LATEST_CREATED=$(created_epoch "${LATEST_TAG}")
+    # shellcheck source=mise/lib/seal-inputs.sh
+    source "$(dirname "${BASH_SOURCE[0]}")/../mise/lib/seal-inputs.sh"
+    INPUT_ID=$(podman image inspect --format '{{.Id}}' "${INPUT_TAG}")
+    # In a subshell: resolve_seal_epoch exits on failure, and SEAL_EPOCH must not
+    # reach seal-uki below, which resolves it again (and refuses an inherited
+    # value in CI). A failure here would fail seal-uki the same way.
+    EPOCH=$(resolve_seal_epoch && echo "${SEAL_EPOCH}")
+    TIMESTAMP=$(seal_timestamp "${INPUT_ID}")
+    WANT=$(seal_inputs "${INPUT_ID}" "${EPOCH}" "${TIMESTAMP}")
+    HAVE=""
     if podman image exists "${SEALED_TAG}"; then
-        SEALED_CREATED=$(created_epoch "${SEALED_TAG}")
-    else
-        SEALED_CREATED=0
+        HAVE=$(podman image inspect --format "{{ index .Labels \"${LABEL}\" }}" "${SEALED_TAG}")
     fi
 
-    if [[ "${SEALED_CREATED}" -lt "${LATEST_CREATED}" ]]; then
-        echo "==> ${SEALED_TAG} is missing or older than ${LATEST_TAG} — running mise run seal-uki..."
+    # In CI the seal step has just run, so an existing :sealed whose label
+    # doesn't match means something after it (chunkify, say) dropped or changed
+    # the label. Re-sealing would silently push an unchunked image instead of
+    # the rechunked one that was verified. A missing :sealed fails too: the seal
+    # step should have made it, and sealing here would skip chunkify.
+    if [[ "${HAVE}" != "${WANT}" && "${GITHUB_ACTIONS:-}" == "true" ]]; then
+        if podman image exists "${SEALED_TAG}"; then
+            echo "==> ERROR: ${SEALED_TAG} exists but its ${LABEL} ('${HAVE}') doesn't match the current inputs ('${WANT}') in CI (#1582)." >&2
+            echo "    The seal step ran just before this, so a step after it (chunkify?) changed or dropped the label. Not re-sealing: that would push an unchunked image." >&2
+        else
+            echo "==> ERROR: ${SEALED_TAG} is missing in CI (#1582). The workflow's seal step should have built it; not sealing here, which would skip chunkify." >&2
+        fi
+        exit 1
+    fi
+
+    if [[ "${HAVE}" != "${WANT}" ]]; then
+        echo "==> ${SEALED_TAG} is missing or wasn't sealed from the current inputs (${LABEL} '${HAVE}', want '${WANT}') — running mise run seal-uki..."
         ./mise/tasks/seal-uki
     fi
 

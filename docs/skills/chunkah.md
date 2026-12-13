@@ -179,9 +179,11 @@ costs about a minute, and a wrong digest would otherwise only show up when someo
 
 **`publish.yml` chunks both images (#1688).** "Rechunk :latest" runs after `mise run build`, and
 "Rechunk :sealed" runs after an explicit `mise run seal-uki` and before `push --sealed`. Both
-pass `--drop-root-copy`. chunkah keeps the source image's `Created` timestamp, so
-`scripts/ensure-sealed-image.sh`'s freshness check (sealed newer than `:latest`) still holds and
-`push --sealed` doesn't seal again. `files/fakecap-manifest.tsv` stays hand-regenerated: a
+pass `--drop-root-copy`. chunkah copies the source image's config, labels included. It drops the
+`ostree.*` labels only because `mise/tasks/chunkify` passes `--label ostree.commit-
+--label ostree.final-diffid-`, so the `org.starlit-os.krytis.seal-inputs` label that
+`scripts/ensure-sealed-image.sh` checks survives and `push --sealed` doesn't seal again
+(`secure-boot.md` § Sealed-image freshness is a label, not `Created`). `files/fakecap-manifest.tsv` stays hand-regenerated: a
 stale manifest only grows the `chunkah/unclaimed` layer.
 
 **Overlay tmpdir disk-pressure fix**, ported from dakota's `e0b5a52`

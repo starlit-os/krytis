@@ -90,7 +90,13 @@ the gate couldn't verify its own signatures under a branch identity.
 - The sealed `.auth` files' `EFI_TIME` comes from the commit time of `HEAD` (#1582). On
   `main`, `HEAD` is always a GitHub-created merge commit, whose time never goes backwards.
   Because only the current tip may publish and the `krytis-publish` concurrency group
-  serializes runs, published times don't go backwards. That keeps an older KEK-signed
+  serializes runs, published times don't go backwards. Only `publish.yml` publishes sealed
+  images: `mise run push --sealed` refuses outright unless `GITHUB_ACTIONS=true`, and in CI also
+  unless `GITHUB_REF=refs/heads/main`, `HEAD` is `GITHUB_SHA` and the tracked seal inputs are
+  unmodified (#1582).
+  A local guard could not close the race where a CI run passes its gate at commit A, a local push
+  then publishes the newer commit B while that run is still building, and the run promotes A,
+  moving `:sealed` and its `EFI_TIME` backwards. That keeps an older KEK-signed
   `db.auth`/`dbx.auth` from being replayed over a newer enrollment. A branch's `HEAD`, or a
   re-run of an old commit, has no such guarantee.
 
@@ -133,6 +139,8 @@ cosign verify --key cosign.pub --new-bundle-format=false ghcr.io/starlit-os/kryt
 `SIGNER_IDENTITY` is a job-level env var in `publish.yml`, pinned to the run's own ref (`main` on the normal path; see § Verifying a Signature), so every verification in the job uses the same regexp. The "only main may publish" policy is enforced by a ref gate that runs before the build.
 
 The sealed half repeats the same five steps against `krytis-sealed-digests.env`. It runs only when `publish_sealed` is set (the `workflow_dispatch` input defaults to `true`, and scheduled runs always set it), and deliberately *after* the unsigned image is published, signed, verified and promoted: the sealed build is the newer, less-exercised path, and a failure in it must not cost the primary artifact.
+
+A `repro_test=true` dispatch signs nothing. It skips the `publish` job whole and runs a separate `repro` job that pulls the UEFI keys only to seal twice and compare (`mise run seal-repro-test`), with no `packages: write` and no push, sign or promote step. See [`ci-runner.md`](ci-runner.md) § Checking seal reproducibility in CI: `repro_test` (#1582).
 
 ## Static-key signature (#418)
 
