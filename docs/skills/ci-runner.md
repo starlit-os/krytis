@@ -2268,7 +2268,9 @@ run calls `cache-warm.yml` on the VPS at the event SHA with only contents
 read access and the two Buildbarn tokens. The called workflow uses a separate
 concurrency group because a standalone push can replace a pending warm even
 with `cancel-in-progress: false`. Standalone pushes keep their workflow identity.
-A successful warm is mandatory. The hosted gate checks main again before
+The VPS checks main again before checkout so a long queue cannot start a
+stale build. Publish calls require a push token even though standalone runs
+can build without one. A successful warm is mandatory. The hosted gate checks main again before
 Blacksmith starts. Blacksmith repeats that check before checkout in case
 someone retries only the publish job. If main moved, dispatch a fresh run.
 Both cache checks still run because bow can evict artifacts after warming.

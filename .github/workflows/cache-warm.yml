@@ -86,7 +86,25 @@ jobs:
         env:
           REQUESTED_SHA: ${{ inputs.publish_sha }}
           EVENT_SHA: ${{ github.sha }}
-        run: test "$REQUESTED_SHA" = "$EVENT_SHA"
+          REPO: ${{ github.repository }}
+          API_URL: ${{ github.api_url }}
+          GH_TOKEN: ${{ github.token }}
+          BUILDBARN_PUSH_TOKEN: ${{ secrets.BUILDBARN_PUSH_TOKEN }}
+        shell: bash
+        run: |
+          test "$REQUESTED_SHA" = "$EVENT_SHA"
+          if [[ -z "$BUILDBARN_PUSH_TOKEN" ]]; then
+            echo "::error::Publish requires the bow push token"
+            exit 1
+          fi
+          # The VPS may have queued this call for hours since the hosted gate.
+          tip=$(curl -fsS -H "Authorization: Bearer $GH_TOKEN" \
+            "$API_URL/repos/$REPO/git/ref/heads/main" |
+            python3 -c 'import json, sys; print(json.load(sys.stdin)["object"]["sha"])')
+          if [[ "$tip" != "$EVENT_SHA" ]]; then
+            echo "::error::main moved before warming. Dispatch publish again."
+            exit 1
+          fi
 
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -221,10 +239,6 @@ jobs:
           # secret not yet provisioned, or rotated out). Both degrade
           # gracefully to a plain build with no bow entries if neither secret
           # is set.
-          if [[ "${{ inputs.publish_sha != '' }}" == true && -z "$BUILDBARN_PUSH_TOKEN" ]]; then
-            echo "::error::Publish requires the bow push token"
-            exit 1
-          fi
           if [ -n "${BUILDBARN_PUSH_TOKEN}" ]; then
             TOKEN_FILE="${RUNNER_TEMP}/buildbarn-token"
             printf '%s' "${BUILDBARN_PUSH_TOKEN}" > "${TOKEN_FILE}"

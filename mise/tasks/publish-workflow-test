@@ -48,4 +48,24 @@ for ref, tip, expected in [(main, "abc", True), (main, "def", False),
         check=False,
     )
     assert (result.returncode == 0) == expected, (ref, tip, result)
+# Standalone events have no publish_sha and retain the tokenless fallback.
+preflight = vps["steps"][0]
+assert preflight["if"] == "inputs.publish_sha"
+assert vps["steps"][1] == checkout
+stub = """curl() { printf '{"object":{"sha":"%s"}}' "$TIP_REPLY"; }
+"""
+for requested, tip, token, expected in [
+    ("abc", "abc", "mock", True),
+    ("abc", "abc", "", False),
+    ("abc", "def", "mock", False),
+    ("def", "abc", "mock", False),
+]:
+    result = subprocess.run(
+        ["/bin/bash", "-eo", "pipefail", "-c", stub + preflight["run"]],
+        env={"REQUESTED_SHA": requested, "EVENT_SHA": "abc", "TIP_REPLY": tip,
+             "BUILDBARN_PUSH_TOKEN": token, "PATH": "/usr/bin"},
+        capture_output=True,
+        check=False,
+    )
+    assert (result.returncode == 0) == expected, (requested, tip, result)
 print("Publish workflow and offline main-tip checks passed")
