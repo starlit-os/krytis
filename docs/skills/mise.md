@@ -13,7 +13,7 @@ mise bst show --deps all stacks/bootc.bst         # show dep graph
 mise bst source track core/bootc.bst              # track new refs
 mise validate                                      # check all key element graphs resolve
 mise generate-image-version                        # update include/image-version.yml from git
-mise load-image                                    # bst build + podman load → localhost/krytis-input:latest
+mise load-image                                    # bst build + oci-assemble + podman pull → localhost/krytis-input:latest
 mise lint                                          # bootc container lint via Containerfile
 mise chunkify                                      # rechunk into composefs-ready component layers
 mise kernel-update                                 # bump linux-cachyos to latest CachyOS v3 release
@@ -302,14 +302,60 @@ process whose parent is `systemd --user` is an orphan.
 - `.ovmf-vars.fd` (writable UEFI state) and `bootable.raw` are `.gitignore`d.
 - `VM_RAM` and `VM_CPUS` are overrideable via `mise.toml [env]` or shell export.
 
-### Skipping `podman load` when the artifact is unchanged
+### How `load-image` builds `krytis-input` (#2078)
 
-`load-image` records `<bst-full-key> <podman-image-id>` in `.load-image-state`
-(gitignored) after every successful load. Before the checkout+`podman load`
-pipe, it recomputes `oci/krytis/image.bst`'s full cache key
-(`bst show --deps none --format '%{full-key}'`) and skips the load if the key
-matches the recorded one *and* `podman image inspect localhost/krytis-input:latest`
-still resolves to the recorded image ID. The ID check (not just tag presence)
+`oci/krytis/image.bst`'s artifact is the fixed-up root filesystem, not an OCI layout
+(`install-root: /layer`). `load-image` hands
+`bst artifact checkout --tar - oci/krytis/image.bst` to `scripts/oci-load.sh load … -- <command>`,
+which runs it piped into `scripts/oci-assemble.py` to write an OCI image layout into a
+private `mktemp -d` directory
+(about 6.8 GB, under whichever of `/var/tmp`, `$XDG_RUNTIME_DIR` and `$TMPDIR` has most
+room; it checks first and fails with the space it needs). It then runs
+`podman pull oci:<dir>` and moves `localhost/krytis-input:latest` only after all of that
+succeeded. A failure anywhere leaves the previous image, the previous state file and no
+temporary tag or directory.
+
+`oci-load.sh` runs the checkout itself instead of reading a pipe, because a tar stream cut
+off between members reads as a normal end of archive: `tarfile` raises nothing, and only
+the checkout's exit status shows the artifact was incomplete. Inside the loader, `pipefail`
+stops on that status before the tag moves. It also writes the new state to a `mktemp` file
+before moving the tag, serializes loads into one tag on a per-tag lock in
+`$XDG_RUNTIME_DIR` (shared by every worktree), and puts the tag back if the final rename
+fails and the tag still holds its own image. It runs and hashes one private copy of the
+assembler, so the recorded hash always matches the code that produced the image. `mise run oci-assemble-test` covers each of those failures.
+
+Two things this replaces `build-oci` for, and why each matters:
+
+- **Metadata the CAS cannot store.** The BuildStream CAS keeps one mode bit per file, so
+  the checkout has every file at 0644/0755, every directory at 0755, everything 0:0 and no
+  xattrs. `image.bst`'s last command, `oci-metadata-dump` (element
+  `oci/krytis/metadata-dump.bst`), runs inside the sandbox under fakecap and writes
+  `/layer/.krytis-oci-metadata.jsonl`: the setuid bits, `/etc/shadow`'s 0400 and
+  `newuidmap`'s `security.capability`. The assembler requires that file as the artifact's
+  first member, re-applies it, drops it from the layer, and fails if any listed path is
+  missing or has another type. The dump itself fails on device nodes, FIFOs, sockets and
+  hardlinks, which the CAS cannot carry at all.
+- **A reproducible image ID.** The config is written with `created` = 2011-11-11 11:11:11
+  (BuildStream's fixed timestamp, which `build-oci` also used) and canonical JSON, so the
+  same artifact always gives the same image ID. `podman import` would not: it stamps the
+  current time into the config and podman 6.2.1 has no option to fix it.
+
+`mise run oci-layer-diff <old> <new>` compares two images entry by entry (type, mode,
+owner, size, mtime, link target, every xattr's bytes, content sha256), plus `getcap -r`
+and the config. `mise run oci-assemble-test` covers the dump, the assembler and the
+atomic load against fixture tars.
+
+### Skipping the load when the artifact is unchanged
+
+`load-image` records `<bst-full-key> <sha256 of scripts/oci-assemble.py> <podman-image-id>`
+in `.load-image-state` (gitignored) after every successful load. Before the checkout, it
+recomputes `oci/krytis/image.bst`'s full cache key
+(`bst show --deps none --format '%{full-key}'`) and skips the load if the key and the
+assembler's hash match the recorded ones *and* `podman image inspect
+localhost/krytis-input:latest` still resolves to the recorded image ID. The assembler's
+hash is there because the BuildStream key no longer covers how the layer is assembled: a
+change to `scripts/oci-assemble.py` alone must reload, and it is also in
+`generate-image-version`'s `IMAGE_INPUTS` so it moves the image version. The ID check (not just tag presence)
 is the safety net — it catches `podman rmi`, manual re-tagging, or a
 different image loaded over that tag between runs. Pass the task's own
 `--force` flag to bypass this check and always reload — `mise build --force`
@@ -359,7 +405,7 @@ native `-f`/`--force` (positioned *before* the task name, since that's
 `mise run --force load-image --force`. Verified live — a bare
 `mise run load-image --force` printed `sources up-to-date, skipping` and
 exited in <1s with no reload; `mise run --force load-image --force`
-reached the real checkout+`podman load` path.
+reached the real checkout-and-load path.
 
 ### `console=` karg ordering matters for interactive services
 
@@ -701,7 +747,7 @@ The env vars from `mise.toml` are already injected when running as a mise task.
 
 # Multiple calls or pipeline — use direct script call
 ./mise/tasks/bst show --deps all stacks/base-system.bst
-./mise/tasks/bst artifact checkout --tar - oci/krytis/image.bst | podman load
+./mise/tasks/bst show --deps none --format '%{full-key}' oci/krytis/image.bst | cut -c1-12
 ```
 
 Never use `mise <other-task>` from inside a task script when the caller has flags to forward —

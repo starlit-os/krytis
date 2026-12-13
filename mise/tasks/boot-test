@@ -734,6 +734,37 @@ case "${BAZAAR_OVERRIDE}" in
         ;;
 esac
 
+# File metadata the BuildStream CAS cannot store (#2078): it keeps only the
+# executable bit, so setuid bits, /etc/shadow's restrictive mode and file
+# capabilities reach the image only through image.bst's oci-metadata-dump and
+# scripts/oci-assemble.py. If that path breaks, every file silently comes out
+# 0755/0644 with no capabilities: sudo refuses to run and newuidmap can't set
+# up rootless podman, and nothing else here would notice. Checked on the
+# deployed system, after bootc and composefs.
+META_OUT=$(SSH 'stat -c "%a %n" /usr/bin/sudo /usr/bin/su /usr/bin/passwd /usr/bin/pkexec /usr/bin/mount /usr/bin/fusermount3 /usr/bin/unix_chkpwd; stat -c "%a %n" /etc/shadow /etc/gshadow; getcap /usr/bin/newuidmap /usr/bin/newgidmap' 2>&1 || true)
+META_BAD=""
+for bin in sudo su passwd pkexec mount fusermount3 unix_chkpwd; do
+    printf '%s\n' "${META_OUT}" | grep -qx "4755 /usr/bin/${bin}" || META_BAD="${META_BAD}${META_BAD:+, }${bin} not 4755"
+done
+for f in /etc/shadow /etc/gshadow; do
+    # Runtime tools may rewrite these (0000 is fine too); what must never
+    # happen is group or world access.
+    mode=$(printf '%s\n' "${META_OUT}" | awk -v f="$f" '$2 == f {print $1}')
+    case "${mode}" in
+        0|[0-7]00) ;;
+        *) META_BAD="${META_BAD}${META_BAD:+, }${f} mode ${mode:-<missing>}" ;;
+    esac
+done
+printf '%s\n' "${META_OUT}" | grep -q "^/usr/bin/newuidmap cap_setuid=ep$" || META_BAD="${META_BAD}${META_BAD:+, }newuidmap lacks cap_setuid"
+printf '%s\n' "${META_OUT}" | grep -q "^/usr/bin/newgidmap cap_setgid=ep$" || META_BAD="${META_BAD}${META_BAD:+, }newgidmap lacks cap_setgid"
+if [ -z "${META_BAD}" ]; then
+    echo "    setuid bits, shadow modes and newuidmap/newgidmap capabilities present"
+else
+    echo "    FAIL: file metadata lost on the way into the image (#2078): ${META_BAD}" >&2
+    printf '%s\n' "${META_OUT}" | sed 's/^/      /' >&2
+    FAILED=1
+fi
+
 # Sandboxed GTK apps only load noctalia's theme CSS through the read-only
 # xdg-config/gtk-{3,4}.0 grants flatpak-cursor-path.service merges into the
 # global override (#1400). Without them every Flatpak silently renders stock

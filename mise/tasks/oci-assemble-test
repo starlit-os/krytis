@@ -1,0 +1,353 @@
+#!/usr/bin/env python3
+#MISE description="Test the image.bst metadata dump, the OCI assembler and load-image's atomic load (#2078)"
+"""Fixture tests for files/oci-metadata/oci-metadata-dump.py, scripts/oci-assemble.py
+and scripts/oci-load.sh. No BuildStream build: the artifact tar is built here in the
+shape `bst artifact checkout --tar` produces (sorted, depth-first, './' names, every
+file 0644/0755 and 0:0). The podman tests load into localhost/krytis-oci-load-test
+and remove it afterwards; they are skipped where podman is missing."""
+
+import hashlib
+import io
+import json
+import os
+import runpy
+import shutil
+import stat
+import subprocess
+import tarfile
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+ROOT = Path(__file__).resolve().parents[2]
+DUMP = runpy.run_path(str(ROOT / "files/oci-metadata/oci-metadata-dump.py"))
+ASM = runpy.run_path(str(ROOT / "scripts/oci-assemble.py"))
+LOAD = ROOT / "scripts/oci-load.sh"
+MANIFEST = ".krytis-oci-metadata.jsonl"
+EPOCH = 1321009871
+# newuidmap's real security.capability value: VFS_CAP_REVISION_2 with NULs.
+CAP = bytes.fromhex("0100000280000000000000000000000000000000")
+# Not valid UTF-8 and full of NULs: must round-trip byte for byte.
+ODD = b"\x00\xff\xfe\x00\x80krytis\x00\xc3("
+# Per-run name, so two runs on one machine never touch each other's images.
+TEST_REPO = f"localhost/krytis-oci-load-test-{os.getpid()}"
+TEST_TAG = f"{TEST_REPO}:latest"
+
+
+def artifact_tar(records, entries, architecture="amd64"):
+    """A tar shaped like BuildStream's export_to_tar: './' names, sorted, 0:0."""
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode="w", format=tarfile.GNU_FORMAT) as t:
+        def add(name, kind, data=b"", exe=False, target=""):
+            info = tarfile.TarInfo("./" + name)
+            info.mtime = EPOCH
+            if kind == "dir":
+                info.type, info.mode = tarfile.DIRTYPE, 0o755
+                t.addfile(info)
+            elif kind == "symlink":
+                info.type, info.mode, info.linkname = tarfile.SYMTYPE, 0o777, target
+                t.addfile(info)
+            else:
+                info.mode = 0o755 if exe else 0o644
+                info.size = len(data)
+                t.addfile(info, io.BytesIO(data))
+        if records is not None:
+            lines = ([{"image": {"architecture": architecture}}] if architecture else []) + records
+            add(MANIFEST, "file", "".join(json.dumps(r, sort_keys=True) + "\n" for r in lines).encode())
+        for entry in entries:
+            add(*entry)
+    return buf.getvalue()
+
+
+SAMPLE_ENTRIES = [
+    ("etc", "dir"),
+    ("etc/shadow", "file", b"root:!:1::::::\n"),
+    ("usr", "dir"),
+    ("usr/bin", "dir"),
+    ("usr/bin/newuidmap", "file", b"\x7fELF-ish", True),
+    ("usr/bin/sudo", "file", b"\x7fELF-sudo", True),
+    ("usr/bin/sudoedit", "symlink", b"", False, "sudo"),
+    ("usr/lib", "dir"),
+    ("usr/lib/odd", "file", b"x"),
+]
+SAMPLE_RECORDS = [
+    {"path": "etc/shadow", "type": "file", "mode": 0o400, "uid": 0, "gid": 0, "xattrs": {}},
+    {"path": "usr/bin/newuidmap", "type": "file", "mode": 0o755, "uid": 0, "gid": 0,
+     "xattrs": {"security.capability": CAP.hex()}},
+    {"path": "usr/bin/sudo", "type": "file", "mode": 0o4755, "uid": 0, "gid": 0, "xattrs": {}},
+    {"path": "usr/lib/odd", "type": "file", "mode": 0o640, "uid": 0, "gid": 42,
+     "xattrs": {"user.odd": ODD.hex()}},
+]
+
+
+def assemble(data, outdir):
+    return ASM["assemble"](io.BytesIO(data), str(outdir))
+
+
+def layer_members(outdir):
+    index = json.loads((Path(outdir) / "index.json").read_text())
+    mdigest = index["manifests"][0]["digest"].split(":")[1]
+    manifest = json.loads((Path(outdir) / "blobs/sha256" / mdigest).read_text())
+    ldigest = manifest["layers"][0]["digest"].split(":")[1]
+    with tarfile.open(Path(outdir) / "blobs/sha256" / ldigest) as t:
+        return {m.name: m for m in t.getmembers()}
+
+
+class DumpTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        self.tmp.chmod(0o755)  # mkdtemp's 0700 would itself be recorded, as it should be
+        self.addCleanup(shutil.rmtree, self.tmp)
+
+    def make(self, path, mode, data=b"x"):
+        p = self.tmp / path
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_bytes(data)
+        p.chmod(mode)
+        return p
+
+    def test_records_only_what_the_cas_drops(self):
+        self.make("usr/bin/sudo", 0o4755)
+        self.make("usr/bin/ls", 0o755)
+        self.make("etc/shadow", 0o400)
+        self.make("etc/os-release", 0o644)
+        self.make("usr/libexec/x", 0o700)
+        (self.tmp / "var/lib/private").mkdir(parents=True)
+        (self.tmp / "var/lib/private").chmod(0o700)
+        (self.tmp / "usr/bin/sudoedit").symlink_to("sudo")
+        real_get = os.getxattr
+
+        def listxattr(path, follow_symlinks=True):
+            return ["security.capability"] if str(path).endswith("/usr/bin/ls") else []
+
+        def getxattr(path, name, follow_symlinks=True):
+            return CAP if name == "security.capability" else real_get(path, name, follow_symlinks=follow_symlinks)
+
+        real_lstat = os.lstat
+
+        def lstat(path):
+            # The fixture tree belongs to whoever runs the test; the sandbox's is 0:0.
+            st = list(real_lstat(path))
+            st[stat.ST_UID] = st[stat.ST_GID] = 0
+            return os.stat_result(st)
+
+        with mock.patch("os.listxattr", listxattr), mock.patch("os.getxattr", getxattr), mock.patch("os.lstat", lstat):
+            records = {r["path"]: r for r in DUMP["dump"](str(self.tmp))}
+        self.assertEqual(
+            sorted(records), ["etc/shadow", "usr/bin/ls", "usr/bin/sudo", "usr/libexec/x", "var/lib/private"]
+        )
+        self.assertEqual(records["usr/bin/sudo"]["mode"], 0o4755)
+        self.assertEqual(records["etc/shadow"]["mode"], 0o400)
+        self.assertEqual(records["var/lib/private"]["type"], "dir")
+        self.assertEqual(bytes.fromhex(records["usr/bin/ls"]["xattrs"]["security.capability"]), CAP)
+
+    def test_refuses_fifo(self):
+        os.mkfifo(self.tmp / "pipe")
+        with self.assertRaises(SystemExit) as caught:
+            DUMP["dump"](str(self.tmp))
+        self.assertIn("pipe", str(caught.exception))
+
+    def test_refuses_hardlink(self):
+        a = self.make("a", 0o644)
+        os.link(a, self.tmp / "b")
+        with self.assertRaises(SystemExit) as caught:
+            DUMP["dump"](str(self.tmp))
+        self.assertIn("hardlinked", str(caught.exception))
+
+    @unittest.skipIf(os.geteuid() == 0, "root reads a 000 directory anyway")
+    def test_unreadable_directory_is_fatal(self):
+        locked = self.tmp / "locked"
+        locked.mkdir(mode=0o755)
+        (locked / "x").write_text("x")
+        locked.chmod(0)
+        self.addCleanup(locked.chmod, 0o755)
+        with self.assertRaises(PermissionError):
+            DUMP["dump"](str(self.tmp))
+
+
+class AssembleTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.tmp)
+
+    def test_applies_metadata_and_drops_manifest(self):
+        assemble(artifact_tar(SAMPLE_RECORDS, SAMPLE_ENTRIES), self.tmp / "out")
+        members = layer_members(self.tmp / "out")
+        self.assertNotIn(MANIFEST, members)
+        self.assertEqual(next(iter(members)), ".")
+        self.assertEqual(members["usr/bin/sudo"].mode, 0o4755)
+        self.assertEqual(members["etc/shadow"].mode, 0o400)
+        self.assertEqual(members["usr/lib/odd"].gid, 42)
+        self.assertEqual(members["usr/bin/newuidmap"].mode, 0o755)
+        self.assertEqual(members["usr/bin/sudoedit"].linkname, "sudo")
+        self.assertTrue(all(m.mtime == EPOCH for m in members.values()))
+
+    def test_binary_xattrs_round_trip(self):
+        assemble(artifact_tar(SAMPLE_RECORDS, SAMPLE_ENTRIES), self.tmp / "out")
+        members = layer_members(self.tmp / "out")
+
+        def raw(member, name):
+            return member.pax_headers[f"SCHILY.xattr.{name}"].encode("utf-8", "surrogateescape")
+
+        self.assertEqual(raw(members["usr/bin/newuidmap"], "security.capability"), CAP)
+        self.assertEqual(raw(members["usr/lib/odd"], "user.odd"), ODD)
+
+    def test_deterministic(self):
+        data = artifact_tar(SAMPLE_RECORDS, SAMPLE_ENTRIES)
+        first = assemble(data, self.tmp / "a")
+        second = assemble(data, self.tmp / "b")
+        self.assertEqual(first, second)
+        files_a = sorted(p.name for p in (self.tmp / "a/blobs/sha256").iterdir())
+        files_b = sorted(p.name for p in (self.tmp / "b/blobs/sha256").iterdir())
+        self.assertEqual(files_a, files_b)
+        self.assertEqual((self.tmp / "a/index.json").read_bytes(), (self.tmp / "b/index.json").read_bytes())
+
+    def test_config_matches_build_oci(self):
+        digest = assemble(artifact_tar(SAMPLE_RECORDS, SAMPLE_ENTRIES), self.tmp / "out")
+        config = json.loads((self.tmp / "out/blobs/sha256" / digest.split(":")[1]).read_text())
+        self.assertEqual(config["created"], "2011-11-11T11:11:11Z")
+        self.assertEqual(config["config"]["Labels"]["containers.bootc"], "1")
+        self.assertEqual(config["history"], [{"comment": "Import Krytis layer"}])
+        self.assertEqual(config["architecture"], "amd64")
+
+    def test_architecture_comes_from_the_manifest(self):
+        digest = assemble(artifact_tar(SAMPLE_RECORDS, SAMPLE_ENTRIES, architecture="arm64"), self.tmp / "out")
+        config = json.loads((self.tmp / "out/blobs/sha256" / digest.split(":")[1]).read_text())
+        self.assertEqual(config["architecture"], "arm64")
+
+    def test_manifest_without_header_is_refused(self):
+        with self.assertRaisesRegex(ASM["AssembleError"], "no image header"):
+            assemble(artifact_tar(SAMPLE_RECORDS, SAMPLE_ENTRIES, architecture=None), self.tmp / "out")
+
+    def test_manifest_must_come_first(self):
+        data = artifact_tar(None, [("aaa", "file", b"x")] + [(MANIFEST, "file", b"")] + SAMPLE_ENTRIES)
+        with self.assertRaisesRegex(ASM["AssembleError"], "first member"):
+            assemble(data, self.tmp / "out")
+
+    def test_missing_manifest(self):
+        with self.assertRaisesRegex(ASM["AssembleError"], "first member"):
+            assemble(artifact_tar(None, SAMPLE_ENTRIES), self.tmp / "out")
+
+    def test_listed_path_missing(self):
+        records = SAMPLE_RECORDS + [{"path": "usr/sbin/gone", "type": "file", "mode": 0o4755, "uid": 0, "gid": 0, "xattrs": {}}]
+        with self.assertRaisesRegex(ASM["AssembleError"], "never appeared.*usr/sbin/gone"):
+            assemble(artifact_tar(records, SAMPLE_ENTRIES), self.tmp / "out")
+
+    def test_type_mismatch(self):
+        records = [{"path": "usr/bin/sudoedit", "type": "file", "mode": 0o4755, "uid": 0, "gid": 0, "xattrs": {}}]
+        with self.assertRaisesRegex(ASM["AssembleError"], "sudoedit: manifest says file"):
+            assemble(artifact_tar(records, SAMPLE_ENTRIES), self.tmp / "out")
+
+
+def podman(*args, check=True):
+    return subprocess.run(["podman", *args], check=check, capture_output=True, text=True)
+
+
+@unittest.skipUnless(shutil.which("podman"), "podman not installed")
+class LoadTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.tmp)
+        self.addCleanup(lambda: podman("rmi", "-f", TEST_TAG, check=False))
+        self.state_dir = self.tmp / "state.d"
+        self.state_dir.mkdir()
+        self.addCleanup(self.state_dir.chmod, 0o755)
+        self.state = self.state_dir / "state"
+        self.env = dict(os.environ, OCI_LOAD_NEED_KB="1024", TMPDIR=str(self.tmp))
+        self.layouts_before = set(self.layout_dirs())
+
+    def load(self, data, key="key1", env=None, exit_code=0):
+        artifact = self.tmp / "artifact.tar"
+        artifact.write_bytes(data)
+        producer = ["sh", "-c", f'cat "$1"; exit {exit_code}', "sh", str(artifact)]
+        return subprocess.run(
+            [str(LOAD), "load", TEST_TAG, str(self.state), key, "--", *producer],
+            env=env or self.env, capture_output=True,
+        )
+
+    def fresh(self, key="key1", env=None):
+        return subprocess.run([str(LOAD), "fresh", TEST_TAG, str(self.state), key], env=env or self.env).returncode
+
+    def image_id(self):
+        return podman("image", "inspect", TEST_TAG, "--format", "{{.Id}}").stdout.strip()
+
+    def layout_dirs(self):
+        return [p for base in ("/var/tmp", str(self.tmp), os.environ.get("XDG_RUNTIME_DIR", "/nonexistent"))
+                if os.path.isdir(base) for pattern in ("krytis-oci-load.*", "krytis-oci-assemble.*")
+                for p in Path(base).glob(pattern)]
+
+    def leftovers(self):
+        tags = podman("images", "--format", "{{.Repository}}:{{.Tag}}").stdout.split()
+        dirs = [p for p in self.layout_dirs() if p not in self.layouts_before]
+        state_tmps = [p for p in self.state_dir.iterdir() if p.name.startswith("state.")]
+        return [t for t in tags if t.startswith(f"{TEST_REPO}:load-")], dirs + state_tmps
+
+    def test_load_is_reproducible_and_keeps_metadata(self):
+        data = artifact_tar(SAMPLE_RECORDS, SAMPLE_ENTRIES)
+        result = self.load(data)
+        self.assertEqual(result.returncode, 0, result.stderr.decode())
+        first = self.image_id()
+        podman("rmi", "-f", TEST_TAG)
+        self.assertEqual(self.load(data).returncode, 0)
+        self.assertEqual(self.image_id(), first)
+        self.assertEqual(self.state.read_text().split()[2], first)
+        out = subprocess.run(
+            ["podman", "unshare", "sh", "-c",
+             f'm=$(podman image mount {TEST_TAG}); stat -c "%a %n" "$m/usr/bin/sudo" "$m/etc/shadow"; '
+             f'python3 -I -c "import os, sys; print(os.getxattr(sys.argv[1], \'security.capability\').hex())" "$m/usr/bin/newuidmap" 2>&1; '
+             f'podman image unmount {TEST_TAG} >/dev/null'],
+            check=True, capture_output=True, text=True,
+        ).stdout
+        self.assertIn("4755 ", out)
+        self.assertIn("400 ", out)
+        self.assertTrue(out.rstrip().endswith(CAP.hex()), out)
+        self.assertEqual(self.leftovers(), ([], []))
+
+    def test_assembler_change_forces_reload(self):
+        self.assertEqual(self.load(artifact_tar(SAMPLE_RECORDS, SAMPLE_ENTRIES)).returncode, 0)
+        self.assertEqual(self.fresh(), 0)
+        self.assertNotEqual(self.fresh(key="key2"), 0)
+        changed = self.tmp / "oci-assemble.py"
+        changed.write_text((ROOT / "scripts/oci-assemble.py").read_text() + "\n# changed\n")
+        self.assertNotEqual(self.fresh(env=dict(self.env, OCI_ASSEMBLE=str(changed))), 0)
+
+    def test_late_failure_keeps_previous_image_and_state(self):
+        self.assertEqual(self.load(artifact_tar(SAMPLE_RECORDS, SAMPLE_ENTRIES)).returncode, 0)
+        before_id, before_state = self.image_id(), self.state.read_text()
+        # zzz sorts last, so the mismatch only shows once the whole layer is written.
+        bad = SAMPLE_RECORDS + [{"path": "zzz/missing", "type": "file", "mode": 0o4755, "uid": 0, "gid": 0, "xattrs": {}}]
+        result = self.load(artifact_tar(bad, SAMPLE_ENTRIES + [("zzy", "file", b"y")]), key="key2")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn(b"never appeared", result.stderr)
+        self.assertEqual(self.image_id(), before_id)
+        self.assertEqual(self.state.read_text(), before_state)
+        self.assertEqual(self.leftovers(), ([], []))
+
+
+    def test_failed_checkout_promotes_nothing(self):
+        self.assertEqual(self.load(artifact_tar(SAMPLE_RECORDS, SAMPLE_ENTRIES)).returncode, 0)
+        before_id, before_state = self.image_id(), self.state.read_text()
+        # A complete tar from a producer that then fails, as a checkout cut short
+        # between members looks to the assembler.
+        changed = SAMPLE_ENTRIES + [("extra", "file", b"x")]
+        result = self.load(artifact_tar(SAMPLE_RECORDS, changed), key="key2", exit_code=3)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(self.image_id(), before_id)
+        self.assertEqual(self.state.read_text(), before_state)
+        self.assertEqual(self.leftovers(), ([], []))
+
+    def test_unwritable_state_keeps_previous_image_and_state(self):
+        self.assertEqual(self.load(artifact_tar(SAMPLE_RECORDS, SAMPLE_ENTRIES)).returncode, 0)
+        before_id, before_state = self.image_id(), self.state.read_text()
+        self.state_dir.chmod(0o555)
+        changed = SAMPLE_ENTRIES + [("extra", "file", b"x")]
+        result = self.load(artifact_tar(SAMPLE_RECORDS, changed), key="key2")
+        self.state_dir.chmod(0o755)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(self.image_id(), before_id)
+        self.assertEqual(self.state.read_text(), before_state)
+        self.assertEqual(self.leftovers(), ([], []))
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

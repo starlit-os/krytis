@@ -9,6 +9,8 @@
 #MISE   "include/variables.yml",
 #MISE   ".git/HEAD",
 #MISE   ".git/refs/heads/**",
+#MISE   "scripts/oci-assemble.py",
+#MISE   "scripts/oci-load.sh",
 #MISE ]
 #MISE outputs=[".load-image-state"]
 #USAGE flag "--container" help="Use the bst2 podman container instead of native BST"
@@ -50,31 +52,30 @@ STATE_FILE=.load-image-state
 TARGET_TAG=localhost/krytis-input:latest
 
 # oci/krytis/image.bst's full cache key is a pure function of its sources and
-# every build dependency's own key — bst's content-addressed CAS guarantees
-# `bst artifact checkout` for a given key always extracts byte-identical tar
-# content. So if the key matches the key recorded the last time this task
-# loaded successfully, and the podman image loaded under that key is still
-# present in local storage (by ID, not just by tag — catches `podman rmi`,
-# manual re-tagging, or a different image loaded over the same tag), the
-# checkout+load below would produce a no-op and can be skipped.
+# every build dependency's own key, so `bst artifact checkout` for a given key
+# always extracts byte-identical tar content. The key no longer covers how the
+# OCI layer is assembled from it, though (scripts/oci-assemble.py, #2078), so
+# the state file records the assembler's hash too: if both match the last
+# successful load, and the podman image loaded then is still present by ID
+# (catches `podman rmi`, re-tagging, or another image loaded over the tag),
+# the checkout and load below would be a no-op and are skipped.
 KEY=$(./mise/tasks/bst ${CONTAINER:-} ${PUSH:-} ${PULL:-} show --deps none --format '%{full-key}' oci/krytis/image.bst)
-
-if [ "$FORCE" != "true" ] && [ -f "$STATE_FILE" ]; then
-    read -r PREV_KEY PREV_ID < "$STATE_FILE"
-    if [ "$PREV_KEY" = "$KEY" ] && CUR_ID=$(podman image inspect "$TARGET_TAG" --format '{{.Id}}' 2>/dev/null) && [ "$CUR_ID" = "$PREV_ID" ]; then
-        echo "==> ${TARGET_TAG} already matches oci/krytis/image.bst (key ${KEY:0:12}...) — skipping podman load"
-        # Refresh the output mtime so mise's own sources/outputs freshness
-        # check doesn't re-invoke this task on the next run over an
-        # unrelated mtime bump (e.g. a no-op file touch) that didn't change
-        # the cache key.
-        touch "$STATE_FILE"
-        exit 0
-    fi
+if [ "$FORCE" != "true" ] && ./scripts/oci-load.sh fresh "$TARGET_TAG" "$STATE_FILE" "$KEY"; then
+    echo "==> ${TARGET_TAG} already matches oci/krytis/image.bst (key ${KEY:0:12}...) and the assembler — skipping load"
+    # Refresh the output mtime so mise's own sources/outputs freshness check
+    # doesn't re-invoke this task on the next run over an unrelated mtime bump
+    # that didn't change the cache key.
+    touch "$STATE_FILE"
+    exit 0
 fi
 
-echo "==> Loading into podman..."
-./mise/tasks/bst ${CONTAINER:-} ${PUSH:-} ${PULL:-} artifact checkout --tar - oci/krytis/image.bst | podman load
-
-printf '%s %s\n' "$KEY" "$(podman image inspect "$TARGET_TAG" --format '{{.Id}}')" > "$STATE_FILE"
-
+echo "==> Assembling and loading into podman..."
+# image.bst's artifact is the root filesystem plus a metadata manifest, not an
+# OCI layout: scripts/oci-assemble.py re-applies the setuid bits, modes and
+# capabilities the CAS cannot store and writes a deterministic OCI layout, and
+# oci-load.sh pulls it and moves the tag only once all of that succeeded.
+# oci-load.sh runs the checkout itself, so a failed checkout stops it before
+# the tag moves.
+./scripts/oci-load.sh load "$TARGET_TAG" "$STATE_FILE" "$KEY" -- \
+    ./mise/tasks/bst ${CONTAINER:-} ${PUSH:-} ${PULL:-} artifact checkout --tar - oci/krytis/image.bst
 echo "==> Done: ${TARGET_TAG}"
