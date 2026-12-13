@@ -99,6 +99,13 @@ condition, so that job was architecturally stuck paying Blacksmith overage no ma
 how much manually-dispatched work got routed to the local container runner by hand.
 See #794 for the original cost/sizing rationale and #1145 for the move.
 
+Besides weekday and manual runs, pushes to `main` that touch a core junction,
+its patches, overrides, project configuration or BuildStream dependencies trigger
+`cache-warm.yml` (#2059). Keep the path filter narrow. Even a version stamp
+change alone can occupy the shared VPS for about 15 minutes. All three triggers
+share the same concurrency group, so an active warm finishes while only the
+latest pending run waits. PR builds can still start before the cache is warm (#2060).
+
 ### Host-native, not a container — the local runner's design doesn't apply here
 
 `Containerfile.runner`'s privileged-Podman-container design exists
