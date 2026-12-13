@@ -33,6 +33,9 @@ as UNAUTHENTICATED, fails at once. mise/tasks/bst runs it before every --pull/--
 build (#1113), because BuildStream only *warns* when it cannot reach a remote and then
 builds everything from source, the toolchain included.
 """
+from collections import deque
+from concurrent.futures import ThreadPoolExecutor
+
 import os
 import string
 import sys
@@ -50,6 +53,7 @@ from buildstream._protos.google.rpc import code_pb2
 URN = "urn:fdc:buildstream.build:2020:artifact:{}"  # _artifactcache.REMOTE_ASSET_ARTIFACT_URN_TEMPLATE
 CHUNK = 10000  # digests per FindMissingBlobs
 DIR_BATCH = 500  # Directory protos per BatchReadBlobs; each is small
+WORKERS = 4
 TIMEOUT = 120
 PROBE_TIMEOUT = 20
 PROBE_ATTEMPTS = 4
@@ -165,15 +169,18 @@ def probe_once(index, storage, cert, token):
     # its own reconnect backoff, which would outlast a short retry loop.
     fetch = remote_asset_pb2_grpc.FetchStub(channel(index, cert, token))
     cas = re_grpc.ContentAddressableStorageStub(channel(storage, cert, token))
+    # Start storage first, but observe index first as in the serial probe.
+    pending = cas.FindMissingBlobs.future(re_pb2.FindMissingBlobsRequest(), timeout=PROBE_TIMEOUT)
     try:
         fetch.FetchBlob(remote_asset_pb2.FetchBlobRequest(
             uris=[URN.format("krytis/bow-probe/0")]), timeout=PROBE_TIMEOUT)
     except grpc.RpcError as e:
         if e.code() != grpc.StatusCode.NOT_FOUND:  # a healthy "no such artifact"
+            pending.cancel()
             e.endpoint = index
             raise
     try:
-        cas.FindMissingBlobs(re_pb2.FindMissingBlobsRequest(), timeout=PROBE_TIMEOUT)
+        pending.result()
     except grpc.RpcError as e:
         e.endpoint = storage
         raise
@@ -211,23 +218,42 @@ def main():
         rc, detail = probe(index, storage, cert, token)
         print(detail, file=sys.stderr if rc else sys.stdout, flush=True)
         return rc
-    fetch = remote_asset_pb2_grpc.FetchStub(channel(index, cert, token))
-    cas = re_grpc.ContentAddressableStorageStub(channel(storage, cert, token))
+    # Exit the channels before joining the pool. Closing cancels later RPCs
+    # on an ordered failure instead of waiting for their individual deadlines.
+    with (
+        ThreadPoolExecutor(max_workers=WORKERS) as pool,
+        channel(index, cert, token) as index_channel,
+        channel(storage, cert, token) as storage_channel,
+    ):
+        fetch = remote_asset_pb2_grpc.FetchStub(index_channel)
+        cas = re_grpc.ContentAddressableStorageStub(storage_channel)
+        return verify(pool, fetch, cas, sys.stdin)
 
+
+def verify(pool, fetch, cas, lines):
+    """Keep at most WORKERS checks outstanding, consuming results in input order."""
+    rows = (line.rstrip("\n").split("\t") for line in lines if line.strip())
+    pending = deque()
     worst = 0
-    for line in sys.stdin:
-        if not line.strip():
-            continue
-        element, cache_key = line.rstrip("\n").split("\t")
+    while True:
+        while len(pending) < WORKERS:
+            row = next(rows, None)
+            if row is None:
+                break
+            element, cache_key = row
+            future = pool.submit(check, fetch, cas, artifact_name(element, cache_key))
+            pending.append((element, future))
+        if not pending:
+            return worst
+        element, future = pending.popleft()
         try:
-            status, detail = check(fetch, cas, artifact_name(element, cache_key))
+            status, detail = future.result()
         except grpc.RpcError as e:
             print(f"error\t{element}\t{e.code().name}: {e.details()}", flush=True)
             return 2
         print(f"{status}\t{element}\t{detail}", flush=True)
         if status != "ok":
             worst = max(worst, 1 if status == "missing" else 2)
-    return worst
 
 
 if __name__ == "__main__":

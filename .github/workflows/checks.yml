@@ -115,6 +115,8 @@ jobs:
         # scripts/tracking-{cooldown,merge,pr}.sh and commit-tracking-update.sh
         # against local git repos and a stubbed gh (#1904). No network.
         run: mise run tracking-scripts-test
+      - name: Bow verification and probe tests
+        run: mise run bow-artifact-test
       - name: Sealed-image freshness and pinning tests
         # scripts/ensure-sealed-image.sh's seal-inputs label rule and seal-uki's
         # pinning to image IDs, against busybox fixtures (pulled by digest) in a

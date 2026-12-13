@@ -185,8 +185,12 @@ How to spot it:
   fails, listing them, on any that cannot be pulled. It does **not** use `bst artifact
   show`: that only asks the index, and bow's index outlived evicted llvm and rust data
   on 2026-10-03 (#1094). It fails differently when bow can't be queried at all (token,
-  network), because that is not evidence the toolchain is missing. All 67 against bow
-  took about 2m20s from an empty local cache. `publish.yml` runs it as its first
+  network), because that is not evidence the toolchain is missing. Four workers share the two
+  channels (#2095). Consume results in input order and stop reporting at the first
+  RPC failure. Close both channels before joining the pool to cancel outstanding
+  reads on failure. Repair depends on exit 1 and
+  the exact detail `not in index`. A stale index with missing storage must stay
+  distinct. Run `mise run bow-artifact-test` to exercise this offline. `publish.yml` runs it as its first
   build-related step (#1077). The plan the build prints only reflects the local cache:
   `waiting`/`fetch needed` toolchain lines are a reason to run the check, not proof.
   **A passing check does not carry over to the next command.** It shows the missing
@@ -1186,8 +1190,11 @@ someone saw `bootstrap/build/gcc-stage2.bst` compiling. So with either flag, the
 first runs `scripts/bow-artifact-check.py --probe` with the resolved token:
 
 - one Remote Asset `FetchBlob` on the index (`NOT_FOUND` is a healthy answer) and one
-  empty `FindMissingBlobs` on storage, about a second when bow is up;
-- `UNAVAILABLE`/`DEADLINE_EXCEEDED` retried 4 times, 15 s apart; any other error, such as
+  empty `FindMissingBlobs` on storage run concurrently with 20 s deadlines (#2101).
+  Both must pass. Check the index result first so a double failure keeps the same
+  endpoint and retry decision. Each attempt creates fresh channels to avoid
+  inheriting reconnect backoff;
+- `UNAVAILABLE`/`DEADLINE_EXCEEDED` get up to 4 attempts, 15 s apart; any other error, such as
   `UNAUTHENTICATED` for a bad token, fails at once;
 - the probe runs where bst will run: `uv run` natively, the bst2 image under
   `--container`.
