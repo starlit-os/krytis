@@ -505,6 +505,8 @@ The consequence for tagging is unchanged, and it is the point of this section: s
 - the resolved `SEAL_EPOCH` and the `--timestamp` value
 - the sha256 of `files/boot-keys/{PK,KEK,db}.crt` (the certificates stand for the keys; private keys are never hashed), `Containerfile`, `Containerfile.seal-uki`, `mise/tasks/seal-uki`, `files/secure-boot/owner-guid`, `files/secure-boot/efi-time-floor` and every file in `files/microsoft-uefi-certs/`
 
+`seal-uki` also passes the label value to both builds as `--build-arg SEAL_INPUTS`, and the signing `RUN`s reference it: the keys and certs come in through `--mount=type=secret`, which buildah's layer cache key ignores, so without the arg a rotation with no new commit would reuse the cached signing layer with the old signatures under a label that claims the new certificates.
+
 The script computes the same value now, with the same function, and re-seals when the label is missing (a seal from before #1582) or differs. So rotating a certificate, a new commit (a new `SEAL_EPOCH`), a new floor or an edited `Containerfile.seal-uki` re-seal too, which the old rule missed. A missing certificate is listed as missing, so a check run before `pull-keys` re-seals rather than failing. `seal-uki` refuses `SEAL_EPOCH` from the environment in CI, so the script resolves the epoch in a subshell and never passes it on. `chunkify` keeps the label (chunkah copies the source config, and `mise/tasks/chunkify` removes only the `ostree.commit` and `ostree.final-diffid` labels), so `publish.yml`'s seal → chunkify → `push --sealed` doesn't seal again. `mise run ensure-sealed-image-test` covers each case.
 
 **Why not `Created`.** Until #1582 the script compared `.Created` of `:sealed` and `:latest`, because `--squash-all` drops `.Parent` and `.History`, so a squashed image has no queryable link back to its `krytis-input`. But `--timestamp` sets `Created` to the seal timestamp (2026-11-11 for today's input, 2011 if it were BuildStream's epoch), so every sealed image would have looked older than `:latest` and been sealed again, and in `publish.yml` the push would have shipped a fresh single-layer seal instead of the chunked, verified one. The old rule also missed every input but the image itself: rotating `files/boot-keys/` didn't re-seal. And it parsed `Created` through `date`, which broke CI once (`docs/skills/mise.md` § `/usr/bin/date` here is uutils, not GNU).
@@ -1401,8 +1403,14 @@ result is from the #535 ThinkPad (`21HES06C1G`, UEFI N3QET52W 1.52) on 2026-10-1
     tip. Locally, `mise run push --sealed` refuses unless `GITHUB_ACTIONS=true` (a
     `publish.yml` run, which the gate has already checked) or all of these hold: `git fetch
     origin main` succeeds, `HEAD` equals `origin/main`, the tracked tree is clean
-    (`git diff --quiet HEAD`) and `SEAL_EPOCH` is unset. The check runs before anything is
-    sealed or pushed, and the error names #1582. `build-iso --sealed` pushes nothing and
+    (`git diff --quiet HEAD`), `git ls-files --others --exclude-standard -- files
+    Containerfile Containerfile.seal-uki mise scripts` is empty (an untracked cert in
+    `files/microsoft-uefi-certs/` would end up in `db.auth`; gitignored `files/boot-keys`
+    is skipped) and `SEAL_EPOCH` is unset. The check runs before anything is sealed or
+    pushed, and the error names #1582. It fetches again right before each sealed tag and
+    push and refuses if `origin/main` moved, so a slow local seal cannot move `:sealed`
+    backwards past a newer CI publish. A window of a few seconds remains; CI is the normal
+    publish path. `build-iso --sealed` pushes nothing and
     has no such guard. The `repro_test` dispatch uses its own concurrency group
     (`krytis-publish-repro`) because it publishes nothing.
   - `efi-time-floor` covers the transition. Images published before #1582 were signed

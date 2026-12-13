@@ -40,6 +40,7 @@ RUN bootc container lint
 FROM base AS sealed
 ARG SEAL_SECURE_BOOT=false
 ARG SEAL_EPOCH=
+ARG SEAL_INPUTS=
 
 # Public Microsoft UEFI CA certs (files/microsoft-uefi-certs/, committed) —
 # bundled into db.auth below so third-party EFI binaries keep working.
@@ -118,6 +119,7 @@ RUN --mount=type=secret,id=db_key --mount=type=secret,id=db_crt \
     --mount=type=bind,source=files/secure-boot/owner-guid,target=/run/owner-guid \
     if [ "$SEAL_SECURE_BOOT" = "true" ]; then \
         set -ex && \
+        : "$SEAL_INPUTS" && \
         printf '%s' "$SEAL_EPOCH" | grep -Eq '^[1-9][0-9]*$' || \
             { echo "FATAL: SEAL_EPOCH='$SEAL_EPOCH' is not a positive epoch; run mise run seal-uki (#1582)" >&2; exit 1; } && \
         [ "$(openssl pkey -in /run/secrets/db_key -pubout)" = "$(openssl x509 -in /run/secrets/db_crt -pubkey -noout)" ] || \

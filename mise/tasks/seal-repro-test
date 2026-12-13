@@ -16,7 +16,9 @@ set -euo pipefail
 # TAGS: seal-uki always writes localhost/krytis:sealed-base and :sealed. This task
 # records the image ID each tag pointed at before the first seal and, on EXIT (pass,
 # fail or interrupt), puts each tag back on that ID, or removes it if there was none.
-# The lock is held for the whole run, so nothing else uses those tags meanwhile. The
+# It does so only for a tag that still points at the image this test's last run
+# produced; a tag someone else's seal moved meanwhile is left alone, with a note.
+# The lock is held for the whole run, so that should not happen. The
 # two runs' images stay in storage, untagged, until `podman image prune`.
 #
 # Exit 0 when identical, 1 otherwise. On a mismatch the work directory is kept and
@@ -50,11 +52,27 @@ done
 WORK="$(mktemp -d -p /var/tmp krytis-seal-repro-XXXXXX)"
 DIGEST_TMP=""
 CID=""
+LAST_SEALED=""
+LAST_BASE=""
 RESULT=fail
 
 restore_tags() {
-    local t
+    local t now mine
     for t in "${TAGS[@]}"; do
+        now=$(podman image inspect --format '{{.Id}}' "$t" 2>/dev/null || true)
+        if [ "$t" = localhost/krytis:sealed ]; then
+            mine=${LAST_SEALED}
+        else
+            mine=${LAST_BASE}
+        fi
+        if [ -z "${mine}" ]; then
+            echo "==> note: no seal finished, so $t is left as it is (now ${now:-gone})" >&2
+            continue
+        fi
+        if [ "${now}" != "${mine}" ]; then
+            echo "==> note: $t is ${now:-gone}, not this test's image ${mine}; another seal retagged it, so it was left alone" >&2
+            continue
+        fi
         if [ -n "${ORIG_ID[$t]}" ]; then
             podman tag "${ORIG_ID[$t]}" "$t" >/dev/null 2>&1 || echo "==> WARNING: could not restore $t -> ${ORIG_ID[$t]}" >&2
         else
@@ -139,6 +157,8 @@ for run in a b; do
         echo "==> ERROR: input image moved during the test: ${INPUT_TAG} was ${INPUT_ID} before run a, ${now_input:-missing} after run ${run}" >&2
         exit 1
     fi
+    LAST_SEALED=${sealed_id}
+    LAST_BASE=${base_id}
     ID_SEALED[$run]=${sealed_id}
     ID_BASE[$run]=${base_id}
     extract "${run}" "${sealed_id}" "${base_id}"

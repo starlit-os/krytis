@@ -92,6 +92,9 @@ SEAL_TIMESTAMP=$(seal_timestamp "${SOURCE_ID}")
 # chunkify carries it over.
 SEAL_INPUTS=$(seal_inputs "${SOURCE_ID}" "${SEAL_EPOCH}" "${SEAL_TIMESTAMP}")
 SEAL_LABEL="org.starlit-os.krytis.seal-inputs=${SEAL_INPUTS}"
+# The signing RUNs read keys and certs through --mount=type=secret, which
+# buildah's cache key ignores. Passing the label as a build arg that the RUNs
+# reference makes the cache key change when a cert (or any input) does.
 echo "==> Sealing ${SOURCE_ID:0:12} (SEAL_EPOCH ${SEAL_EPOCH}, timestamp ${SEAL_TIMESTAMP}, seal-inputs ${SEAL_INPUTS:0:12})"
 
 echo "==> [1/3] Building + squashing sealed rootfs -> localhost/krytis:sealed-base..."
@@ -103,6 +106,7 @@ podman build --squash-all --target sealed -t localhost/krytis:sealed-base \
     --build-arg BASE_IMAGE="${SOURCE_ID}" \
     --build-arg SEAL_SECURE_BOOT=true \
     --build-arg SEAL_EPOCH="${SEAL_EPOCH}" \
+    --build-arg SEAL_INPUTS="${SEAL_LABEL}" \
     --secret id=db_key,src=files/boot-keys/db.key \
     --secret id=db_crt,src=files/boot-keys/db.crt \
     --secret id=kek_key,src=files/boot-keys/KEK.key \
@@ -159,6 +163,7 @@ podman build --squash-all -t localhost/krytis:sealed \
     --label "${SEAL_LABEL}" \
     --build-arg SEALED_BASE="${BASE_ID}" \
     --build-arg SEAL_SECURE_BOOT=true \
+    --build-arg SEAL_INPUTS="${SEAL_LABEL}" \
     --secret id=db_key,src=files/boot-keys/db.key \
     --secret id=db_crt,src=files/boot-keys/db.crt \
     -v "${UKI_TMP}:/var/tmp" \

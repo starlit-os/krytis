@@ -31,20 +31,49 @@ if [[ "$SEALED" -eq 1 ]]; then
   # time must never go backwards. publish.yml's gate job enforces tip-of-main
   # in CI; a local push has to prove the same before anything is sealed or
   # pushed (docs/skills/secure-boot.md § dbx-update ordering).
+  #
+  # Only a window of a few seconds remains between the last re-check and the
+  # registry accepting the push, so this narrows the race with a newer publish
+  # rather than closing it. CI is the normal publish path; a local sealed push
+  # is the exception.
+  GUARD_PATHS=(files Containerfile Containerfile.seal-uki mise scripts)
+  # Prints why HEAD is not the published tip, or nothing when it is. Shared by
+  # the guard below and the re-check before each sealed registry step.
+  sealed_tip_why() {
+    if ! git fetch -q origin main; then
+      echo "git fetch origin main failed"
+    elif [[ "$(git rev-parse HEAD)" != "$(git rev-parse refs/remotes/origin/main)" ]]; then
+      echo "HEAD is not origin/main"
+    fi
+  }
+  sealed_refuse() {
+    echo "==> ERROR: refusing to push a sealed image (#1582): $1; a sealed .auth time from anything but a clean tip of origin/main can be replayed over a newer enrollment. Publish through publish.yml, or run from a clean checkout of origin/main with SEAL_EPOCH unset." >&2
+    exit 1
+  }
+  # Re-run right before each sealed tag or push, so a seal that took minutes
+  # cannot move :sealed backwards past a newer CI publish. No-op in CI.
+  sealed_recheck() {
+    [[ "${GITHUB_ACTIONS:-}" == "true" ]] && return 0
+    local why
+    why=$(sealed_tip_why)
+    if [[ -n "$why" ]]; then
+      sealed_refuse "${why} (re-checked before pushing; a newer commit was published while this seal ran)"
+    fi
+  }
   if [[ "${GITHUB_ACTIONS:-}" != "true" ]]; then
     GUARD_WHY=""
+    UNTRACKED=""
     if [[ -n "${SEAL_EPOCH+set}" ]]; then
       GUARD_WHY="SEAL_EPOCH is set"
-    elif ! git fetch -q origin main; then
-      GUARD_WHY="git fetch origin main failed"
-    elif [[ "$(git rev-parse HEAD)" != "$(git rev-parse refs/remotes/origin/main)" ]]; then
-      GUARD_WHY="HEAD is not origin/main"
     elif ! git diff --quiet HEAD; then
       GUARD_WHY="the tracked tree has uncommitted changes"
+    elif UNTRACKED=$(git ls-files --others --exclude-standard -- "${GUARD_PATHS[@]}") && [[ -n "$UNTRACKED" ]]; then
+      GUARD_WHY="untracked files that the seal would read: $(echo "$UNTRACKED" | tr '\n' ' ')"
+    else
+      GUARD_WHY=$(sealed_tip_why)
     fi
     if [[ -n "$GUARD_WHY" ]]; then
-      echo "==> ERROR: refusing to push a sealed image (#1582): ${GUARD_WHY}; a sealed .auth time from anything but a clean tip of origin/main can be replayed over a newer enrollment. Publish through publish.yml, or run from a clean checkout of origin/main with SEAL_EPOCH unset." >&2
-      exit 1
+      sealed_refuse "$GUARD_WHY"
     fi
   fi
 
@@ -141,9 +170,11 @@ echo "$TOKEN" | podman login ghcr.io --username "$GH_USER" --password-stdin
 # --version-only and moves the floating tag with `mise run promote` only once
 # the image signature verifies, so :latest/:sealed never name an unsigned
 # image (#1458).
+[[ "$SEALED" -eq 1 ]] && sealed_recheck
 echo "==> Tagging ${SOURCE_TAG} → ${DEST_VERSION_TAG}..."
 podman tag "$SOURCE_TAG" "$DEST_VERSION_TAG"
 
+[[ "$SEALED" -eq 1 ]] && sealed_recheck
 echo "==> Pushing ${DEST_VERSION_TAG}..."
 DIGEST_FILE=$(mktemp)
 podman push --digestfile "$DIGEST_FILE" "$DEST_VERSION_TAG"
@@ -151,6 +182,7 @@ podman push --digestfile "$DIGEST_FILE" "$DEST_VERSION_TAG"
 if [[ "$VERSION_ONLY" -eq 1 ]]; then
   echo "==> Done: pushed ${DEST_VERSION_TAG} (--version-only: ${DEST_LATEST_TAG} left for mise run promote)"
 else
+  [[ "$SEALED" -eq 1 ]] && sealed_recheck
   podman tag "$SOURCE_TAG" "$DEST_LATEST_TAG"
   echo "==> Pushing ${DEST_LATEST_TAG}..."
   podman push "$DEST_LATEST_TAG"
