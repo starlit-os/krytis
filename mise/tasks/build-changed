@@ -85,19 +85,28 @@ GBM = "elements/gnome-build-meta.bst"
 OO7_TARGETS = ["gnome-build-meta.bst:core-deps/oo7-" + part + ".bst" for part in ("daemon", "portal")]
 
 
-def oo7_sources(junction: str) -> str:
-    """Compare the shared source list, including vendored Cargo dependencies."""
+def oo7_sources(junction: str) -> tuple[str, ...]:
+    """Read the recipes and shared source list at an immutable GNOME ref."""
     match = re.search(r"^ +ref: (?:[^\s]+-g)?([0-9a-f]{40}) *$", junction, re.MULTILINE)
     if not match:
         sys.exit("Cannot identify the pinned GNOME junction for the oo7 portal check")
-    url = f"https://gitlab.gnome.org/GNOME/gnome-build-meta/-/raw/{match[1]}/elements/core-deps/oo7.inc"
-    data = subprocess.run(
-        ["curl", "--fail", "--silent", "--show-error", "--retry", "2", "--max-time", "25", url],
-        check=True, stdout=subprocess.PIPE, text=True,
-    ).stdout
-    if "github:linux-credentials/oo7.git" not in data:
-        sys.exit(f"Expected oo7 sources at {url}")
-    return data
+    root = f"https://gitlab.gnome.org/GNOME/gnome-build-meta/-/raw/{match[1]}/elements/core-deps"
+    inputs = []
+    for name in ("oo7.inc", "oo7-daemon.bst", "oo7-portal.bst"):
+        url = f"{root}/{name}"
+        data = subprocess.run(
+            ["curl", "--fail", "--silent", "--show-error", "--retry", "2", "--max-time", "10", url],
+            check=True, stdout=subprocess.PIPE, text=True,
+        ).stdout
+        expected = "github:linux-credentials/oo7.git" if name == "oo7.inc" else "core-deps/oo7.inc"
+        if expected not in data:
+            sys.exit(f"Expected oo7 inputs at {url}")
+        inputs.append(data)
+        # A patch can change in place without moving its path. Conservatively
+        # test every GNOME bump if these recipes start using local files.
+        if re.search(r"kind:\s*(patch|local)\b", data):
+            inputs.append(match[1])
+    return tuple(inputs)
 
 
 def needs_portal_test(paths: set[str], merge_base: str) -> bool:

@@ -814,8 +814,10 @@ files:
 | anything else | not a BuildStream input, ignored |
 
 **oo7 portal gate (#2092).** For a GNOME junction change, compare the pinned
-`core-deps/oo7.inc` files on GNOME GitLab. An unreadable source list
-fails planning. A changed list builds the daemon and portal even on a graph-wide
+`core-deps/oo7.inc`, daemon and portal recipes on GNOME GitLab. Unreadable
+inputs fail planning. A recipe using local files or patches triggers the test on
+each GNOME bump because their contents can change at the same path.
+A changed input builds the daemon and portal even on a graph-wide
 diff. Changes to the portal test, checkout script or login drop-in exercise the
 same gate. The VPS packages just the three executables for the hosted Ubuntu
 job, which runs `mise run oo7-portal-test` on a private D-Bus session.

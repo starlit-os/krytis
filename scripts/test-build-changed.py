@@ -3,6 +3,7 @@
 import os
 import runpy
 import unittest
+from types import SimpleNamespace
 from unittest.mock import patch
 
 task = runpy.run_path("mise/tasks/build-changed")
@@ -35,6 +36,20 @@ class PortalPlan(unittest.TestCase):
     def test_unrelated_changes_never_fetch_or_build_oo7(self):
         self.assertEqual(self.targets(["docs/SKILL.md"]), ([], False))
         self.assertEqual(self.targets(["elements/stacks/desktop.bst"]), (["stacks/desktop.bst"], False))
+
+    def test_recipe_only_change_and_in_place_patch(self):
+        def read(rev, portal):
+            with patch("subprocess.run") as fetch:
+                fetch.side_effect = [
+                    SimpleNamespace(stdout=text)
+                    for text in ("github:linux-credentials/oo7.git", "core-deps/oo7.inc",
+                                 "core-deps/oo7.inc\n" + portal)
+                ]
+                return task["oo7_sources"]("  ref: 51.2-1-g" + rev * 40)
+
+        self.assertEqual(read("a", ""), read("b", ""))
+        self.assertNotEqual(read("a", ""), read("b", "config: {}"))
+        self.assertNotEqual(read("a", "- kind: patch"), read("b", "- kind: patch"))
 
     def test_invalid_source_response_blocks_planning(self):
         with patch("subprocess.run") as fetch:
