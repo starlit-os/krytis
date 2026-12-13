@@ -39,6 +39,7 @@ import os
 import re
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 GRAPH_WIDE_FILES = {"project.conf"}
@@ -227,6 +228,20 @@ def main() -> int:
         return 0
 
     env = dict(os.environ)
+    if max_builds := os.environ.get("usage_max_builds"):
+        print("==> Checking the build cache for the changed targets")
+        with tempfile.TemporaryDirectory() as tmp:
+            marker = Path(tmp) / "local"
+            check = subprocess.run(
+                [sys.executable, "scripts/bow-cache-check.py", "--local-marker", str(marker), *build, max_builds],
+                env=env,
+            )
+            if check.returncode != 0:
+                return check.returncode
+            if marker.is_file() and not container:
+                notice("All targets and runtime dependencies cached locally.")
+                return 0
+
     print("==> Checking the toolchain is cached before building")
     check = subprocess.run(["./mise/tasks/toolchain-cache-check"], env={**env, "usage_pull": "true"})
     if check.returncode != 0:
@@ -239,14 +254,6 @@ def main() -> int:
 
     builders, max_jobs = concurrency()
     env["BST_FLAGS"] = f"{env.get('BST_FLAGS', '')} --builders {builders} --max-jobs {max_jobs}".strip()
-    if max_builds := os.environ.get("usage_max_builds"):
-        print("==> Checking the build cache for the changed targets")
-        check = subprocess.run(
-            [sys.executable, "scripts/bow-cache-check.py", *build, max_builds],
-            env=env,
-        )
-        if check.returncode != 0:
-            return check.returncode
 
     cmd = ["./mise/tasks/bst", "--pull", *(["--container"] if container else [])]
     cmd += ["build", "--retry-failed", *build]

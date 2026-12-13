@@ -824,11 +824,30 @@ job, which runs `mise run oo7-portal-test` on a private D-Bus session.
 A failure fails the workflow and therefore `CI passed`. Fork PRs skip this
 workflow, so obtain local test evidence before merging an oo7 change from a fork.
 
-Before building, the task runs `toolchain-cache-check --pull`. The CI invocation then
-checks the combined BuildStream build plan for the changed targets. It counts shared
-dependencies once and accepts artifacts already in the VPS's local CAS or available
-from configured remotes. A plan with more than 25 compilations fails with an
-annotation directing operators to dispatch `cache-warm.yml` for the base revision.
+**Wait on the hosted runner (#2060).** For main PRs with targets, the plan job
+uses first-parent history from the merge commit's base to identify the last change
+matching the push paths in `cache-warm.yml`. A successful main warm at that commit
+or a later first-parent commit with the same inputs releases the build. A schedule
+or manual dispatch can replace a cancelled push. Sharing the warm concurrency
+group would let a pending PR displace the warm itself.
+Refresh `origin/main` before accepting a warm on every poll, including the first.
+A new input change can land between checkout and the first successful lookup.
+
+`scripts/wait-cache-warm.py` allows two minutes for a missing or replacement run
+to appear and waits up to 285 minutes for active runs, leaving time for the VPS
+build within the six-hour rollup. Failures fail planning so the rollup stays red.
+Warm main and re-run the workflow after a failure or timeout. If main changed
+those inputs again, update the PR against main. A superseded head cannot queue
+after the wait. Keep the push filters and the script's Git pathspecs in sync.
+
+**Local hits (#2064).** With `--max-builds`, check the combined plan first.
+Only a zero-compilation plan with every target and runtime dependency reported
+as `cached` lets the native task skip both the toolchain check and build.
+`available` only proves an index hit (#1094). Keep `toolchain-cache-check --pull`
+and the real build for pulls, including oo7 inputs needed by artifact checkout.
+The container path always builds because the probe uses native BST.
+The plan counts shared dependencies once. More than 25 compilations fails CI
+with an annotation directing operators to dispatch `cache-warm.yml`.
 The 26.08.6 junction bump left the toolchain warm but two PR jobs planned 65 and
 166 compilations. The PR ceiling catches those plans before they can occupy the
 runner for the full 45-minute timeout. The timeout still bounds slow individual builds

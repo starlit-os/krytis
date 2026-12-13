@@ -26,6 +26,7 @@ import re
 import subprocess
 import sys
 from collections import Counter
+from pathlib import Path
 
 BST = ["./mise/tasks/bst", "--pull"]
 ANSI = re.compile(r"\x1b\[[0-9;]*m")
@@ -109,6 +110,7 @@ def project(element: str) -> str:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n", 1)[0])
+    parser.add_argument("--local-marker", type=Path, help="Create this file for an entirely local run closure")
     parser.add_argument("targets", nargs="+")
     parser.add_argument("max_builds", type=int)
     args = parser.parse_args()
@@ -139,6 +141,10 @@ def main() -> int:
             file=sys.stderr,
         )
         return 1
+    # plan() verified every target and runtime dependency has a state.
+    # An empty compile plan alone can still need pulls from stale indexes.
+    if args.local_marker and not to_build and states and set(states.values()) == {"cached"}:
+        args.local_marker.touch(exist_ok=False)
     return 0
 
 
