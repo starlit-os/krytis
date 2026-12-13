@@ -88,6 +88,20 @@ right about the pattern but the use is deliberate, and `TestCode` covers test-on
 fixtures. Ignoring writes to Codacy's shared dashboard, so an agent asks before doing
 it.
 
+**An issue that exists only on an open PR needs the PR command.** `codacy issue <id>`
+looks the ID up on the default branch's latest commit, so a finding new in the PR fails
+with `Result data not found for id … (HTTP 404)`. Ignore it on the PR instead, with the
+same `resultDataId` (#2080, 2026-12-13):
+
+```bash
+codacy pull-request gh starlit-os krytis <pr> -I <resultDataId> -R <reason> -m "<why>"
+codacy pull-request gh starlit-os krytis <pr> --reanalyze-and-wait
+```
+
+The IDs come from the PR's issue list
+(`/api/v3/analysis/organizations/gh/starlit-os/repositories/krytis/pull-requests/<pr>/issues`,
+field `commitIssue.resultDataId`).
+
 **The verdicts live in Codacy, not in the repo.** `--ignored` reads them back, with
 the comment. When an ignored line is rewritten, Codacy may raise it again as a new
 issue, so re-check the table below before ignoring it a second time.
