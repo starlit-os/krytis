@@ -155,8 +155,11 @@ except OSError as exc:
     exit 1
 fi
 
-echo "==> [2/3] Building UKI against sealed-base ${BASE_ID:0:12} -> localhost/krytis:sealed..."
-podman build --squash-all -t localhost/krytis:sealed \
+# Not tagged here: :sealed is what ensure-sealed-image.sh trusts as fresh, so it
+# moves only after the checks below pass. Phase 1's :sealed-base keeps its early
+# tag: phase 2 builds from BASE_ID, and nothing else reads that tag for trust.
+echo "==> [2/3] Building UKI against sealed-base ${BASE_ID:0:12} (tagged :sealed once verified)..."
+podman build --squash-all \
     "${NO_CACHE[@]}" \
     --iidfile "${SEAL_TMP}/sealed.iid" \
     --timestamp "${SEAL_TIMESTAMP}" \
@@ -193,4 +196,5 @@ echo "==> /usr/lib/clock-epoch mtime matches its content (${CLOCK% *}, #1595)"
 echo "==> [3/3] Verifying baked composefs digest against the committed image (#528)..."
 ./mise/tasks/verify-composefs-digest --image "${SEALED_ID}"
 
+podman tag "${SEALED_ID}" localhost/krytis:sealed
 echo "==> Sealed image built and verified: localhost/krytis:sealed (${SEALED_ID:0:12})"

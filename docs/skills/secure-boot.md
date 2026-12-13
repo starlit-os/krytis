@@ -364,6 +364,8 @@ podman build --squash-all -t localhost/krytis:sealed \
 
 `mise/tasks/seal-uki` implements this as its `[1/3]`/`[2/3]` steps (`[3/3]` is the digest verification below). `localhost/krytis:sealed-base` is a legitimate, kept intermediate artifact (not cleaned up) — it's the stable reference the digest was computed against, and rebuilding it before phase 2 would risk a fresh, non-matching squash pass.
 
+**`:sealed` is tagged last.** Phase 2 builds with `--iidfile` and no `-t`; the clock-epoch assertion and `[3/3]` `verify-composefs-digest` run against the image ID, and only then does `seal-uki` run `podman tag "$SEALED_ID" localhost/krytis:sealed`. A failed check therefore leaves `:sealed` on the previous image. Tagging it first would leave an unverified image there with a fresh seal-inputs label, which `scripts/ensure-sealed-image.sh` would treat as fresh. `:sealed-base` is still tagged by phase 1: phase 2 is pinned to its ID, and nothing trusts the tag.
+
 **Both phases are pinned to image IDs (#1582).** `seal-uki` reads `SOURCE_ID` from `localhost/krytis-input:latest` before phase 1 and passes it as `BASE_IMAGE` (`Containerfile`'s first `FROM`), and passes phase 1's ID (from `--iidfile`) as `SEALED_BASE` to phase 2. A `load-image` or another seal that retags either tag mid-seal can't change what gets sealed. The `ARG` defaults keep `mise run lint` and a hand-run build as they were. `Containerfile.seal-uki`'s bind mount reads a `sealed-base` stage (`FROM ${SEALED_BASE} AS sealed-base`, no instructions) instead of `--mount=type=bind,from=${SEALED_BASE}`: buildah in podman 6.2.1 panics (nil pointer dereference in `getCreatedBy`) on an `ARG` inside `--mount=…,from=`, even with the default value. `mise run ensure-sealed-image-test` checks that both `FROM`s follow the argument; the digest check in `[3/3]` covers the mount.
 
 **`--timestamp` makes the digest independent of when the seal ran (#1582).** It rewrites every mtime in the squashed layer, inherited files included, and sets `Created`. The value is the epoch in the input image's `/usr/lib/clock-epoch` (`seal_timestamp` in `mise/lib/seal-inputs.sh`, 1794355200 today), not BuildStream's 1321009871. `Containerfile`'s base stage sets that file's mtime to its content, because systemd resets the clock at boot to the newest of its built-in epoch and that mtime (#1595). Rewriting every mtime to the same value keeps that mtime; 1321009871 would bring #1595 back on every sealed image. The value is fixed for a given input, so it no longer depends on when the seal ran. Inputs
@@ -491,7 +493,7 @@ a pulled `ghcr.io/starlit-os/krytis:sealed`).
 
 ## Sealed images push under `:sealed` tags, never `:latest`
 
-`mise run push --sealed` tags `localhost/krytis:sealed` as `${REGISTRY}:${VERSION}-sealed` and `${REGISTRY}:sealed` — distinct from the unsigned `${REGISTRY}:${VERSION}` / `${REGISTRY}:latest` tags the default (non-`--sealed`) push produces. With `--version-only`, which is how `publish.yml` runs it, only the version tag is pushed, and `mise run promote --sealed` moves `:sealed` once the cosign signature verifies (`docs/skills/signing.md` § Promotion gates on the image signature (#1458)).
+`mise run push --sealed` (CI only: `publish.yml` is the one publisher, #1582) tags `localhost/krytis:sealed` as `${REGISTRY}:${VERSION}-sealed` and `${REGISTRY}:sealed` — distinct from the unsigned `${REGISTRY}:${VERSION}` / `${REGISTRY}:latest` tags the default (non-`--sealed`) push produces. With `--version-only`, which is how `publish.yml` runs it, only the version tag is pushed, and `mise run promote --sealed` moves `:sealed` once the cosign signature verifies (`docs/skills/signing.md` § Promotion gates on the image signature (#1458)).
 
 A sealed/UKI image is installed differently from an unsigned one, but **not** via a flag the installer has to know about: bootc **auto-detects** the UKI in the image and switches to the composefs backend itself — *"Whenever the container image has a UKI, bootc automatically selects the composefs backend during installation"* — so the installer only ever supplies `--composefs-backend` and `--bootloader systemd`. There is **no `--boot=uki` flag**; earlier revisions of this section claimed one, copied from a Fedora doc reference that has since been debunked. Verified against the authoritative `bootc install to-filesystem` man page, whose complete flag set is `--source-imgref`, `--target-imgref`, `--bootloader {grub,grub-cc,systemd,none}`, `--composefs-backend`, `--allow-missing-verity`, `--uki-addon`, plus the disk/selinux/karg flags.
 
@@ -499,7 +501,7 @@ The consequence for tagging is unchanged, and it is the point of this section: s
 
 ## Sealed-image freshness is a label, not `Created`
 
-`mise run push --sealed` (which first refuses unless it runs in `publish.yml` or from a clean checkout at `origin/main`'s tip with `SEAL_EPOCH` unset, #1582; see § Microsoft's dbx has to be re-signed with our KEK, the `EFI_TIME` ordering bullet) and `mise run build-iso --sealed` call `scripts/ensure-sealed-image.sh`, which re-runs `seal-uki` unless `localhost/krytis:sealed` was sealed from the current inputs. Since #1582 it decides that with the `org.starlit-os.krytis.seal-inputs` label. `seal-uki` puts that label on `:sealed-base` and `:sealed`: the sha256 of a canonical list of everything that changes the seal's output, computed by `seal_inputs` in `mise/lib/seal-inputs.sh`:
+`mise run push --sealed` (which refuses unless it runs in `publish.yml`, #1582; see § Microsoft's dbx has to be re-signed with our KEK, the `EFI_TIME` ordering bullet) and `mise run build-iso --sealed` call `scripts/ensure-sealed-image.sh`, which re-runs `seal-uki` unless `localhost/krytis:sealed` was sealed from the current inputs. Since #1582 it decides that with the `org.starlit-os.krytis.seal-inputs` label. `seal-uki` puts that label on `:sealed-base` and `:sealed`: the sha256 of a canonical list of everything that changes the seal's output, computed by `seal_inputs` in `mise/lib/seal-inputs.sh`:
 
 - the image ID of `localhost/krytis-input:latest` (what phase 1 builds `FROM`; `load-image` tags it)
 - the resolved `SEAL_EPOCH` and the `--timestamp` value
@@ -1400,19 +1402,15 @@ result is from the #535 ThinkPad (`21HES06C1G`, UEFI N3QET52W 1.52) on 2026-10-1
   - Only the tip of `main` publishes, and the `krytis-publish` concurrency group
     serializes runs. So published times don't go backwards either. Two guards make that
     true. In CI the gate job from #2053 (`docs/skills/signing.md`) refuses anything but the
-    tip. Locally, `mise run push --sealed` refuses unless `GITHUB_ACTIONS=true` (a
-    `publish.yml` run, which the gate has already checked) or all of these hold: `git fetch
-    origin main` succeeds, `HEAD` equals `origin/main`, the tracked tree is clean
-    (`git diff --quiet HEAD`), `git ls-files --others --exclude-standard -- files
-    Containerfile Containerfile.seal-uki mise scripts` is empty (an untracked cert in
-    `files/microsoft-uefi-certs/` would end up in `db.auth`; the gitignored boot-keys directory
-    is skipped) and `SEAL_EPOCH` is unset. The check runs before anything is sealed or
-    pushed, and the error names #1582. It fetches again right before each sealed tag and
-    push and refuses if `origin/main` moved, so a slow local seal cannot move `:sealed`
-    backwards past a newer CI publish. A window of a few seconds remains; CI is the normal
-    publish path. `build-iso --sealed` pushes nothing and
-    has no such guard. The `repro_test` dispatch uses its own concurrency group
-    (`krytis-publish-repro`) because it publishes nothing.
+    tip. Locally, `mise run push --sealed` refuses outright unless `GITHUB_ACTIONS=true`,
+    before anything is sealed or pushed, and the error names #1582. Only `publish.yml`
+    publishes sealed images. An earlier local guard (a clean tree at `origin/main`'s tip,
+    re-checked before each push) could not close one race: a CI run passes its gate at
+    commit A and is still building when a local push publishes the newer commit B, and the
+    CI run then promotes A, moving `:sealed` and its `EFI_TIME` backwards. So the local path
+    is disabled instead of narrowed. Seal locally with `mise run seal-uki` for tests and
+    `build-iso --sealed`, which push nothing. The `repro_test` dispatch uses its own
+    concurrency group (`krytis-publish-repro`) because it publishes nothing.
   - `efi-time-floor` covers the transition. Images published before #1582 were signed
     with the wall clock of the seal, which is later than their commit time. The floor
     has to be at least as late as the newest such time, so that a commit-time-stamped image

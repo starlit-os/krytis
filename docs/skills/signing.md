@@ -90,9 +90,11 @@ the gate couldn't verify its own signatures under a branch identity.
 - The sealed `.auth` files' `EFI_TIME` comes from the commit time of `HEAD` (#1582). On
   `main`, `HEAD` is always a GitHub-created merge commit, whose time never goes backwards.
   Because only the current tip may publish and the `krytis-publish` concurrency group
-  serializes runs, published times don't go backwards. A local `mise run push --sealed` is held to the same
-  rule: it refuses unless `GITHUB_ACTIONS=true` or `HEAD` equals a freshly fetched
-  `origin/main`, the tracked tree is clean, no untracked file sits in the sealed inputs (`files`, `Containerfile*`, `mise`, `scripts`) and `SEAL_EPOCH` is unset (#1582). It fetches again right before each sealed tag and push, so a newer publish during a slow seal stops the push; a window of a few seconds remains, and CI is the normal publish path. That keeps an older KEK-signed
+  serializes runs, published times don't go backwards. Only `publish.yml` publishes sealed
+  images: a local `mise run push --sealed` refuses outright unless `GITHUB_ACTIONS=true` (#1582).
+  A local guard could not close the race where a CI run passes its gate at commit A, a local push
+  then publishes the newer commit B while that run is still building, and the run promotes A,
+  moving `:sealed` and its `EFI_TIME` backwards. That keeps an older KEK-signed
   `db.auth`/`dbx.auth` from being replayed over a newer enrollment. A branch's `HEAD`, or a
   re-run of an old commit, has no such guarantee.
 

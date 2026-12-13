@@ -2522,6 +2522,8 @@ set applies. Unrelated to any failure.
 
 ### Where sealed images are actually built — and a version guard that was wrong
 
+**Only this workflow publishes sealed images (#1582).** `mise run push --sealed` refuses outside CI (`GITHUB_ACTIONS=true`). The `krytis-publish` concurrency group serializes publish runs, and a local push would bypass it: it could publish a newer commit while a run that passed its tip gate at an older commit is still building, and that run would then promote `:sealed` backwards. See `docs/skills/signing.md` § Verifying a Signature (the sealed `EFI_TIME` bullet).
+
 **Every sealed image published before December 2026 was built on Blacksmith, with podman
 4.9.3 / buildah 1.33.7** (its image mirrors GitHub's `ubuntu-24.04`). In December 2026 the
 `publish` job moved to `blacksmith-4vcpu-ubuntu-2604`, so its engine is close to a
