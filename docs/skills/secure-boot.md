@@ -1405,7 +1405,7 @@ result is from the #535 ThinkPad (`21HES06C1G`, UEFI N3QET52W 1.52) on 2026-10-1
     origin main` succeeds, `HEAD` equals `origin/main`, the tracked tree is clean
     (`git diff --quiet HEAD`), `git ls-files --others --exclude-standard -- files
     Containerfile Containerfile.seal-uki mise scripts` is empty (an untracked cert in
-    `files/microsoft-uefi-certs/` would end up in `db.auth`; gitignored `files/boot-keys`
+    `files/microsoft-uefi-certs/` would end up in `db.auth`; the gitignored boot-keys directory
     is skipped) and `SEAL_EPOCH` is unset. The check runs before anything is sealed or
     pushed, and the error names #1582. It fetches again right before each sealed tag and
     push and refuses if `origin/main` moved, so a slow local seal cannot move `:sealed`
