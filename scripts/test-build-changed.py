@@ -2,7 +2,6 @@
 
 import os
 import runpy
-import subprocess
 import unittest
 from unittest.mock import patch
 
@@ -38,13 +37,13 @@ class PortalPlan(unittest.TestCase):
         self.assertEqual(self.targets(["elements/stacks/desktop.bst"]), (["stacks/desktop.bst"], False))
 
     def test_invalid_source_response_blocks_planning(self):
-        with patch.object(subprocess, "run") as fetch:
+        with patch("subprocess.run") as fetch:
             fetch.return_value.stdout = "<html>Access denied</html>"
             with self.assertRaises(SystemExit):
                 task["oo7_sources"]("  ref: 51.2-1-g" + "0" * 40)
 
     def test_runner_uses_plan_without_another_request(self):
-        with patch.dict(os.environ, {"OO7_PORTAL_PLANNED": "true"}), patch.object(subprocess, "run") as fetch:
+        with patch.dict(os.environ, {"OO7_PORTAL_PLANNED": "true"}), patch("subprocess.run") as fetch:
             self.assertTrue(task["needs_portal_test"]({gbm}, "base"))
             fetch.assert_not_called()
 
