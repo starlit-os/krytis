@@ -58,7 +58,7 @@ sources:
   - '*rc*'
   - '*alpha*'
   - '*beta*'
-  ref: v5.7.0-0-ge0a4374110154eda3c0d012f70a4e375f0f33a27
+  ref: v5.8.0-0-g102ad37c506cfa11607b041bb1f32e9c1cac1b36
 # launch_apps_as_systemd_services defaults to true (upstream: false). With
 # false, every app started from the launcher, dock or taskbar is a child of
 # noctalia and lives in its cgroup. config/noctalia-service.bst runs noctalia
