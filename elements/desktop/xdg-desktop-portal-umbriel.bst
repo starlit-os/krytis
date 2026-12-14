@@ -99,4 +99,4 @@ sources:
   - '*rc*'
   - '*alpha*'
   - '*beta*'
-  ref: v1.0.0-0-g605ae52badf5895c9c7d9fc577fb152f2aed5896
+  ref: v1.1.0-0-gdc36ea11c476aff7d25521b1f33c0f47949fcacf
