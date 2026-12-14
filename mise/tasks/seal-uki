@@ -80,7 +80,7 @@ fi
 # Every mtime in both squashed phases is rewritten to SEAL_TIMESTAMP, so the
 # composefs digest baked into the UKI doesn't depend on when the seal ran. It is
 # the epoch in the input's /usr/lib/clock-epoch, not BuildStream's 1321009871:
-# Containerfile's base stage sets that file's mtime to its content for #1595,
+# Containerfile's sealed stage sets that file's mtime to its content for #1595,
 # and a rewrite to any other value would undo it. It is fixed for a given input,
 # so the seal stays reproducible. Both phases take the same value: phase 2
 # computes the digest against sealed-base, so a different rewrite in phase 2

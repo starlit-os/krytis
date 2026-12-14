@@ -13,14 +13,14 @@
 #    mise/tasks/seal-uki that logs the call and tags a sealed fixture. The
 #    script runs ./mise/tasks/seal-uki relative to its working directory, so
 #    the stub needs no hook in the script.
-# 2. Pinning. Containerfile's base stage and Containerfile.seal-uki build FROM
+# 2. Pinning. Containerfile's sealed stage and Containerfile.seal-uki build FROM
 #    the image IDs seal-uki passes (BASE_IMAGE, SEALED_BASE), not from whatever
 #    the shared tags point at by then.
 #
 # Fixtures are busybox, pinned by digest: the guard in ensure-sealed-image.sh
 # and the Containerfiles' RUN steps need a shell. Each holds /usr/lib/clock-epoch
-# (read for the seal timestamp, and checked by Containerfile's base stage) and a
-# /usr/bin/bootc stub (the base stage runs `bootc container lint`). With
+# (read for the seal timestamp, and checked by Containerfile's sealed stage) and a
+# /usr/bin/bootc stub (the sealed stage runs `bootc container lint`). With
 # SEAL_SECURE_BOOT=false the sealing RUNs are no-ops.
 #
 # The tags used are the real shared ones (krytis-input:latest, krytis:sealed,
@@ -269,6 +269,14 @@ else
 fi
 
 echo "==> Pinning"
+# With --squash-all, Buildah commits the full image at each stage boundary
+# (#2098). The pinned build below also checks that the sole stage is sealed.
+if [ "$(grep -ic '^[[:space:]]*FROM[[:space:]]' "$SRC/Containerfile")" = 1 ]; then
+    ok "Containerfile has one stage"
+else
+    bad "Containerfile must keep lint and signing in one stage"
+fi
+
 # Both phases must build FROM the ID seal-uki passes, even when the shared tags
 # point at another image by then.
 fixture localhost/fixture:a A

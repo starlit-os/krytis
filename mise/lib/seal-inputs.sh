@@ -71,7 +71,7 @@ resolve_seal_epoch() {
 # Why this value and not BuildStream's 1321009871 (#1582): `--timestamp` rewrites
 # every mtime in the squashed layer, and systemd resets the clock to the newest of
 # its built-in epoch and /usr/lib/clock-epoch's mtime (#1595). The Containerfile's
-# base stage sets that mtime to the file's content, so rewriting every mtime to the
+# sealed stage sets that mtime to the file's content, so rewriting every mtime to the
 # same value keeps it, while 1321009871 would bring #1595 back on every sealed
 # image. The value is fixed for a given input image, so the seal stays reproducible.
 seal_timestamp() {
