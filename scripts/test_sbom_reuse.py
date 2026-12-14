@@ -1,4 +1,4 @@
-"""Use the pinned SPDX generator with only bst show and git stubbed."""
+"""Use the pinned SPDX generator with only bst show stubbed."""
 
 import contextlib
 import json
@@ -25,7 +25,8 @@ class ReuseTest(unittest.TestCase):
             "GITHUB_JOB": "publish", "RUNNER_TEMP": root, "GITHUB_OUTPUT": "step",
             "KRYTIS_SBOM_PRODUCE": "1", "XDG_CONFIG_HOME": root,
         }))
-        self.enterContext(patch.object(sbom.subprocess, "check_output", return_value=HEAD))
+        self.repo = self.enterContext(sbom.Repo.init("."))
+        self.repo.refs[b"HEAD"] = HEAD.encode()
         self.show = self.enterContext(patch.object(sbom.frontend, "run_bst_show",
                                                    return_value=Mock(stdout=GRAPH)))
         self.args = ["reuse", "out", "--spdx-name", "krytis", "--spdx-namespace",
@@ -73,6 +74,9 @@ class ReuseTest(unittest.TestCase):
         self.assertEqual(self.show.call_count, 3)
 
     def test_sources(self):
+        self.repo.refs[b"HEAD"] = b"b" * 40
+        self.miss()
+        self.repo.refs[b"HEAD"] = HEAD.encode()
         for name in ("uv.lock", "cosign.pub", "include/image-version.yml",
                      ".bst/staged-junctions/source", "elements/test.bst", "mise/tasks/sbom"):
             with self.subTest(name=name):

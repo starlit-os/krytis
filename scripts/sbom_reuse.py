@@ -7,12 +7,12 @@ from pathlib import Path
 import platform
 import re
 import stat
-import subprocess
 import sys
 import tempfile
 
 import yaml
 from buildstream_sbom import frontend
+from dulwich.repo import Repo
 
 
 def digest(data):
@@ -79,7 +79,8 @@ def tree(path, records, *, staged=False):
 
 
 def fingerprint(config):
-    head = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
+    with Repo(".") as repo:
+        head = repo.head().decode("ascii")
     require(head == os.environ["GITHUB_SHA"])
     require(config.spdx_namespace == f"https://github.com/starlit-os/krytis/sbom/{head}")
     records = ["native-v1", head, platform.machine(), sys.version, sys.argv[1:]]

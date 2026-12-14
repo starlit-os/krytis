@@ -64,7 +64,7 @@ document. Each hit restores the checked bytes atomically, retaining the
 original creation time. Never use a previous checkout output as evidence.
 
 The fingerprint brackets generation and each probe. It covers the run,
-attempt, job, HEAD namespace, generated image stamp (which can name an older
+attempt, job, HEAD (read via the locked Dulwich library), namespace, generated image stamp (which can name an older
 commit), arguments, tools, config, elements, staged junctions and local
 sources. Follow declared local paths including `cosign.pub`. Walking all of
 `files/` would read sealing keys and invalidate hits when chunkify compiles
