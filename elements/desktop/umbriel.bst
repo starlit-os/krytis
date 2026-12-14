@@ -132,4 +132,4 @@ sources:
   - '*rc*'
   - '*alpha*'
   - '*beta*'
-  ref: v1.0.0-0-g7bf60c5823f2bde80ea5878352dd399c1addbd62
+  ref: v1.1.0-0-g612abd99c7713c36c07567bd1126533b5c75dc48
