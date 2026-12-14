@@ -2,7 +2,7 @@
 # mid-seal can't change what gets sealed (#1582). The default is what
 # `mise run lint` and a hand-run build use.
 ARG BASE_IMAGE=localhost/krytis-input:latest
-FROM ${BASE_IMAGE} AS base
+FROM ${BASE_IMAGE} AS sealed
 
 # systemd's clock epoch on the real root (#1595). After switch-root, PID 1
 # resets the clock to the newest of its 2011 built-in TIME_EPOCH and the mtime
@@ -27,17 +27,16 @@ RUN bootc container lint
 # Conditional secure boot sealing — gated by build arg.
 # mise build (unsigned) skips this; mise run seal-uki enables it.
 #
-# Stage 2 (sealed): prepare the FINAL rootfs contents — sign systemd-boot —
+# Prepare the FINAL rootfs contents — sign systemd-boot —
 # BEFORE the composefs digest is computed (see Containerfile.seal-uki, which
 # picks up from this stage as a squashed, standalone image). `bootc install
 # to-disk` recomputes the digest over whatever image it installs and
 # verifies it against the composefs= parameter baked into the UKI; if the
 # rootfs mutates between ukify and the final image, the digests differ and
-# install fails with "The UKI has the wrong composefs= parameter". This is
-# the LAST stage in this file on purpose — see docs/skills/secure-boot.md
+# install fails with "The UKI has the wrong composefs= parameter". See
+# docs/skills/secure-boot.md
 # § `bootc container ukify` must run in a throwaway stage, never the final
 # image for why UKI generation moved to a separate Containerfile entirely.
-FROM base AS sealed
 ARG SEAL_SECURE_BOOT=false
 ARG SEAL_EPOCH=
 ARG SEAL_INPUTS=
@@ -47,8 +46,7 @@ ARG SEAL_INPUTS=
 COPY files/microsoft-uefi-certs/ /tmp/microsoft-uefi-certs/
 
 # PK/KEK secrets are needed by the .auth enrollment-file generation below, not by
-# sbsign. The bind of `base` at /target that used to be here went away with the
-# inline `bootc container ukify` — that now runs in Containerfile.seal-uki.
+# sbsign. UKI generation runs separately in Containerfile.seal-uki.
 # The two halves of .auth generation deliberately use DIFFERENT toolkits, because
 # each upstream gets one of them wrong (#438):
 #

@@ -126,18 +126,17 @@ same comparison before every signing (projectbluefin/dakota#1781).
 
 `bootc container ukify --rootfs /` (the default) fails with `Computing composefs digest: Cannot operate on active root filesystem; mount separate target instead` when run in a single-stage `RUN` step. This is a deliberate guard in bootc (confirmed on v1.16.6) — composefs digest computation refuses to hash the currently-building, mutable overlay layer. `--allow-missing-verity` does **not** bypass this; the guard is unrelated to fs-verity support.
 
-The fix is a two-stage Containerfile, matching the upstream pattern in [bootc's `Dockerfile.cfsuki`](https://github.com/bootc-dev/bootc/blob/main/Dockerfile.cfsuki) and the [Fedora bootc sealed-image docs](https://docs.fedoraproject.org/en-US/bootc/experimental-building-sealed/):
+`Containerfile.seal-uki` uses a completed stage as the mount source.
+Both stages below start from the same squashed phase 1 image ID (abridged).
 
 ```dockerfile
-FROM localhost/krytis-input:latest AS base
-RUN bootc container lint
-
-FROM base AS sealed
-RUN --mount=type=bind,from=base,target=/target \
-    bootc container ukify --rootfs /target -- --output /boot/EFI/Linux/krytis.efi ...
+FROM ${SEALED_BASE} AS sealed-base
+FROM ${SEALED_BASE} AS uki-builder
+RUN --mount=type=bind,from=sealed-base,target=/target \
+    bootc container ukify --rootfs /target -- --output /out/krytis.efi ...
 ```
 
-`sealed` starts as a copy of `base`'s filesystem (so `bootc container ukify`'s *output* still lands in its own writable layer), but `--mount=type=bind,from=base,target=/target` gives it a **separate**, already-completed, read-only view of the same content at `/target` to compute the digest against. A same-stage self bind-mount (`--mount=type=bind,from=base,target=/target` inside the stage literally named `base`, without a second stage) does **not** work — buildah/podman rejects it with `no stage or image found with that name` because the stage isn't a complete image yet while it's still being built. Two distinct, sequential stages are required.
+A self bind-mount from the stage being built fails with `no stage or image found with that name`. Keep this boundary in phase 2. Phase 1 (`Containerfile`) needs only one stage because it never runs ukify (#2098).
 
 Two more issues surface only after the rootfs fix, both worth checking on any future bootc/ukify version bump:
 
@@ -256,28 +255,7 @@ error: Installing to disk: Setting up composefs boot: Setting up UKI boot:
 
 **Confirmed by direct comparison, not just inference:** built the same content two ways — (a) `ukify --rootfs /target` running live, inside a build stage that becomes the final image, vs. (b) `podman mount` on the *already-committed* image (no rebuild, just a plain OCI-derived view) — and diffed the `--write-dumpfile-to` manifests. Every line matched except two: the mtimes of `/tmp` and `/var/tmp`. That is the entire discrepancy, and it reproduces regardless of how carefully the Containerfile's stage *ordering* is arranged, because the mutation is a side effect of running `ukify` itself, not of anything the Containerfile explicitly writes.
 
-**The actual fix** — a **four-stage** Containerfile, matching bootc's own upstream pattern (`contrib/packaging/seal-uki` runs in a throwaway `tools`-derived stage; `contrib/packaging/finalize-uki`, run in the real final stage, only `cp`'s the resulting file — see `tmt/tests/Dockerfile.upgrade` for the full worked example):
-
-```dockerfile
-FROM base AS sealed                  # stage 2: prepare the FINAL rootfs contents
-RUN ... systemd-sbsign ... mv ...    # sign systemd-boot, write any rootfs files
-
-FROM sealed AS uki-builder           # stage 3: THROWAWAY — never becomes final
-ARG SEAL_SECURE_BOOT=false
-RUN --mount=type=bind,from=sealed,target=/target \
-    bootc container ukify --rootfs /target -- --output /out/krytis.efi
-    # uki-builder's OWN /var/tmp gets perturbed here — doesn't matter, this
-    # stage is discarded.
-
-FROM sealed                          # stage 4: the actual final image
-ARG SEAL_SECURE_BOOT=false
-RUN --mount=type=bind,from=uki-builder,target=/uki-out \
-    mkdir -p /boot/EFI/Linux && cp /uki-out/out/krytis.efi /boot/EFI/Linux/krytis.efi
-    # A plain file copy never touches /tmp or /var/tmp, so this stage's rootfs
-    # stays byte-identical (modulo the new file) to what uki-builder hashed.
-```
-
-Verified end-to-end: rebuilt with this structure, extracted the baked digest from the resulting `:sealed` image, then independently recomputed the digest via `podman mount` on that same already-committed image (not a rebuild) — the two matched exactly.
+Keep `uki-builder` disposable. The final stage in `Containerfile.seal-uki` starts from `${SEALED_BASE}` again and copies only the signed UKI from the builder into `/boot/EFI/Linux/`. This keeps the builder’s scratch directory changes out of the installed root. `mise run seal-uki` independently recomputes the digest on the committed image and checks it against the baked value.
 
 ### ukify's temp repo needs a `/var/tmp` that supports `O_TMPFILE`
 
@@ -368,7 +346,7 @@ podman build --squash-all -t localhost/krytis:sealed \
 
 **Both phases are pinned to image IDs (#1582).** `seal-uki` reads `SOURCE_ID` from `localhost/krytis-input:latest` before phase 1 and passes it as `BASE_IMAGE` (`Containerfile`'s first `FROM`), and passes phase 1's ID (from `--iidfile`) as `SEALED_BASE` to phase 2. A `load-image` or another seal that retags either tag mid-seal can't change what gets sealed. The `ARG` defaults keep `mise run lint` and a hand-run build as they were. `Containerfile.seal-uki`'s bind mount reads a `sealed-base` stage (`FROM ${SEALED_BASE} AS sealed-base`, no instructions) instead of `--mount=type=bind,from=${SEALED_BASE}`: buildah in podman 6.2.1 panics (nil pointer dereference in `getCreatedBy`) on an `ARG` inside `--mount=…,from=`, even with the default value. `mise run ensure-sealed-image-test` checks that both `FROM`s follow the argument; the digest check in `[3/3]` covers the mount.
 
-**`--timestamp` makes the digest independent of when the seal ran (#1582).** It rewrites every mtime in the squashed layer, inherited files included, and sets `Created`. The value is the epoch in the input image's `/usr/lib/clock-epoch` (`seal_timestamp` in `mise/lib/seal-inputs.sh`, 1794355200 today), not BuildStream's 1321009871. `Containerfile`'s base stage sets that file's mtime to its content, because systemd resets the clock at boot to the newest of its built-in epoch and that mtime (#1595). Rewriting every mtime to the same value keeps that mtime; 1321009871 would bring #1595 back on every sealed image. The value is fixed for a given input, so it no longer depends on when the seal ran. Inputs
+**`--timestamp` makes the digest independent of when the seal ran (#1582).** It rewrites every mtime in the squashed layer, inherited files included, and sets `Created`. The value is the epoch in the input image's `/usr/lib/clock-epoch` (`seal_timestamp` in `mise/lib/seal-inputs.sh`, 1794355200 today), not BuildStream's 1321009871. `Containerfile`'s `sealed` stage sets that file's mtime to its content, because systemd resets the clock at boot to the newest of its built-in epoch and that mtime (#1595). Rewriting every mtime to the same value keeps that mtime; 1321009871 would bring #1595 back on every sealed image. The value is fixed for a given input, so it no longer depends on when the seal ran. Inputs
 that change it (the image, the keys, `SEAL_EPOCH`) still change the output, and so does
 anything else not pinned here, which is why `mise run seal-repro-test` seals twice and
 compares the outputs instead of assuming it. Both phases take the same value, so phase 2's rewrite leaves sealed-base's files as they were when the digest was computed. After phase 2, `seal-uki` fails if `/usr/lib/clock-epoch`'s mtime in `:sealed` differs from its content.

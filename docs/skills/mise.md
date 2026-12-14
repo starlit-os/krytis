@@ -265,22 +265,14 @@ process whose parent is `systemd --user` is an orphan.
   doesn't prove its gates saw your elements. Assert one changed file is in the image
   (`podman run --rm --entrypoint /usr/bin/test localhost/krytis:latest -e <path>`) before
   trusting the gates or starting `boot-test`.
-- **`mise lint` is a real multi-stage `podman build`, not a fast static check — its
-  name undersells it.** `Containerfile` has two stages: `base` (`FROM
-  localhost/krytis-input:latest` + `RUN bootc container lint` — this part really is
-  fast, 13 checks in well under a second) and `sealed` (`COPY
-  files/microsoft-uefi-certs/` + a `RUN --mount=type=secret,...` step gated on
-  `SEAL_SECURE_BOOT`). **Both stages build every time**, even for the everyday
-  unsigned case where `SEAL_SECURE_BOOT` defaults to `false` — the `RUN` becomes a
-  no-op `if` branch, but `podman build` still commits a full second image layer for
-  it. `--squash-all` then rewrites/recompresses the *entire* image (krytis is
-  multi-GB — see § *Standard build workflow* below
-  provenance) once per commit, which is where the wall-clock actually goes.
-  Observed on this repo (2026-09-08): a `mise run lint` invocation still running at
-  442s of wall time before failing partway through the `sealed` stage's commit —
-  budget several minutes minimum, not seconds, and treat it like any other
-  long-running build step (background it, don't block on it inline expecting a
-  quick return).
+- **`mise lint` rewrites the whole image once.** Keep clock restoration,
+  `bootc container lint`, the Microsoft cert copy and conditional signing in
+  the same `sealed` stage (#2098). With Podman 6.2.1 / Buildah 1.46.0,
+  `--squash-all` committed the full image twice when a separate `base` stage
+  ran the first two steps, even with signing disabled. When profiling, time
+  the gap after lint as well as the final COMMIT. Dropping the squash flag
+  leaves multiple layers. For a signed build, `seal-uki` targets this stage
+  by name and passes its squashed result to `Containerfile.seal-uki`.
 - **`mise lint` needs real free disk, not just CPU time — a "no space left on
   device" failure here is a storage problem, not a broken Containerfile.**
   `--squash-all` writes a full rewritten copy of the image into podman's graphroot
