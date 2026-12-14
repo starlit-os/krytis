@@ -76,7 +76,7 @@ the lock goes while the job keeps running. So stop a job by signalling the wrapp
 or kill the job itself. The lock code is `scripts/heavy-lock-lib.sh`, and
 `mise run heavy-lock-test` (Static gates) covers it.
 
-Put `mise run heavy-lock --` in front of the `mise run …` inside a Rex pane's `sh -c` too, so
+Put `mise run heavy-lock --` in front of the `mise run …` inside a Rex pane too, so
 root steps queue the same way. The task prints `another heavy job holds … waiting` when it
 queues. Tell the owner the pane is queued, so they don't wait at a PIN prompt that hasn't
 appeared. To see whether the lock is free without queueing, run
@@ -196,29 +196,39 @@ the new pane, and the test passed.
    where the owner has to hunt for the PIN prompt. That happened on #1582 (2026-12-12): four
    root-step panes opened beside `compose` instead of beside the thread.
 
-2. Split beside it. Run the task from the worktree, keep the pane open when it exits, and
-   tee to a log the agent can read:
+2. **Wait for Enter before taking the lock.** For the first attempt and every retry,
+   open a background pane beside the thread with the task ready to run. The owner
+   may be away. Starting immediately can hold the machine lock through several PIN
+   timeouts while other jobs queue (#2068, #2096, #2098).
+
+   Replace the placeholders first. Use a fresh log path for each attempt and your
+   own image tag, since another build can replace `latest` while the pane waits.
 
    ```shell
    rex split -s "$S" -b <thread-block-id> --split=right --ratio 45 \
-     --label "boot-test #<issue>" --keep-open --focus=false -c <worktree> --json -- \
-     sh -c 'mise run heavy-lock -- mise run boot-test --image localhost/krytis:gh<issue> 2>&1 | tee /var/tmp/<branch>-boot-test.log; echo "exit=$?" >>/var/tmp/<branch>-boot-test.log'
+     --label "boot-test #<issue> ready" --keep-open --focus=false -c <worktree> --json -- \
+     bash -c '
+       read -rp "Press Enter when ready for the FIDO2 PIN and key touch. " || exit 1
+       set -o pipefail
+       mise run heavy-lock -- mise run boot-test --image localhost/krytis:gh<issue> 2>&1 | tee /var/tmp/<issue>-boot-<attempt>.log
+     '
    ```
 
-   `heavy-lock` queues the run behind any other heavy job on the machine (§ Builds and VM runs
-   share the machine with other threads), and `--image` boots your build, not whatever
-   `latest` is by then.
+   Keep the read outside both `heavy-lock` and the logged pipeline. Closing the pane before Enter
+   or reaching EOF must leave the job unstarted. Keep `--focus=false` so the owner
+   can switch to the pane when convenient.
 
-   In `sh` the `$?` after the pipeline is `tee`'s status, so judge the run by the task's own
-   `==> boot-test PASSED` / `FAILED` line, not by `exit=`.
+3. **Tell the owner which action is due.** Give the host and exact pane label.
 
-   Always pass `--focus=false`. `rex split` focuses the new pane by default, which switches
-   the owner to the axel tab from whatever they were doing. Every pane, PIN prompts included,
-   opens in the background. The owner goes to it when told it is waiting.
-
-3. Tell the owner the pane is waiting for the PIN, and name it by its label. Then follow the log (a Monitor on
-   `tail -F` of the log, filtered to the `==> [n/5]` stage lines and PASS/FAIL), rather than
-   polling `rex capture`.
+   - **Ready** — “Press Enter in `boot-test #2068 ready` on melog when available.
+     Enter your PIN and touch the key only when prompted.” Leave the pane idle
+     until the owner presses Enter. Never send the keystroke for them.
+   - **Queued** — If `heavy-lock` reports a wait, tell the owner the lock is busy
+     and no PIN is due yet. Follow the attempt log with `tail -F`.
+   - **Authenticating** — Alert the owner when the task reaches authentication.
+     Keep credentials in the pane. Never ask for a PIN in chat or capture a live
+     credential prompt.
+   - **Running** — Follow stage messages and the final pass or failure in the log.
 
 4. Close the pane yourself once it has nothing left to show, with
    `rex block close <block-id>`. `--keep-open` is there so a pane outlives its command, not so
@@ -239,19 +249,23 @@ the new pane, and the test passed.
 
 `iso-boot-live` needs root for `/dev/kvm`, so it goes in a pane too. Build the ISO with
 `--debug` first, or the live session has no sshd to wait for. Chain both in one pane, split
-below the boot-test pane or beside the stream. Put `echo exit=$?` inside the braces so it
-reports the chain's status, not `tee`'s. Both steps run under `heavy-lock`. The second is the
-locked `iso-boot-live` command from § Builds and VM runs share the machine with other threads,
-saved as a script, because a lock around `mise run iso-boot-live` alone ends when QEMU
-daemonizes:
+below the boot-test pane or beside the stream. Wait for Enter once before the chain.
+Keep the second lock until the daemonized VM exits, using the monitor script from
+§ Builds and VM runs share the machine with other threads.
 
 ```shell
 rex split -s <session-id> -b <anchor-block-id> --split=below \
-  --label "iso-boot-live #<issue>" --keep-open --focus=false -c <worktree> --json -- \
-  sh -c '{ mise run heavy-lock -- mise run build-iso --debug && mise run heavy-lock -- bash /var/tmp/<branch>-iso-live.sh; echo "exit=$?"; } 2>&1 | tee /var/tmp/<branch>-iso.log'
+  --label "iso-boot-live #<issue> ready" --keep-open --focus=false -c <worktree> --json -- \
+  bash -c '
+    read -rp "Press Enter when ready for the FIDO2 PIN and key touch. " || exit 1
+    set -o pipefail
+    { mise run heavy-lock -- mise run build-iso --debug &&
+      mise run heavy-lock -- bash /var/tmp/<issue>-iso-live.sh
+    } 2>&1 | tee /var/tmp/<issue>-iso-<attempt>.log
+  '
 ```
 
-Here `/var/tmp/<branch>-iso-live.sh` holds the `bash -c` body of that command. The pane stays
+Here `/var/tmp/<issue>-iso-live.sh` holds the `bash -c` body of that command. The pane stays
 busy while the VM is up, and stopping the VM as described there ends it and releases the lock.
 
 `iso-boot-live` daemonizes QEMU and returns once SSH answers, leaving the VM up. The agent

@@ -1749,13 +1749,20 @@ or type into it, cancel that run and open the task in a visible Rex tab instead:
 
 ```bash
 rex whoami --json
-rex window new -s <session-id> "Boot test" -c <worktree> \
-  --keep-open --json -- mise run boot-test
+rex window new -s <session-id> "Boot test ready" -c <worktree> \
+  --keep-open --focus=false --json -- bash -c '
+    read -rp "Press Enter when ready for the FIDO2 PIN and key touch. " || exit 1
+    exec mise run heavy-lock -- mise run boot-test --image localhost/krytis:gh<issue>
+  '
 ```
 
-The new tab takes focus by default and returns its `window_id` and `block_ids`. The human
-types the PIN/password and touches the key **in that tab**. Never ask for a credential in
-chat, pass it through `rex send`, or capture the terminal while the prompt is active.
+Replace the placeholders before running. Under Axel, use the split beside the
+thread described in [AXEL.md](../../AXEL.md) instead of a new tab. For first
+attempts and retries, wait for the owner to press Enter **before** acquiring
+the machine lock or starting authentication. Tell them the host and pane label.
+If the job queues, say so. The owner enters the PIN only when prompted in Rex.
+Never ask for a credential in chat, pass it through `rex send`, or capture the
+terminal while the prompt is active.
 After the prompt has cleared, an agent can monitor and prove the result without handling
 input:
 
