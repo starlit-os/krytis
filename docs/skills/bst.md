@@ -734,8 +734,7 @@ The `fido2:enroll` script detects capabilities automatically. If PAM config uses
 
 ## OCI Assembly Pipeline
 
-Krytis image assembly flows through four element kinds, all under `elements/oci/krytis/`
-— there is no separate `deps.bst` aggregator and never was:
+Krytis assembles the image through these elements under `elements/oci/krytis/`.
 
 ```
 oci/krytis/stack.bst        kind: stack             (dep aggregator — zero filesystem output)
@@ -757,10 +756,20 @@ oci/krytis/filesystem.bst   kind: compose           build-depends: manifest.bst,
 oci/krytis/init-scripts.bst kind: collect_initial_scripts
   └── build-depends: oci/krytis/stack.bst; writes /initial_scripts
 
-oci/krytis/image.bst        kind: script            (final OCI image)
+oci/krytis/image-tools.bst  kind: compose           (integrated build tools)
+  └── includes metadata-dump.bst and the SDK tools, without split exclusions
+
+oci/krytis/image.bst        kind: script            (rootfs and OCI metadata)
   └── stages filesystem.bst + oci/os-release.bst at /layer, then runs the
       assembly commands below
 ```
+
+Keep the tools used at `/` in `image-tools.bst` (#2068). BuildStream stages every
+location of a script before integrating dependencies at `/`. A root dependency with
+integration commands therefore makes the sandbox capture the whole staged
+`/layer` during integration, even if the commands only touch the tools. The
+compose runs those commands once per tool revision. Keep `init-scripts.bst`
+directly on `image.bst` so changes to the image stack leave the tools cached.
 
 ### Dropping junction-owned files: delete them in `image.bst`
 
