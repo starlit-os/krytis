@@ -1743,23 +1743,25 @@ authenticate` on 2026-10-20 (#1319). The same command run synchronously in a pty
 for the PIN and passed. Give it a long timeout instead: a `boot-test` that installs Flatpaks
 at first boot ran for about 10 minutes.
 
-**A tool pty may still be invisible to the human.** The agent's `pty: true` satisfies
-sudo's terminal check, but some harnesses keep that pty private. If the human cannot see
-or type into it, cancel that run and open the task in a visible Rex tab instead:
+**Keep prompts in the conversation tab.** A harness pty can be invisible to the
+owner. Use a visible Rex split beside the conversation, including for retries.
+Under Axel, follow [AXEL.md](../../AXEL.md) to identify the stream block in the
+owner's tab. A worker with no visible tab uses the coordinator's anchor.
+
+**Wait for Enter only for a step that needs sudo.** Start builds, ordinary signing
+and unprivileged VM runs immediately. Finish any unprivileged preparation first.
+For a fresh boot test, the disk install needs sudo, so wait before taking its lock.
 
 ```bash
-rex whoami --json
-rex window new -s <session-id> "Boot test ready" -c <worktree> \
-  --keep-open --focus=false --json -- bash -c '
+rex split -s <session-id> -b <stream-block-id> --split=right --ratio 45 \
+  --label "boot-test #<issue> ready" -c <worktree> --keep-open --focus=false --json -- \
+  bash -c '
     read -rp "Press Enter when ready for the FIDO2 PIN and key touch. " || exit 1
     exec mise run heavy-lock -- mise run boot-test --image localhost/krytis:gh<issue>
   '
 ```
 
-Replace the placeholders before running. Under Axel, use the split beside the
-thread described in [AXEL.md](../../AXEL.md) instead of a new tab. For first
-attempts and retries, wait for the owner to press Enter **before** acquiring
-the machine lock or starting authentication. Tell them the host and pane label.
+Replace the placeholders before running. Tell the owner the host and pane label.
 If the job queues, say so. The owner enters the PIN only when prompted in Rex.
 Never ask for a credential in chat, pass it through `rex send`, or capture the
 terminal while the prompt is active.
@@ -1772,10 +1774,10 @@ rex capture -s <session-id> -b <block-id> --trim --unwrap
 ```
 
 `process.last_exit` is the command result; `rex wait` also returns the command's nonzero
-exit status, so a failed wait is not necessarily a Rex failure. Keep the tab open until
+exit status, so a failed wait is not necessarily a Rex failure. Keep the pane open until
 the output is captured, then close it. Verified 2026-11-04 with `boot-test`: the private
 tool pty could authenticate but the user could not reach its second FIDO2 PIN prompt; the
-same task in a Rex tab accepted input normally.
+same task in a Rex pane accepted input normally.
 
 Run the root step once, then iterate unprivileged: `generate-disk --disk /var/tmp/<name>.raw`
 followed by `--reuse-disk /var/tmp/<name>.raw` on each test. Each test copies the disk or
