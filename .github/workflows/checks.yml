@@ -125,6 +125,8 @@ jobs:
         # pinning to image IDs, against busybox fixtures (pulled by digest) in a
         # private podman store (#1582). No keys, root or seal.
         run: mise run ensure-sealed-image-test
+      - name: Chunkify stream and promotion tests
+        run: mise run chunkify-test
       - name: Release-asset helper tests
         # scripts/github-release-with-assets.sh against fixture release lists and
         # a stubbed gh: plain mode, --current, --strip-suffix and --tag-prefix

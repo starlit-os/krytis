@@ -1,0 +1,102 @@
+#!/usr/bin/env bash
+#MISE description="Exercise chunkify store selection and failure ordering with fake Podman"
+set -euo pipefail
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+cp "$(dirname "$0")/chunkify" "$tmp/"
+cd "$tmp"
+mkdir -p files/fakecap
+export PATH="$tmp:$PATH"
+export src candidate
+src=$(printf 'a%.0s' {1..64})
+candidate=$(printf 'b%.0s' {1..64})
+cat >stub <<'EOF'
+#!/usr/bin/env bash
+set -eu
+name=${0##*/}
+echo "${store:-user} $name $*" >>calls
+case $name in
+    umount) [[ $scenario != unmount ]] ;;
+    mktemp) /usr/bin/mktemp -d "$PWD/overlay.XXXXXXXX" ;;
+    id) echo "${uid:-1000}" ;;
+    sudo) export store=root; exec "$@" ;;
+    verify-composefs-digest) [[ $scenario != digest ]] ;;
+    podman)
+        case "$*" in
+            "image mount "*) echo /lower ;;
+            "image inspect --format {{.Id}} "*)
+                if [[ $scenario == moved && ${store:-user} == user ]]; then echo changed; elif [[ -f promoted ]]; then echo "$candidate"; else echo "$src"; fi ;;
+            "image inspect --format {{len .RepoTags}} "*)
+                if [[ ${!#} == "$src" || $scenario == alias ]]; then echo 1; else echo 0; fi ;;
+            "image inspect --format {{len .RootFS.Layers}} "*)
+                if [[ $scenario =~ ^(single|alias|existing)$ ]]; then echo 1; else echo 3; fi ;;
+            images*) if [[ $scenario == existing ]]; then echo "sha256:$candidate"; fi ;;
+            "run --rm --pull never "*)
+                echo archive
+                [[ $scenario != producer ]] ;;
+            run*)
+                [[ $scenario != probe ]] || exit 125
+                if [[ $scenario == unsigned || ( $scenario == missing && $* == *"$candidate"* ) ]]; then
+                    echo unsigned
+                else
+                    echo sealed
+                fi ;;
+            load)
+                grep -qx archive
+                case $scenario in
+                    empty) exit 125 ;;
+                    malformed) echo "Loaded image: localhost/other" ;;
+                    bare) echo "$candidate" ;;
+                    *) echo "Loaded image(s): sha256:$candidate" ;;
+                esac
+                [[ $scenario != consumer ]] ;;
+            tag*) [[ $scenario != tag ]] && touch promoted ;;
+            save*) echo archive ;;
+        esac ;;
+esac
+EOF
+chmod +x stub
+for tool in mktemp id podman sudo mount mountpoint umount load-image-root verify-composefs-digest; do
+    ln -s stub "$tool"
+done
+ln -s "$tmp/stub" files/fakecap/fakecap-restore
+export scenario
+for scenario in unsigned sealed bare producer consumer empty malformed single missing probe digest unmount moved tag alias existing; do
+    rm -f promoted
+    : >calls
+    result=fail
+    if ./chunkify --tag localhost/test:input --drop-root-copy >out 2>&1; then result=ok; fi
+    echo "$scenario: $result"
+    grep -qx 'user podman load' calls
+    [[ $scenario == unmount ]] || grep -q 'root podman image umount' calls
+    if grep -Eq 'root podman load|podman save|podman rmi .*a{64}' calls; then exit 1; fi
+    case $scenario in
+        unsigned|sealed|bare)
+            [[ $result == ok && -f promoted ]]
+            grep -qx "user podman tag $candidate localhost/test:input" calls
+            grep -qx "root podman untag $src localhost/test:input" calls
+            if [[ $scenario == unsigned ]]; then
+                if grep -q verify-composefs calls; then exit 1; fi
+            else
+                grep -qx "user verify-composefs-digest --image $candidate" calls
+                awk '/verify-composefs/{verified=1} /podman tag / && !verified{exit 1}' calls
+            fi ;;
+        *)
+            [[ $result == fail && ! -f promoted ]]
+            if grep -q 'podman untag' calls; then exit 1; fi
+            case $scenario in
+                empty|malformed|alias|existing) if grep -q 'podman rmi' calls; then exit 1; fi ;;
+                *) grep -qx "user podman rmi --no-prune $candidate" calls ;;
+            esac ;;
+    esac
+done
+scenario=unsigned
+: >calls
+./chunkify --tag localhost/test:input >out
+grep -qx 'root podman load' calls
+grep -q 'root podman save' calls
+: >calls
+uid=0 ./chunkify --tag localhost/test:input --drop-root-copy >out
+grep -qx 'user podman load' calls
+if grep -Eq 'podman save|load-image-root' calls; then exit 1; fi
+echo 'chunkify-test PASSED'
