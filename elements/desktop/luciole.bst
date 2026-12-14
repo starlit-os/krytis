@@ -107,4 +107,4 @@ sources:
   - '*rc*'
   - '*alpha*'
   - '*beta*'
-  ref: v1.1.0-0-gcee9d89f85be28be2a7439f300edaccf13da9454
+  ref: v1.2.0-0-g0005e9057087d3924fe3b6f061bb8d81057f8e19
