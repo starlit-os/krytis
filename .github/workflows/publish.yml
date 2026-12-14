@@ -318,6 +318,8 @@ jobs:
         # buildstream-sbom reads static element/source metadata via
         # `bst show` — it does not require the image to be built.
         id: vuln-scan
+        env:
+          KRYTIS_SBOM_PRODUCE: "1"
         run: mise run vuln-scan --fail-on critical
 
       - name: Gate on warm bow cache
@@ -362,6 +364,7 @@ jobs:
       - name: Push version tag, attach SBOM + vulnerability report
         id: push
         env:
+          KRYTIS_SBOM_TICKET: ${{ steps.vuln-scan.outputs.sbom_ticket }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         # --version-only: :latest moves later, in the promote step, and only to
         # a digest whose signature verifies (#1458).
@@ -508,6 +511,7 @@ jobs:
       - name: Push sealed version tag
         id: push-sealed
         env:
+          KRYTIS_SBOM_TICKET: ${{ steps.vuln-scan.outputs.sbom_ticket }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         # A separate digest file: the unsigned push already wrote
         # krytis-push-digests.env and the steps above read it. Overwriting it

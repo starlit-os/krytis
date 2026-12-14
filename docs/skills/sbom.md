@@ -18,7 +18,7 @@ Not published to PyPI — installed from a pinned git commit:
 buildstream-sbom @ git+https://gitlab.com/BuildStream/buildstream-sbom.git@0706fec3bedf6f73bd9d2fed32c2aed585feef8d
 ```
 
-This is the same commit dakota pins (verified working there, includes element names in SPDX output — dakota's own note references a fix for their issue #9). Bump deliberately by editing `pyproject.toml`, `uv lock`, and the two `0706fec3...` references in `mise/tasks/sbom` (native pin is implicit via `uv.lock`; container-mode pin is a literal string in the script) — then re-run `mise run sbom` and `mise run sbom --container` and confirm `.packages` count and `spdxVersion` are sane before committing.
+This is the same commit dakota pins (verified working there, includes element names in SPDX output — dakota's own note references a fix for their issue #9). Bump deliberately by editing `pyproject.toml`, `uv lock`, and the `0706fec3...` reference in `mise/tasks/sbom` (native pin is implicit via `uv.lock`; container-mode pin is a literal string in the script) — then re-run `mise run sbom` and `mise run sbom --container` and confirm `.packages` count and `spdxVersion` are sane before committing.
 
 ## `mise run sbom`
 
@@ -46,9 +46,39 @@ Dependency "<element>.bst" from project "freedesktop-sdk" doesn't use the source
 
 These elements appear in the SBOM as packages with no recorded upstream URL/commit/checksum (`sourceInfo` gap) — not missing entirely, just provenance-incomplete. This is outside krytis's control; it resolves as freedesktop-sdk adopts the API across its elements over time. See `docs/skills/bst.md` § BST Source Provenance API Warning for the build-time warning itself.
 
+### Reuse within one publish attempt (#2097)
+
+Only the native pre-build scan in `publish.yml` produces a reusable document.
+`scripts/sbom_reuse.py` captures the pinned frontend's successful
+`run_bst_show` result during generation. Both pushes rerun that same probe.
+When upgrading the pin, check that `frontend.main` still consumes one such
+result and run `mise run sbom-reuse-test`. Use `--benchmark` on a prepared native
+checkout with staged junctions to time and byte-compare the three calls under
+heavy-lock without signing or publishing. An extra graph walk at production
+would cost most of the saving.
+
+The pre-build step passes the private runner-temp directory name and SHA-256
+digests of inputs, graph and raw SPDX through its step output. Keep this
+output within the job. A writable sidecar could be replaced along with the
+document. Each hit restores the checked bytes atomically, retaining the
+original creation time. Never use a previous checkout output as evidence.
+
+The fingerprint brackets generation and each probe. It covers the run,
+attempt, job, HEAD namespace, generated image stamp (which can name an older
+commit), arguments, tools, config, elements, staged junctions and local
+sources. Follow declared local paths including `cosign.pub`. Walking all of
+`files/` would read sealing keys and invalidate hits when chunkify compiles
+its helper. Unsupported sources, workspaces, missing evidence and probe or
+integrity failures fall back to generation. Local and container calls stay
+independent.
+
+Sealing changes the OCI subject after BuildStream. Only the graph document
+can be shared. Keep three enrichment and Critical Grype gates and separate
+attachments, signatures and verification for each image digest.
+
 ## `mise run push` Integration
 
-`mise run push` generates the SBOM (and, unless `--skip-vuln-scan`, the enriched SBOM and Grype report) *before* logging in, tagging, or pushing anything (#392) — a `--fail-on` breach aborts there, before any registry interaction. Once the image is actually pushed, the already-generated `krytis.spdx.json`/`krytis.grype.json` files are attached to the just-pushed image digest as OCI referrers (`application/vnd.spdx+json` / `application/vnd.grype.report+json`) — no regeneration at attach time. Both the version and `:latest` tags share one content-addressed manifest digest (same source image, tagged twice), so each referrer is attached exactly once per push, covering both tags. `oras login` reuses the same GHCR token/user already resolved for `podman login` earlier in the task.
+`mise run push` prepares the SBOM (and, unless `--skip-vuln-scan`, the enriched SBOM and Grype report) *before* logging in, tagging, or pushing anything (#392) — a `--fail-on` breach aborts there, before any registry interaction. Once the image is actually pushed, the already-generated `krytis.spdx.json`/`krytis.grype.json` files are attached to the just-pushed image digest as OCI referrers (`application/vnd.spdx+json` / `application/vnd.grype.report+json`) — no regeneration at attach time. Both the version and `:latest` tags share one content-addressed manifest digest (same source image, tagged twice), so each referrer is attached exactly once per push, covering both tags. `oras login` reuses the same GHCR token/user already resolved for `podman login` earlier in the task.
 
 Skip with `mise run push --skip-sbom` for fast local iteration.
 

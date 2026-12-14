@@ -1,0 +1,32 @@
+#!/usr/bin/env bash
+#MISE description="Test publish SBOM reuse and regeneration"
+#USAGE flag "--benchmark" help="Time one native generation and two verified hits under heavy-lock"
+set -euo pipefail
+
+if [[ "${usage_benchmark:-false}" != true ]]; then
+    exec uv run python scripts/test_sbom_reuse.py
+fi
+
+if [[ "${KRYTIS_HEAVY_LOCK_HELD:-}" != 1 ]]; then
+    exec mise run heavy-lock -- mise run sbom-reuse-test --benchmark
+fi
+
+# Model only the three sbom invocations. Never call push or seal here.
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+export GITHUB_ACTIONS=true GITHUB_REF=refs/heads/main GITHUB_JOB=publish
+export GITHUB_RUN_ID=1 GITHUB_RUN_ATTEMPT=1 RUNNER_TEMP="$work" GITHUB_OUTPUT="$work/step"
+GITHUB_SHA=$(git rev-parse HEAD)
+export GITHUB_SHA
+unset KRYTIS_SBOM_PRODUCE KRYTIS_SBOM_TICKET
+time KRYTIS_SBOM_PRODUCE=1 mise run sbom --output "$work/pre"
+KRYTIS_SBOM_TICKET=$(sed -n 's/^sbom_ticket=//p' "$work/step")
+export KRYTIS_SBOM_TICKET
+test -n "$KRYTIS_SBOM_TICKET"
+for role in unsigned sealed; do
+    time mise run sbom --output "$work/$role" | tee "$work/$role.log"
+    grep -q 'Reused verified BuildStream SBOM' "$work/$role.log"
+    cmp "$work/pre" "$work/$role"
+done
+jq '.relationships | length' "$work/pre"
+sed '/"created":/d' "$work/pre" | sha256sum

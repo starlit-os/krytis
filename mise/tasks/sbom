@@ -69,13 +69,19 @@ if [ "$CONTAINER" = "true" ]; then
         "
 else
     echo "==> Generating SBOM natively (uv run buildstream-sbom)..."
-    uv run buildstream-sbom -o x86_64_v3 true \
+    generator=(buildstream-sbom)
+    if [[ "${GITHUB_ACTIONS:-}" == true && "${GITHUB_REF:-}" == refs/heads/main &&
+          ( "${KRYTIS_SBOM_PRODUCE:-}" == 1 || -n "${KRYTIS_SBOM_TICKET:-}" ) ]]; then
+        generator=(python scripts/sbom_reuse.py "${OUTPUT}")
+    else
+        generator+=(--output "${OUTPUT}")
+    fi
+    uv run "${generator[@]}" -o x86_64_v3 true \
         --spdx-name krytis \
         --spdx-namespace "${NAMESPACE}" \
         --spdx-creator "Tool: buildstream-sbom" \
         --spdx-creator "Organization: starlit-os" \
         --deps all \
-        --output "${OUTPUT}" \
         oci/krytis/image.bst
 fi
 
