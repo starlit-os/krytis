@@ -164,13 +164,19 @@ passes to `bootc install to-disk` needed no change.
 
 **The rootless store is the image of record; the root store is scratch (#1688).** `mise run
 build`, `seal-uki`, `push` and `generate-disk` all read the invoking user's store, but chunking
-needs root (the overlay mount, chunkah's raw xattr reads). So, run as a normal user, the task
-copies the image into the root store with `load-image-root`, chunks it there, copies the result
-back with `sudo podman save --format oci-archive | podman load`, and re-tags it by ID. It then
-removes the unchunked image from both stores. `--drop-root-copy` also removes the chunked root
-copy, for CI's disk. Before #1688 the result stayed in the root store only, so `generate-disk`
-(which calls `load-image-root`) saw a different rootless ID and copied the unchunked image over
-it. Run as root, the task works on the root store directly, as before.
+needs root (the overlay mount, chunkah's raw xattr reads). As a normal user, both paths prepare the
+input with `load-image-root`. By default the task imports the result as root, then copies it
+back via an OCI archive so both stores have the chunked image. Running as root uses only the
+root store.
+
+With `--drop-root-copy` as a normal user, pipe chunkah straight into rootless `podman load`
+(#2096). The pin must emit an **unnamed** archive. Check this when updating chunkah because
+Podman applies archive tags before printing its result. A loaded ID alone does not prove
+success. A producer can exit nonzero after writing a complete archive. Keep `pipefail`,
+check the full ID and layer count, compare UKI presence and verify sealed digests by ID
+before replacing the source tag. Release the mount before dropping the root input. Removing
+an image by ID can delete its last alias, so check both stores for remaining tags first.
+`mise run chunkify-test` covers late failures, cleanup and store selection.
 
 **A sealed image gets its digest checked on the way out.** If the result has
 `/boot/EFI/Linux/krytis.efi`, the task runs `verify-composefs-digest` against it before it

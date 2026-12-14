@@ -2496,8 +2496,8 @@ with `gh api repos/starlit-os/krytis/actions/permissions/fork-pr-contributor-app
   used after cleanup, 64G at the end of the job, 79G still free. `mise/tasks/bst` sets a 50G CAS
   quota and podman storage holds the plain and sealed images on top of it. Since #1688 each image
   also gets rechunked, which briefly holds a root-store copy, the chunked copy and an overlay
-  upper dir; `chunkify --drop-root-copy` deletes the root-store copies once the chunked image is
-  back in the rootless store. The job's last diagnostic step, "Record disk usage after build",
+  upper dir; `chunkify --drop-root-copy` streams the result into the rootless store and
+  drops the root input after promotion. The job's last diagnostic step, "Record disk usage after build",
   reports how close a run came to the limit.
 - **Parallelism does not shrink with the runner.** 4 builders × `max-jobs: 4` = up to 16
   compilers either way (§ Build concurrency is `builders` x `max-jobs` budgets 2 GiB per

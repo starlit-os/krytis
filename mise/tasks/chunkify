@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 #MISE description="Rechunk localhost/krytis:latest into composefs-ready component layers via chunkah"
 #USAGE flag "--tag <tag>" default="localhost/krytis:latest" help="Image tag to chunkify in place"
-#USAGE flag "--drop-root-copy" help="Delete the root-store copy once the chunked image is back in the rootless store (CI disk headroom; generate-disk re-copies on demand)"
+#USAGE flag "--drop-root-copy" help="Stream into the rootless store and drop the root input (CI disk headroom; generate-disk re-copies on demand)"
 
 set -euo pipefail
 
@@ -33,7 +33,7 @@ fi
 # The image of record is the invoking user's: `mise run build` and `seal-uki`
 # write the rootless store, and `push` and `generate-disk` read it. chunking
 # needs root (overlay mount, chunkah's xattr reads), so copy the image into the
-# root store, chunk it there, and copy the result back under the same tag
+# root store, import the result under the same tag
 # (#1688). Before this, `generate-disk`'s load-image-root saw a rootless ID that
 # differed from the chunked root copy and overwrote the chunked image with the
 # unchunked one.
@@ -58,12 +58,14 @@ WORK=""
 MERGED=""
 
 cleanup() {
-    [ -n "$MERGED" ] && $SUDO_CMD umount "$MERGED" 2>/dev/null || true
+    if [ -n "$MERGED" ] && mountpoint -q "$MERGED"; then
+        $SUDO_CMD umount "$MERGED" || return 1
+    fi
     [ -n "$UPPER" ] && $SUDO_CMD rm -rf "$UPPER" || true
     [ -n "$WORK" ] && $SUDO_CMD rm -rf "$WORK" || true
-    [ -n "$MERGED" ] && $SUDO_CMD rm -rf "$MERGED" || true
-    # By ID: TAG names the chunked image by the time this runs.
-    $SUDO_CMD podman image umount "${SRC_ID}" >/dev/null 2>&1 || true
+    [ -n "$MERGED" ] && $SUDO_CMD rmdir "$MERGED" || true
+    # Use the mounted ID even if the retained-copy path has moved TAG.
+    $SUDO_CMD podman image umount "${SRC_ID}" >/dev/null
 }
 trap cleanup EXIT
 
@@ -100,15 +102,90 @@ for attempt in 1 2 3; do
 done
 
 echo "==> Running chunkah (max 120 layers)..."
-LOADED=$($SUDO_CMD podman run --rm \
-    --pull never \
-    --security-opt label=type:unconfined_t \
-    -v "${MERGED}:/chunkah:ro" \
-    -e "CHUNKAH_ROOTFS=/chunkah" \
-    -e "CHUNKAH_CONFIG_STR=${CONFIG}" \
-    "${CHUNKAH_REF}" build --max-layers 120 --prune /sysroot/ \
-    --label ostree.commit- --label ostree.final-diffid- \
-    | $SUDO_CMD podman load)
+produce() {
+    $SUDO_CMD podman run --rm \
+        --pull never \
+        --security-opt label=type:unconfined_t \
+        -v "${MERGED}:/chunkah:ro" \
+        -e "CHUNKAH_ROOTFS=/chunkah" \
+        -e "CHUNKAH_CONFIG_STR=${CONFIG}" \
+        "${CHUNKAH_REF}" build --max-layers 120 --prune /sysroot/ \
+        --label ostree.commit- --label ostree.final-diffid-
+}
+
+# Removing an ID can delete its last unrelated tag.
+remove_untagged() {
+    local id=$1
+    shift
+    if [ "$("$@" podman image inspect --format '{{len .RepoTags}}' "$id")" = 0 ]; then
+        "$@" podman rmi --no-prune "$id" >/dev/null || true
+    fi
+}
+
+if [ "$ROOTLESS" = true ] && [ "$DROP_ROOT_COPY" = true ]; then
+    # The pinned producer emits an unnamed image. Keep stdout even on a
+    # late producer failure so we can discard a completed load.
+    EXISTING=$(podman images -a --no-trunc --format '{{.ID}}')
+    status=0
+    LOADED=$(produce | podman load) || status=$?
+    echo "$LOADED"
+    if [[ $LOADED =~ ^(Loaded\ image(\(s\))?:\ )?(sha256:)?([a-f0-9]{64})$ ]]; then
+        candidate=${BASH_REMATCH[4]}
+    else
+        echo "ERROR: expected one untagged image ID from podman load" >&2
+        exit 1
+    fi
+    # shellcheck disable=SC2329 # Invoked by the EXIT trap.
+    discard_candidate() {
+        if [[ $candidate != "$SRC_ID" ]] && ! grep -Fxq "sha256:$candidate" <<<"$EXISTING"; then
+            remove_untagged "$candidate"
+        fi
+    }
+    trap 'cleanup || echo "WARNING: mount cleanup failed" >&2; discard_candidate' EXIT
+    if (( status != 0 )); then
+        echo "ERROR: chunkah stream failed ($status)" >&2
+        exit "$status"
+    fi
+    layers=$(podman image inspect --format '{{len .RootFS.Layers}}' "$candidate")
+    if [[ $candidate == "$SRC_ID" || ! $layers =~ ^[0-9]+$ ]] || (( layers <= 1 )); then
+        echo "ERROR: invalid chunked candidate ($layers layers)" >&2
+        exit 1
+    fi
+    echo "==> Candidate $candidate, $layers layers."
+
+    # A missing UKI on the output must not turn a sealed input into an
+    # unsigned build. A failed container start must also fail the task.
+    uki_state() {
+        podman run --rm --entrypoint /bin/sh "$1" -c \
+            'if [ -f /boot/EFI/Linux/krytis.efi ]; then echo sealed; else echo unsigned; fi'
+    }
+    source_state=$(uki_state "$SRC_ID")
+    candidate_state=$(uki_state "$candidate")
+    if [[ $source_state != "$candidate_state" || ! $source_state =~ ^(sealed|unsigned)$ ]]; then
+        echo "ERROR: unexpected UKI state ($source_state -> $candidate_state)" >&2
+        exit 1
+    fi
+    if [ "$candidate_state" = sealed ]; then
+        "$(dirname "$0")/verify-composefs-digest" --image "$candidate"
+    fi
+
+    cleanup
+    trap discard_candidate EXIT
+    if [ "$(podman image inspect --format '{{.Id}}' "$TAG")" != "$SRC_ID" ]; then
+        echo "ERROR: source tag changed during chunking" >&2
+        exit 1
+    fi
+    podman tag "$candidate" "$TAG"
+    trap - EXIT
+    echo "==> Cleaning up unchunked inputs..."
+    remove_untagged "$SRC_ID"
+    $SUDO_CMD podman untag "$SRC_ID" "$TAG"
+    remove_untagged "$SRC_ID" "$SUDO_CMD"
+    echo "==> Done: $TAG is now composefs-ready."
+    exit 0
+fi
+
+LOADED=$(produce | $SUDO_CMD podman load)
 
 echo "${LOADED}"
 
@@ -153,11 +230,6 @@ if [ "${ROOTLESS}" = true ]; then
 fi
 # Same for the unchunked root-store copy, which nothing reads any more.
 $SUDO_CMD podman rmi "${SRC_ID}" >/dev/null 2>&1 || true
-if [ "${ROOTLESS}" = true ] && [ "${DROP_ROOT_COPY}" = true ]; then
-    $SUDO_CMD podman rmi "${TAG}" >/dev/null 2>&1 || true
-    echo "==> Dropped the root-store copy (--drop-root-copy)."
-fi
-
 # chunkify must not change the composefs digest (#1688: identical digests and
 # dumpfiles before and after, measured 2026-11-19). For a sealed image that is
 # what keeps the UKI valid, so check it here rather than trust it: a mismatch
