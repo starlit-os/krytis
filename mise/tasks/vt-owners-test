@@ -32,35 +32,73 @@
 
 set -uo pipefail
 
-cd "$(git rev-parse --show-toplevel)"
+cd "$(git rev-parse --show-toplevel)" || exit 1
 
 TAG="${usage_tag:-localhost/krytis:latest}"
 TREE="${usage_tree:-}"
 KEEP="${usage_keep:-false}"
 
 SCRATCH=""
+CTR=""
+# shellcheck disable=SC2329 # Invoked by the EXIT trap.
 cleanup() {
+    local status=$?
+    if [ -n "$CTR" ]; then
+        podman rm "$CTR" >/dev/null || status=1
+    fi
     if [ -n "$SCRATCH" ]; then
         if [ "$KEEP" = "true" ]; then
             echo "==> scratch kept at $SCRATCH"
         else
-            rm -rf "$SCRATCH"
+            rm -rf "$SCRATCH" || status=1
         fi
     fi
+    exit "$status"
 }
 trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+trap 'exit 129' HUP
 
 if [ -z "$TREE" ]; then
-    SCRATCH="$(mktemp -d /var/tmp/vt-owners-test.XXXXXX)"
+    # A rootless overlay mount only exists inside the user namespace. Run
+    # the unchanged --tree checks there. Only setup can request an export.
+    if [ "$KEEP" != "true" ] && image=$(podman image inspect --format '{{.Id}}' "$TAG"); then
+        podman unshare bash -s -- "$image" <<'MOUNT'
+image=$1
+root=$(podman image mount "$image") || exit 77
+trap 'podman image unmount "$image" >/dev/null || exit 1' EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+trap 'exit 129' HUP
+# A storage driver may return a writable directory instead.
+[[ "$root" = /* && "$root" != / ]] || exit 77
+case ",$(findmnt -rn -o VFS-OPTIONS -T "$root")," in
+    *,ro,*) ;;
+    *) exit 77 ;;
+esac
+usage_tree="$root" ./mise/tasks/vt-owners-test || exit 1
+MOUNT
+        status=$?
+        case "$status" in
+            77|125) echo "==> Read-only mount unavailable, exporting instead..." ;;
+            *) exit "$status" ;;
+        esac
+        TAG="$image"
+    fi
+
+    SCRATCH="$(mktemp -d /var/tmp/vt-owners-test.XXXXXX)" || exit 1
     TREE="$SCRATCH/rootfs"
-    mkdir -p "$TREE"
+    mkdir -p "$TREE" || exit 1
     echo "==> Exporting ${TAG}..."
-    CTR="$(podman create "$TAG" /bin/true 2>/dev/null)" || {
+    CTR="$(podman create "$TAG" /bin/true)" || {
         echo "==> FAILED to create a container from ${TAG} — run 'mise build' first."
         exit 1
     }
-    podman export "$CTR" | tar -x -C "$TREE" 2>/dev/null
-    podman rm "$CTR" >/dev/null
+    if ! podman export "$CTR" | tar -x -C "$TREE"; then
+        echo "==> FAILED to extract ${TAG}"
+        exit 1
+    fi
 fi
 
 # `--tree /` is the useful negative test — run the gate against the running
