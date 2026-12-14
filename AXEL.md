@@ -76,7 +76,7 @@ the lock goes while the job keeps running. So stop a job by signalling the wrapp
 or kill the job itself. The lock code is `scripts/heavy-lock-lib.sh`, and
 `mise run heavy-lock-test` (Static gates) covers it.
 
-Put `mise run heavy-lock --` in front of the `mise run …` inside a Rex pane's `sh -c` too, so
+Put `mise run heavy-lock --` in front of the `mise run …` inside a Rex pane too, so
 root steps queue the same way. The task prints `another heavy job holds … waiting` when it
 queues. Tell the owner the pane is queued, so they don't wait at a PIN prompt that hasn't
 appeared. To see whether the lock is free without queueing, run
@@ -112,7 +112,7 @@ The lock only covers jobs started under it. Two gaps remain:
     while [ -d "/proc/$pid" ]; do sleep 5 & wait $!; done'
   ```
 
-  Check `/proc/<pid>`, not `kill -0`. QEMU runs as root there, so `kill -0` from your user
+  Check `/proc/<pid>`, not `kill -0`. When QEMU runs as root, `kill -0` from your user
   fails with EPERM, and the loop would end and release the lock straight away. A missing or
   empty pidfile ends the command instead of waiting on `/proc/` forever. The QEMU process
   has daemonized out of the job's process tree, so the trap stops it. The trap is set before
@@ -170,55 +170,83 @@ contains the word `sudo` (`axel guard: sudo`), even when the word only appears i
 argument, a grep pattern or a file being written. `REX_BLOCK` is also unset, because the
 agent isn't running in a Rex pane of its own.
 
-So split a Rex pane beside the thread's stream pane and run the task there. Verified with
-`mise run boot-test` on 2026-11-29 (#1567). The owner entered the PIN and touched the key in
-the new pane, and the test passed.
+**Use a visible split in the same Rex tab as the owner's conversation.** Never
+open a separate tab for a prompt. A worker thread without its own visible pane
+uses the coordinating conversation's tab. Pass its session and stream block IDs
+to the worker. If the anchor is unclear, ask the coordinator for those IDs.
 
-1. Find the thread pane: the big stream pane that shows the thread's conversation. Each
-   thread is a window in the `axel` session, and the **window's** label is the thread's
-   opening prompt. Inside it, the stream pane is the block labelled `thread`. Its neighbours
-   are the small `compose` box (where the owner types) and the `tokens` bar.
+1. Find the large conversation pane in the `axel` session. Its label can be
+   `thread` or the beginning of the opening prompt. Both the tab and pane
+   labels may be truncated. Use a short, distinctive prefix.
 
    ```shell
    S=$(rex session ls --json | jq -r '.sessions[] | select(.label=="axel") | .session_id')
-   rex session inspect "$S" --json | jq -r --arg p "<start of the opening prompt>" \
-     '.windows[] | select(.label | startswith($p)) as $w
-      | $w.layers[].blocks[] | select(.label=="thread") | "\(.block_id)\t\($w.label)"'
+   rex session inspect "$S" --json | jq -r --arg p "<start of the opening prompt>" '
+     .windows[] | select(.label | startswith($p)) as $w
+     | $w.layers[].blocks[]
+     | select(.label=="thread" or (.label | startswith($p)))
+     | [.block_id, $w.window_id, $w.label] | @tsv'
    ```
 
-   It prints one `block-id<TAB>window label` line per match. Use the block only when exactly
-   one line comes back. Two threads can open with the same words, so if several match, make
-   the prompt prefix longer until one is left. Never pick the first match blindly, or the
-   pane opens in another thread's window.
+   Verify a unique match before splitting. The focused block can be the small
+   `compose` box or `tokens` bar. **Keep at most two task panes visible whenever
+   possible**, shared across all workers in the conversation. The coordinator
+   assigns the slots. Check the current layout before opening or moving a pane.
 
-   Anchor on that `thread` block. Don't use the window's `focused_block_id`: that is usually
-   the `compose` box. A split beside it is squeezed into the bottom row under the input,
-   where the owner has to hunt for the PIN prompt. That happened on #1582 (2026-12-12): four
-   root-step panes opened beside `compose` instead of beside the thread.
+   - **First pane** — split right of the conversation with
+     `-b <thread-block-id> --split=right --ratio 45`. Save the new block ID.
+   - **Second pane** — split below the first task pane with
+     `-b <first-task-block-id> --split=below --ratio 50`. This keeps the
+     conversation at full height.
+   - **Both occupied** — defer the next interactive step until a pane closes.
+     Wait outside `heavy-lock`, without opening another tab or starting an
+     authentication timeout. Continue independent work that needs no pane.
+     Recheck the surviving block ID before splitting below it.
 
-2. Split beside it. Run the task from the worktree, keep the pane open when it exits, and
-   tee to a log the agent can read:
+   To move a running pane into the first slot, use
+   `rex block move <pane-id> right <stream-id> -s "$S" --ratio 45`.
+   For the second slot, use
+   `rex block move <pane-id> below <first-task-block-id> -s "$S" --ratio 50`.
+
+2. **Wait for Enter only before an operation that needs sudo.** Check the actual
+   command, flags and host. Start unprivileged work immediately, including builds,
+   signing touches and `boot-test --reuse-disk` on an appropriate existing disk.
+   Heavy jobs still take the lock. For a mixed sequence, finish unprivileged
+   preparation and release its lock before waiting for the privileged step.
+
+   A fresh `boot-test` installs a disk with sudo. For both first attempts and
+   retries, wait before taking the lock so other jobs can run while the owner
+   is away (#2068, #2096, #2098).
+
+   The examples show the first slot. Substitute the second split above when
+   applicable. Replace the placeholders and use a fresh log path and your
+   own image tag, since another build can replace `latest` while the pane waits.
 
    ```shell
    rex split -s "$S" -b <thread-block-id> --split=right --ratio 45 \
-     --label "boot-test #<issue>" --keep-open --focus=false -c <worktree> --json -- \
-     sh -c 'mise run heavy-lock -- mise run boot-test --image localhost/krytis:gh<issue> 2>&1 | tee /var/tmp/<branch>-boot-test.log; echo "exit=$?" >>/var/tmp/<branch>-boot-test.log'
+     --label "boot-test #<issue> ready" --keep-open --focus=false -c <worktree> --json -- \
+     bash -c '
+       read -rp "Press Enter when ready for the FIDO2 PIN and key touch. " || exit 1
+       set -o pipefail
+       mise run heavy-lock -- mise run boot-test --image localhost/krytis:gh<issue> 2>&1 | tee /var/tmp/<issue>-boot-<attempt>.log
+     '
    ```
 
-   `heavy-lock` queues the run behind any other heavy job on the machine (§ Builds and VM runs
-   share the machine with other threads), and `--image` boots your build, not whatever
-   `latest` is by then.
+   Keep the read outside both `heavy-lock` and the logged pipeline. Closing the pane before Enter
+   or reaching EOF must leave the job unstarted. `--focus=false` preserves keyboard
+   focus while the split remains visible beside the conversation.
 
-   In `sh` the `$?` after the pipeline is `tee`'s status, so judge the run by the task's own
-   `==> boot-test PASSED` / `FAILED` line, not by `exit=`.
+3. **Tell the owner which action is due.** Give the host and exact pane label.
 
-   Always pass `--focus=false`. `rex split` focuses the new pane by default, which switches
-   the owner to the axel tab from whatever they were doing. Every pane, PIN prompts included,
-   opens in the background. The owner goes to it when told it is waiting.
-
-3. Tell the owner the pane is waiting for the PIN, and name it by its label. Then follow the log (a Monitor on
-   `tail -F` of the log, filtered to the `==> [n/5]` stage lines and PASS/FAIL), rather than
-   polling `rex capture`.
+   - **Ready** — “Press Enter in `boot-test #2068 ready` on melog when available.
+     Enter your PIN and touch the key only when prompted.” Leave the pane idle
+     until the owner presses Enter. Never send the keystroke for them.
+   - **Queued** — If `heavy-lock` reports a wait, tell the owner the lock is busy
+     and no PIN is due yet. Follow the attempt log with `tail -F`.
+   - **Authenticating** — Alert the owner when the task reaches authentication.
+     Keep credentials in the pane. Never ask for a PIN in chat or capture a live
+     credential prompt.
+   - **Running** — Follow stage messages and the final pass or failure in the log.
 
 4. Close the pane yourself once it has nothing left to show, with
    `rex block close <block-id>`. `--keep-open` is there so a pane outlives its command, not so
@@ -237,26 +265,30 @@ the new pane, and the test passed.
 
 ### `iso-boot-live` the same way
 
-`iso-boot-live` needs root for `/dev/kvm`, so it goes in a pane too. Build the ISO with
-`--debug` first, or the live session has no sshd to wait for. Chain both in one pane, split
-below the boot-test pane or beside the stream. Put `echo exit=$?` inside the braces so it
-reports the chain's status, not `tee`'s. Both steps run under `heavy-lock`. The second is the
-locked `iso-boot-live` command from § Builds and VM runs share the machine with other threads,
-saved as a script, because a lock around `mise run iso-boot-live` alone ends when QEMU
-daemonizes:
+Build the debug ISO immediately under its own lock. The debug flag enables
+sshd. On hosts where the current user can read `/dev/kvm`, start the live VM
+immediately too. Otherwise `iso-boot-live` tries sudo, so pause just before
+the second lock. Keep that lock until the daemonized VM exits.
 
 ```shell
-rex split -s <session-id> -b <anchor-block-id> --split=below \
+rex split -s "$S" -b <thread-block-id> --split=right --ratio 45 \
   --label "iso-boot-live #<issue>" --keep-open --focus=false -c <worktree> --json -- \
-  sh -c '{ mise run heavy-lock -- mise run build-iso --debug && mise run heavy-lock -- bash /var/tmp/<branch>-iso-live.sh; echo "exit=$?"; } 2>&1 | tee /var/tmp/<branch>-iso.log'
+  bash -c '
+    set -eo pipefail
+    mise run heavy-lock -- mise run build-iso --debug 2>&1 | tee /var/tmp/<issue>-iso-<attempt>.log
+    if [[ ! -r /dev/kvm ]]; then
+      read -rp "Press Enter when ready for the FIDO2 PIN and key touch. " || exit 1
+    fi
+    mise run heavy-lock -- bash /var/tmp/<issue>-iso-live.sh 2>&1 | tee -a /var/tmp/<issue>-iso-<attempt>.log
+  '
 ```
 
-Here `/var/tmp/<branch>-iso-live.sh` holds the `bash -c` body of that command. The pane stays
+Here `/var/tmp/<issue>-iso-live.sh` holds the `bash -c` body of that command. The pane stays
 busy while the VM is up, and stopping the VM as described there ends it and releases the lock.
 
 `iso-boot-live` daemonizes QEMU and returns once SSH answers, leaving the VM up. The agent
 then checks the live session from its own shell, with no root needed: liveuser's password is
 `live` (`scripts/e2e-lib.sh`), and SSH listens on port 2224.
 
-The same pattern fits `generate-disk`, and a `git commit` whose signing touch the owner keeps
-missing from the agent's shell.
+Use the Enter prompt for `generate-disk`, which needs sudo. A signing touch
+alone never calls for an Enter prompt.
