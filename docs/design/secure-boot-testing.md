@@ -574,7 +574,7 @@ The lesson generalises past TPMs: **a `Condition*=` that our test bed never sati
 converts a test into a no-op that still reports success.** Worth auditing the other
 units we rely on for conditions the VMs cannot meet.
 
-`mise run tpm-boot-test` closes it — swtpm in a container, the UKI booted from a
+`mise run tpm-boot-test` closes it — swtpm on the host or in Fedora, the UKI booted from a
 synthetic ESP, and a `--no-tpm` control whose passing *demonstrates* the blind spot
 rather than describing it.
 
@@ -654,8 +654,8 @@ whatever fisherman does on TPM hardware, which is most of the hardware krytis ta
 was never run.
 
 `mise run tpm-install-test` installs with that recipe and boots the result twice
-against one persistent swtpm state (`tpm-boot-test`'s container approach, one swtpm
-process per boot). The first full run, 2026-10-15, against a sealed ISO built from
+against one persistent swtpm state, restarting the emulator for each boot.
+The first full run, 2026-10-15, against a sealed ISO built from
 `main` with tuna-os/bootc-installer v2026.10.09-9f2b0199 (fisherman `b0348d9`):
 
 - fisherman logs "TPM2 auto-unlock will be enrolled on first boot" and exits 0;

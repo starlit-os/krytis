@@ -11,6 +11,7 @@
 #USAGE flag "--smp <n>" default="8" help="QEMU vCPU count"
 #USAGE flag "--disk <path>" default="/var/tmp/krytis-install.img" help="Install target disk image"
 #USAGE flag "--scratch <path>" default="/var/tmp/krytis-scratch.img" help="Scratch disk for /var/tmp in the live VM"
+#USAGE flag "--tpm-socket <path>" help="Attach a running swtpm to the live installer VM only"
 #USAGE flag "--ssh-port <port>" default="2224" help="SSH port forwarded from the live VM"
 
 set -euo pipefail
@@ -20,7 +21,7 @@ REPO_ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 source "${REPO_ROOT}/scripts/e2e-lib.sh"
 
 # argc-fallback: parse flags when invoked directly (not via mise run).
-CLI_ISO="" CLI_PAYLOAD_REF="" CLI_INSTALL_ONLY="" CLI_SECURE="" CLI_EXPECT_FAIL=""
+CLI_TPM_SOCKET="" CLI_ISO="" CLI_PAYLOAD_REF="" CLI_INSTALL_ONLY="" CLI_SECURE="" CLI_EXPECT_FAIL=""
 CLI_LUKS_PASSPHRASE="" CLI_ENCRYPTION_TYPE="" CLI_MEM="" CLI_SMP="" CLI_DISK="" CLI_SCRATCH="" CLI_SSH_PORT=""
 while [ $# -gt 0 ]; do
     case "$1" in
@@ -35,6 +36,7 @@ while [ $# -gt 0 ]; do
         --smp)             CLI_SMP="$2";             shift 2 ;;
         --disk)            CLI_DISK="$2";            shift 2 ;;
         --scratch)         CLI_SCRATCH="$2";         shift 2 ;;
+        --tpm-socket)      CLI_TPM_SOCKET="$2";      shift 2 ;;
         --ssh-port)        CLI_SSH_PORT="$2";        shift 2 ;;
         *) break ;;
     esac
@@ -113,6 +115,7 @@ echo "=== [1/4] Booting live ISO ($([[ -n "${KRYTIS_LIVE_OVMF_VARS:-}" ]] && ech
     --iso "${ISO}" \
     --disk "${QEMU_DISK}" \
     --scratch "${SCRATCH_DISK}" \
+    --tpm-socket "${CLI_TPM_SOCKET:-${usage_tpm_socket:-}}" \
     --monitor "${MONITOR_LIVE}" \
     --serial "${SERIAL_LIVE}" \
     --ssh-port "${SSH_PORT}" \

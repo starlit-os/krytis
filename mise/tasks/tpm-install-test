@@ -93,7 +93,12 @@ if [[ ! -f "${ISO}" ]]; then
     exit 1
 fi
 command -v qemu-system-x86_64 &>/dev/null || { echo "ERROR: needs qemu-system-x86_64 on the host." >&2; exit 1; }
-command -v podman &>/dev/null || { echo "ERROR: needs podman (swtpm runs in a container)." >&2; exit 1; }
+source scripts/swtpm-test.sh
+SWTPM_CTR=""
+if [[ -n "${TPM_TEST_IMAGE:-}" ]] || ! command -v swtpm >/dev/null; then
+    command -v podman >/dev/null || { echo "ERROR: need swtpm or podman." >&2; exit 1; }
+    SWTPM_CTR="krytis-tpm-install-$$"
+fi
 [[ -r /dev/kvm ]] || { echo "ERROR: /dev/kvm not readable — KVM is required." >&2; exit 1; }
 # Same --debug check as luks-install-test: the install is driven over SSH.
 DEBUG_DROPIN="etc/ssh/sshd_config.d/05-live-debug.conf"
@@ -105,9 +110,9 @@ if ! unsquashfs -offset "${SFS_OFFSET}" -cat "${ISO}" "${DEBUG_DROPIN}" >/dev/nu
 fi
 
 ISO_ABS="$(realpath "${ISO}")"
-INSTALL_DISK="/var/tmp/krytis-install.img"   # fixed by iso-e2e-test
 WORKDIR=$(mktemp -d /var/tmp/krytis-tpm-install.XXXXXX)
-SWTPM_CTR="krytis-tpm-install-$$"
+# Even a probe-only run executes cleanup. Never claim another test's disk.
+INSTALL_DISK="${WORKDIR}/install.img"
 mkdir -p "${WORKDIR}/tpm/state"
 
 REUSE_DISK="${usage_reuse_disk:-}"
@@ -119,11 +124,11 @@ fi
 QEMU_PID=""
 cleanup() {
     [[ -n "${QEMU_PID}" ]] && kill -9 "${QEMU_PID}" 2>/dev/null || true
-    podman rm -f "${SWTPM_CTR}" >/dev/null 2>&1 || true
+    stop_swtpm
+    if [[ -n "${SWTPM_CTR}" ]]; then
+        podman rm -f "${SWTPM_CTR}" >/dev/null 2>&1 || true
+    fi
     if [[ "${KEEP}" -eq 1 ]]; then
-        # Off the shared path: iso-boot-live reuses /var/tmp/krytis-install.img when
-        # it exists, so leaving this LUKS disk there breaks the next
-        # iso-install-test with "unknown filesystem type 'crypto_LUKS'" (#1282).
         KEPT_DISK="${INSTALL_DISK}"
         if [[ -z "${REUSE_DISK}" && -f "${INSTALL_DISK}" ]]; then
             KEPT_DISK=/var/tmp/krytis-tpm-install-kept.img
@@ -131,10 +136,12 @@ cleanup() {
         fi
         echo "==> Kept ${WORKDIR} (swtpm state, serial logs, facts) and ${KEPT_DISK}"
     else
-        # swtpm wrote the state as the container's root, which is the host user
-        # under rootless podman, but `podman unshare` covers a remapped uid too.
-        podman unshare rm -rf "${WORKDIR}" 2>/dev/null || rm -rf "${WORKDIR}"
-        [[ -n "${REUSE_DISK}" ]] || rm -f "${INSTALL_DISK}"
+        if [[ -n "${SWTPM_CTR}" ]]; then
+            # A remapped container uid may own the state.
+            podman unshare rm -rf "${WORKDIR}" 2>/dev/null || rm -rf "${WORKDIR}"
+        else
+            rm -rf "${WORKDIR}"
+        fi
     fi
 }
 # e2e-lib.sh owns the EXIT trap (its askpass shim registers there too), so
@@ -146,20 +153,24 @@ echo "    iso:      ${ISO_ABS}"
 echo "    payload:  ${PAYLOAD_REF}"
 echo "    workdir:  ${WORKDIR}"
 
-# swtpm is not on the host (krytis doesn't ship it), so it runs in a container,
-# the way tpm-boot-test does it. The host's QEMU connects to its control socket
-# through the bind mount. One long-lived container, and one swtpm process per
-# boot: swtpm exits when QEMU disconnects, and its state directory carries the
-# TPM across boots, which is the whole point of booting twice.
-# label=disable: the socket is created by a container process and connected to
-# by an unconfined host one.
-RUNNER_IMAGE="${TPM_TEST_IMAGE:-docker.io/library/fedora:41}"
-echo "==> [0/4] Starting the swtpm container (${RUNNER_IMAGE}) in the background"
-podman run -d --rm --name "${SWTPM_CTR}" --security-opt label=disable \
-    -v "${WORKDIR}/tpm:/tpm" "${RUNNER_IMAGE}" bash -c \
-    'dnf install -y -q swtpm swtpm-tools procps-ng >/tpm/dnf.log 2>&1 && touch /tpm/ready; exec sleep infinity' >/dev/null
+# Reuse state across boots, but start a new process for each connection.
+if [[ -z "${SWTPM_CTR}" ]]; then
+    echo "==> [0/4] Using host swtpm"
+else
+    # label=disable: the socket is created by a container process and connected to
+    # by an unconfined host one.
+    RUNNER_IMAGE="${TPM_TEST_IMAGE:-docker.io/library/fedora:41}"
+    echo "==> [0/4] Starting the swtpm container (${RUNNER_IMAGE}) in the background"
+    podman run -d --rm --name "${SWTPM_CTR}" --security-opt label=disable \
+        -v "${WORKDIR}/tpm:/tpm" "${RUNNER_IMAGE}" bash -c \
+        'dnf install -y -q swtpm swtpm-tools procps-ng >/tpm/dnf.log 2>&1 && touch /tpm/ready; exec sleep infinity' >/dev/null
+fi
 
 start_swtpm() {
+    if [[ -z "${SWTPM_CTR}" ]]; then
+        start_local_swtpm "${WORKDIR}/tpm" "$1"
+        return
+    fi
     for _ in $(seq 1 120); do [[ -f "${WORKDIR}/tpm/ready" ]] && break; sleep 2; done
     [[ -f "${WORKDIR}/tpm/ready" ]] || { echo "ERROR: swtpm never installed in the container:" >&2; cat "${WORKDIR}/tpm/dnf.log" >&2; return 1; }
     # swtpm holds a .lock in the state dir; a previous boot's process that has
@@ -224,10 +235,14 @@ echo "==> [1/4] Live ISO boot + install with encryption.type=tpm2-luks-passphras
 if [[ -n "${REUSE_DISK}" ]]; then
     echo "    skipped: --reuse-disk ${INSTALL_DISK}"
 else
+    # Fisherman checks for a usable TPM again as root when validating the recipe.
+    start_swtpm install
     set +e
     LUKS_PASSPHRASE="${PASSPHRASE}" LUKS_ENCRYPTION_TYPE=tpm2-luks-passphrase \
         "${REPO_ROOT}/mise/tasks/iso-e2e-test" \
             --iso "${ISO_ABS}" \
+            --disk "${INSTALL_DISK}" --scratch "${WORKDIR}/scratch.img" \
+            --tpm-socket "${WORKDIR}/tpm/swtpm.sock" \
             --payload-ref "${PAYLOAD_REF}" \
             --luks-passphrase "${PASSPHRASE}" \
             --encryption-type tpm2-luks-passphrase \
