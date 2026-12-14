@@ -1747,6 +1747,9 @@ at first boot ran for about 10 minutes.
 owner. Use a visible Rex split beside the conversation, including for retries.
 Under Axel, follow [AXEL.md](../../AXEL.md) to identify the stream block in the
 owner's tab. A worker with no visible tab uses the coordinator's anchor.
+Allow two task panes across all workers when possible. Put the first to the
+right of the conversation and the second below the first. When both are in
+use, wait for a free slot before opening another pane or taking the lock.
 
 **Wait for Enter only for a step that needs sudo.** Start builds, ordinary signing
 and unprivileged VM runs immediately. Finish any unprivileged preparation first.

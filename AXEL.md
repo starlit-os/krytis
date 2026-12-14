@@ -189,10 +189,24 @@ to the worker. If the anchor is unclear, ask the coordinator for those IDs.
    ```
 
    Verify a unique match before splitting. The focused block can be the small
-   `compose` box or `tokens` bar. Use the stream block as the anchor. Stack
-   additional prompts below the first split in that tab. To bring an existing
-   pane into the tab without restarting its job, use
+   `compose` box or `tokens` bar. **Keep at most two task panes visible whenever
+   possible**, shared across all workers in the conversation. The coordinator
+   assigns the slots. Check the current layout before opening or moving a pane.
+
+   - **First pane** — split right of the conversation with
+     `-b <thread-block-id> --split=right --ratio 45`. Save the new block ID.
+   - **Second pane** — split below the first task pane with
+     `-b <first-task-block-id> --split=below --ratio 50`. This keeps the
+     conversation at full height.
+   - **Both occupied** — defer the next interactive step until a pane closes.
+     Wait outside `heavy-lock`, without opening another tab or starting an
+     authentication timeout. Continue independent work that needs no pane.
+     Recheck the surviving block ID before splitting below it.
+
+   To move a running pane into the first slot, use
    `rex block move <pane-id> right <stream-id> -s "$S" --ratio 45`.
+   For the second slot, use
+   `rex block move <pane-id> below <first-task-block-id> -s "$S" --ratio 50`.
 
 2. **Wait for Enter only before an operation that needs sudo.** Check the actual
    command, flags and host. Start unprivileged work immediately, including builds,
@@ -204,7 +218,8 @@ to the worker. If the anchor is unclear, ask the coordinator for those IDs.
    retries, wait before taking the lock so other jobs can run while the owner
    is away (#2068, #2096, #2098).
 
-   Replace the placeholders first. Use a fresh log path for each attempt and your
+   The examples show the first slot. Substitute the second split above when
+   applicable. Replace the placeholders and use a fresh log path and your
    own image tag, since another build can replace `latest` while the pane waits.
 
    ```shell
