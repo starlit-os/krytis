@@ -161,6 +161,7 @@ depends:
   # base-system, not desktop: lid policy applies at the greeter and on the
   # console too, where no session exists to lock. #558, #1774.
   - config/logind-lid.bst
+  - config/lid-unplug-suspend.bst
 
   # ── Container / toolbox (from gnome-build-meta) ────────────────────
   # distrobox, toolbox and android-udev-rules moved out of gnome-build-meta's own

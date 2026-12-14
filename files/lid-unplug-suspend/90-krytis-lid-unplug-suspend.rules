@@ -1,0 +1,9 @@
+# logind misses charger changes (#1783). Seed on add, act only on a falling
+# edge. Repeated offline events can restart a finished SYSTEMD_WANTS oneshot.
+SUBSYSTEM!="power_supply", GOTO="krytis_lid_end"
+ACTION!="add|change", GOTO="krytis_lid_end"
+ATTR{type}!="Mains", GOTO="krytis_lid_end"
+IMPORT{db}="KRYTIS_MAINS_ONLINE"
+ACTION=="change", ENV{KRYTIS_MAINS_ONLINE}=="1", ATTR{online}=="0", RUN+="/usr/bin/systemctl --no-block start krytis-lid-unplug-suspend.service"
+ENV{KRYTIS_MAINS_ONLINE}="$attr{online}"
+LABEL="krytis_lid_end"
