@@ -1001,9 +1001,25 @@ passes `--disable-hardening` to swtpm. Keep hardening enabled on updates.
 
 For `iso-boot-live --tpm-socket`, pass the Unix control socket of a running
 `swtpm socket --tpm2` process. Restart the emulator for each boot and reuse
-the same state directory to preserve the guest TPM. The automated tasks still
-use Fedora containers. `tpm-install-test` runs the emulator there and uses host
-QEMU, while `tpm-boot-test` also gets QEMU and OVMF from Fedora.
+the same state directory to preserve the guest TPM. Both tests
+prefer host tools. `tpm-install-test` needs host QEMU and falls back to running
+only swtpm in Fedora. `tpm-boot-test` runs the whole VM in Fedora if plain
+OVMF, QEMU or the required emulator is missing. Its `--no-tpm` control skips
+the emulator check. It still uses Podman to extract the UKI from the sealed image.
+
+Set `TPM_TEST_IMAGE` to a Fedora image to exercise the container path even on
+a host with swtpm. In either mode, `tpm-install-test` gives the installer private
+disk and scratch paths so even a probe-only run leaves other tests' disks alone.
+
+The probe and install are separate live boots. Pass the control socket through
+`iso-e2e-test --tpm-socket` for the install too. The GUI probe runs unprivileged
+and must report the TPM unusable (#1276). Fisherman validates the explicit TPM
+recipe as root and needs to see a TPM there.
+
+In the sealed UKI test, look for `Extended PCR index 11 with 'enter-initrd'`.
+Other pcrextend processes measure separators. A debug message about missing
+`libcrypto.so.4` can precede a successful load of `libcrypto.so.3`. Keep kmsg
+rate limiting off in this synthetic guest so the serial log captures the extension.
 
 ### `boot-vm` is headless on a krytis host — there is no window to type into
 

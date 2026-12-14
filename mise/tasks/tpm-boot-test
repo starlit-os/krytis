@@ -5,7 +5,7 @@
 #USAGE flag "--keep" help="Keep the workdir (ESP, varstore, serial log) for inspection"
 
 # The gate every other test was missing. systemd-pcrphase-initrd.service is guarded
-# by ConditionSecurity=measured-uki, which is only satisfied when systemd-stub
+# by ConditionSecurity=measured-os, which is only satisfied when systemd-stub
 # measured the UKI — and that needs a TPM. QEMU has none in boot-test,
 # selfenroll-test, upgrade-test or iso-install-test, so the unit is silently SKIPPED
 # in all of them and they pass on an image that reboot-loops on real hardware (#466).
@@ -15,7 +15,7 @@
 #
 # Deliberately boots the UKI alone from a synthetic ESP: no install, no disk, no
 # composefs. The barrier runs Before=sysinit.target, long before anything needs a
-# root filesystem, so a failure here can only be about TPM measurement. ~40s.
+# root filesystem, so a failure here can only be about TPM measurement. The synthetic guest times out after 150 seconds.
 #
 # Secure Boot is off on purpose: the stub measures whenever a TPM is present,
 # independent of Secure Boot, and with enforcement off it also honours the SMBIOS
@@ -42,9 +42,8 @@ podman image exists "${IMAGE}" || {
     exit 1
 }
 
-# swtpm is not packaged on every workstation and needs no privileges in a container,
-# so the VM runs inside one. /dev/kvm must be accessible to it; on this project's
-# hosts it is 0666, and --group-add keep-groups covers the group-permission case.
+. scripts/ovmf-paths.sh
+# An explicit runner image also lets a Krytis host exercise the fallback.
 RUNNER_IMAGE="${TPM_TEST_IMAGE:-docker.io/library/fedora:41}"
 command -v podman >/dev/null || { echo "ERROR: podman not found." >&2; exit 1; }
 [ -r /dev/kvm ] || { echo "ERROR: /dev/kvm not readable — KVM is required." >&2; exit 1; }
@@ -71,85 +70,46 @@ export MTOOLS_SKIP_CHECK=1
 mmd -i "${WORKDIR}/esp.img" ::/EFI ::/EFI/BOOT
 mcopy -i "${WORKDIR}/esp.img" "${WORKDIR}/uki.efi" ::/EFI/BOOT/BOOTX64.EFI
 
-cat > "${WORKDIR}/run.sh" <<'GUEST'
-#!/bin/bash
-set -uo pipefail
-. /repo/scripts/ovmf-paths.sh
-CODE=$(ovmf_code_plain) || exit 1
-VARS=$(ovmf_vars_plain) || exit 1
-cp "$VARS" /work/vars.fd
-
-TPM_ARGS=()
-if [ "${WITH_TPM}" = yes ]; then
-    mkdir -p /work/tpmstate
-    swtpm socket --tpm2 --tpmstate dir=/work/tpmstate \
-           --ctrl type=unixio,path=/work/swtpm.sock --daemon --log level=1 || exit 1
-    sleep 1
-    TPM_ARGS=(-chardev socket,id=chrtpm,path=/work/swtpm.sock
-              -tpmdev emulator,id=tpm0,chardev=chrtpm
-              -device tpm-tis,tpmdev=tpm0)
-fi
-
-# ignore_loglevel defeats the UKI's baked `quiet`; systemd-pcrextend logs its own
-# failure to kmsg, which is otherwise invisible and cost real debugging time.
-# log_target=kmsg is load-bearing, not decoration: without it systemd's
-# "ConditionSecurity=… succeeded/failed" debug lines never reach the serial log, and
-# the skipped-versus-ran distinction this whole test rests on becomes unobservable.
-EXTRA='io.systemd.stub.kernel-cmdline-extra=console=ttyS0 loglevel=7 ignore_loglevel systemd.log_level=debug systemd.log_target=kmsg systemd.show_status=1'
-
-# -no-reboot turns FailureAction=reboot-force into a clean QEMU exit instead of a
-# loop, which is the difference between a test and a hang.
-timeout 150 qemu-system-x86_64 \
-    -enable-kvm -m 2048 -cpu host -smp 2 -machine q35 \
-    -drive "if=pflash,format=raw,readonly=on,file=${CODE}" \
-    -drive "if=pflash,format=raw,file=/work/vars.fd" \
-    -drive "file=/work/esp.img,format=raw,if=virtio" \
-    "${TPM_ARGS[@]}" \
-    -smbios "type=11,value=${EXTRA}" \
-    -display none -no-reboot \
-    -serial file:/work/serial.log
-GUEST
-chmod +x "${WORKDIR}/run.sh"
-
 WITH_TPM=yes; [ -n "${NO_TPM}" ] && WITH_TPM=no
 echo "==> [3/3] Booting under QEMU (tpm=${WITH_TPM})..."
-podman run --rm --device /dev/kvm --group-add keep-groups \
-    -v "${WORKDIR}:/work" -v "$(pwd):/repo:ro" \
-    -e WITH_TPM="${WITH_TPM}" \
-    "${RUNNER_IMAGE}" bash -c \
-    'dnf install -y -q qemu-system-x86-core swtpm swtpm-tools edk2-ovmf >/dev/null 2>&1 || {
-        echo "ERROR: could not install qemu/swtpm/edk2-ovmf in ${0}" >&2; exit 1; }
-     bash /work/run.sh' || true
+if [[ -z "${TPM_TEST_IMAGE:-}" ]] && command -v qemu-system-x86_64 >/dev/null &&
+    { [[ "${WITH_TPM}" == no ]] || command -v swtpm >/dev/null; } &&
+    ovmf_code_plain &>/dev/null && ovmf_vars_plain &>/dev/null; then
+    echo "    Using host VM tools"
+    SCRIPTS="$PWD/scripts"
+    (cd "${WORKDIR}" && WITH_TPM="${WITH_TPM}" bash "${SCRIPTS}/tpm-boot-runner.sh" "${SCRIPTS}") || true
+else
+    echo "    Using VM tools in ${RUNNER_IMAGE}"
+    podman run --rm --device /dev/kvm --group-add keep-groups \
+        -v "${WORKDIR}:/work" -v "$(pwd):/repo:ro" \
+        -e WITH_TPM="${WITH_TPM}" \
+        "${RUNNER_IMAGE}" bash -c \
+        'dnf install -y -q qemu-system-x86-core swtpm swtpm-tools edk2-ovmf >/dev/null 2>&1 || {
+            echo "ERROR: could not install qemu/swtpm/edk2-ovmf in ${0}" >&2; exit 1; }
+         cd /work && bash /repo/scripts/tpm-boot-runner.sh /repo/scripts' || true
+fi
 
 LOG="${WORKDIR}/serial.log"
 [ -s "${LOG}" ] || { echo "FAIL: no serial output — the guest never ran." >&2; exit 1; }
 
 echo "==> Verdict"
-# `|| true` matters: under `set -o pipefail` a grep with no matches exits 1 and takes
-# the whole task down before any verdict runs — which is exactly what happened to the
-# no-TPM control, whose log legitimately contains none of these strings.
-grep -aE 'measured-uki|PCR Barrier|pcrextend\[|Forcibly rebooting' "${LOG}" |
+# Other pcrextend processes measure os-separator even on the same boot.
+# Only enter-initrd proves this barrier ran. A missing optional library
+# (e.g. libcrypto.so.4 before loading .3) is not a measurement failure.
+grep -aE 'enter-initrd|PCR Barrier|libtss2-tcti-device|TPM2 support not installed|TPM device not usable|Forcibly rebooting' "${LOG}" |
     sed 's/^/    /' | head -8 || true
 
-# Every signal here is chosen for durability, because three earlier attempts at this
-# block reported the wrong cause:
-#
-#   - NEVER match the unit name. systemd's console status lines truncate it with an
-#     ellipsis ("systemd-pcrphase-i…service"), so `grep systemd-pcrphase-initrd`
-#     silently never matches.
-#   - `pcrextend[NNN]:` is the reliable proof the barrier RAN: it is a kmsg line,
-#     logged in full, and only exists if the unit's conditions passed and it forked.
-#   - Skipping is detected by ABSENCE. The "ConditionSecurity=… failed" line only
-#     reaches serial under log_target=console, while pcrextend's error needs
-#     log_target=kmsg; the error is worth more, so absence carries the skip.
 booted() {
     grep -aqE 'systemd [0-9]+.* running in system mode|Starting ' "${LOG}"
 }
 ran_barrier() {
-    grep -aqE "pcrextend\[[0-9]+\]:|(Starting|Failed to start).*PCR Barrier \(initrd\)|measured-uki succeeded" "${LOG}"
+    grep -aqE "pcrextend\[[0-9]+\]: .*'enter-initrd'|(Starting|Finished|Failed to start).*PCR Barrier \(initrd\)" "${LOG}"
+}
+extended_barrier() {
+    grep -aqE "pcrextend\[[0-9]+\]: Extended PCR index 11 with 'enter-initrd'" "${LOG}"
 }
 measurement_broke() {
-    grep -aqE "pcrextend\[[0-9]+\]: (Shared library|TPM2 support not installed|TPM device not usable)" "${LOG}"
+    grep -aqE "pcrextend\[[0-9]+\]: (Shared library 'libtss2-tcti-device[.]so[.]0' is not available|TPM2 support not installed|TPM device not usable)" "${LOG}"
 }
 force_rebooted() {
     grep -aq 'Forcibly rebooting' "${LOG}"
@@ -167,13 +127,13 @@ booted || {
 
 if [ "${WITH_TPM}" = no ]; then
     # The control. Proves the other gates' silence is the condition, not luck.
-    if ! ran_barrier; then
+    if ! ran_barrier && ! barrier_failed; then
         echo "==> PASS (control): booted, and the barrier never ran — no TPM means"
-        echo "    ConditionSecurity=measured-uki cannot be satisfied. This is exactly what"
+        echo "    ConditionSecurity=measured-os cannot be satisfied. This is exactly what"
         echo "    every other QEMU gate sees, and why none of them can catch #466."
         exit 0
     fi
-    echo "FAIL: the barrier ran without a TPM, which should be impossible." >&2
+    echo "FAIL: unexpected barrier activity or reboot in the no-TPM control." >&2
     exit 1
 fi
 
@@ -191,11 +151,11 @@ if barrier_failed; then
     exit 1
 fi
 
-if ! ran_barrier; then
-    echo "FAIL: a TPM was attached but the barrier never ran, so this proved nothing." >&2
-    echo "      systemd-stub did not measure — check -device tpm-tis and swtpm." >&2
+if ! extended_barrier; then
+    echo "FAIL: no successful enter-initrd extension of PCR 11 was recorded." >&2
+    echo "      Check serial logging, -device tpm-tis and swtpm." >&2
     exit 1
 fi
 
-echo "==> PASS: the UKI was measured against a real TPM and the PCR barrier completed,"
+echo "==> PASS: the UKI was measured against an emulated TPM and the PCR barrier completed,"
 echo "    so a TPM-equipped machine boots past it."
