@@ -1,12 +1,8 @@
 kind: script
 
 build-depends:
-  - freedesktop-sdk.bst:components/fakecap.bst
-  - freedesktop-sdk.bst:components/glib.bst
-  - freedesktop-sdk.bst:components/fontconfig.bst
-  - freedesktop-sdk.bst:vm/prepare-image.bst
+  - oci/krytis/image-tools.bst
   - oci/krytis/init-scripts.bst
-  - oci/krytis/metadata-dump.bst
   - filename: oci/krytis/filesystem.bst
     config:
       location: /layer
