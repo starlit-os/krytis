@@ -1016,6 +1016,11 @@ The probe and install are separate live boots. Pass the control socket through
 and must report the TPM unusable (#1276). Fisherman validates the explicit TPM
 recipe as root and needs to see a TPM there.
 
+On Fedora 43 the legacy 2 MiB OVMF pair exposed a TPM to Linux but supplied
+no EFI TPM event log. The stub did not measure the UKI. Prefer the matching
+plain `OVMF_CODE_4M.qcow2` and `OVMF_VARS_4M.qcow2` files there. Both pflash
+drives need `format=qcow2`. Krytis ships raw firmware instead.
+
 In the sealed UKI test, look for `Extended PCR index 11 with 'enter-initrd'`.
 Other pcrextend processes measure separators. A debug message about missing
 `libcrypto.so.4` can precede a successful load of `libcrypto.so.3`. Keep kmsg

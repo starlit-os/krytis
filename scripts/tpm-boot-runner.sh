@@ -4,8 +4,18 @@ set -euo pipefail
 . "$1/ovmf-paths.sh"
 . "$1/swtpm-test.sh"
 trap stop_swtpm EXIT
-CODE=$(ovmf_code_plain)
-VARS=$(ovmf_vars_plain)
+# Fedora 43's legacy 2 MiB OVMF boots with a TPM but no EFI TPM event log.
+# Select the matching 4 MiB pair together and tell QEMU its actual format.
+FW=/usr/share/edk2/ovmf
+if [[ -f "$FW/OVMF_CODE_4M.qcow2" && -f "$FW/OVMF_VARS_4M.qcow2" ]]; then
+    CODE="$FW/OVMF_CODE_4M.qcow2"
+    VARS="$FW/OVMF_VARS_4M.qcow2"
+    FORMAT=qcow2
+else
+    CODE=$(ovmf_code_plain)
+    VARS=$(ovmf_vars_plain)
+    FORMAT=raw
+fi
 cp "$VARS" vars.fd
 
 TPM_ARGS=()
@@ -24,8 +34,8 @@ EXTRA='io.systemd.stub.kernel-cmdline-extra=console=ttyS0 printk.devkmsg=on logl
 # loop, which is the difference between a test and a hang.
 timeout 150 qemu-system-x86_64 \
     -enable-kvm -m 2048 -cpu host -smp 2 -machine q35 \
-    -drive "if=pflash,format=raw,readonly=on,file=${CODE}" \
-    -drive "if=pflash,format=raw,file=vars.fd" \
+    -drive "if=pflash,format=${FORMAT},readonly=on,file=${CODE}" \
+    -drive "if=pflash,format=${FORMAT},file=vars.fd" \
     -drive "file=esp.img,format=raw,if=virtio" \
     "${TPM_ARGS[@]}" \
     -smbios "type=11,value=${EXTRA}" \
