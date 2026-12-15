@@ -1,8 +1,8 @@
 --- a/src/config/config_types.h
 +++ b/src/config/config_types.h
-@@ -1373,7 +1373,7 @@
+@@ -1378,7 +1378,7 @@
    bool showLocation = true;
-   bool appIconColorize = false;
+   AppIconSource appIconSource = AppIconSource::DESKTOP;
    std::optional<ColorSpec> appIconColor;
 -  bool launchAppsAsSystemdServices = false;
 +  bool launchAppsAsSystemdServices = true;

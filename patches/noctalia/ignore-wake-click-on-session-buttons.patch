@@ -25,10 +25,10 @@ Ignored actions are logged at debug level. Password entry is never guarded.
 Krytis-only carry for now. Proposing it upstream is the owner's call (Upstream Gate).
 
 diff --git a/meson.build b/meson.build
-index 5a76c8d83..26ced36bc 100644
+index b8653f169..fee4d6419 100644
 --- a/meson.build
 +++ b/meson.build
-@@ -642,6 +642,7 @@ _noctalia_sources = files(
+@@ -648,6 +648,7 @@ _noctalia_sources = files(
    'src/shell/greeter/greeter_appearance_sync.cpp',
    'src/shell/lockscreen/lock_screen.cpp',
    'src/shell/lockscreen/lockscreen_session_actions.cpp',
@@ -36,7 +36,7 @@ index 5a76c8d83..26ced36bc 100644
    'src/shell/lockscreen/lock_surface.cpp',
    'src/shell/lockscreen/lockscreen_transition_cover.cpp',
    'src/shell/notification/notification_toast.cpp',
-@@ -1300,6 +1301,7 @@ if build_tests
+@@ -1315,6 +1316,7 @@ if build_tests
      'launcher_category_state',
      'location_service',
      'lockscreen_session_actions',
@@ -45,10 +45,10 @@ index 5a76c8d83..26ced36bc 100644
      'monitor_selector',
      'network_display',
 diff --git a/src/app/application_services.cpp b/src/app/application_services.cpp
-index 3e5240807..dbaea5302 100644
+index 533457fff..b74822313 100644
 --- a/src/app/application_services.cpp
 +++ b/src/app/application_services.cpp
-@@ -1204,6 +1204,8 @@ void Application::initSystemBusServices() {
+@@ -1248,6 +1248,8 @@ void Application::initSystemBusServices() {
            // Idle grace overlay must not survive suspend; hide on both edges as a fallback when
            // fade-complete cleanup races with process freeze.
            m_idleGraceOverlay.hide();
@@ -58,7 +58,7 @@ index 3e5240807..dbaea5302 100644
              // Sleep-related locks must never offer passwordless unlock: revoke
              // before handling the transition so locks already pending or engaged
 diff --git a/src/shell/lockscreen/lock_screen.cpp b/src/shell/lockscreen/lock_screen.cpp
-index 32fb894a7..23cc314db 100644
+index ac20ccbdb..8b29bf895 100644
 --- a/src/shell/lockscreen/lock_screen.cpp
 +++ b/src/shell/lockscreen/lock_screen.cpp
 @@ -17,6 +17,7 @@
@@ -95,7 +95,7 @@ index 32fb894a7..23cc314db 100644
    m_graceAllowed = true;
    kLog.debug("lock requested, grace starts at {}", m_lockedAtMillis);
    if (m_wayland->extension<ShellGlobals>().sessionLockManager() == nullptr) {
-@@ -594,8 +601,7 @@ bool LockScreen::tryActionShortcut(std::uint32_t sym, std::uint32_t modifiers) {
+@@ -600,8 +607,7 @@ bool LockScreen::tryActionShortcut(std::uint32_t sym, std::uint32_t modifiers) {
    }
    // A key that wakes the screen must only wake it: suspending again on the wake
    // key would trap the user in a sleep loop.
@@ -105,18 +105,18 @@ index 32fb894a7..23cc314db 100644
      kLog.debug("ignoring lock-screen shortcut for \"{}\": outputs waking", match->action);
      return true;
    }
-@@ -604,7 +610,50 @@ bool LockScreen::tryActionShortcut(std::uint32_t sym, std::uint32_t modifiers) {
-   return true;
- }
+@@ -612,11 +618,52 @@ bool LockScreen::tryActionShortcut(std::uint32_t sym, std::uint32_t modifiers) {
  
--void LockScreen::markOutputsWoke() { m_wokeAtMillis = bootTimeMillis(); }
-+void LockScreen::markOutputsWoke() {
-+  m_wokeAtMillis = bootTimeMillis();
+ void LockScreen::markOutputsWoke() {
+   m_wokeAtMillis = bootTimeMillis();
 +  // If every attempt is discarded the baseline is cleared, not kept: a baseline from before
 +  // this wake would make the next deliberate input look like a missed suspend.
 +  m_suspendedBaselineMillis = lockscreen::sampleSuspendedBaselineMillis(lockscreen::readClockMillis);
-+}
-+
+   if (m_fingerprint) {
+     m_fingerprint->retryOnActivity();
+   }
+ }
+ 
 +void LockScreen::onSleepEdge(bool sleeping) {
 +  m_resumePending = sleeping;
 +  if (sleeping) {
@@ -154,10 +154,11 @@ index 32fb894a7..23cc314db 100644
 +  }
 +  return decision.guard;
 +}
- 
++
  bool LockScreen::isActive() const noexcept { return m_lockPending || m_locked; }
  
-@@ -1326,6 +1375,7 @@ void LockScreen::createInstance(const WaylandOutput& output) {
+ bool LockScreen::isInGracePeriod() const noexcept {
+@@ -1335,6 +1382,7 @@ void LockScreen::createInstance(const WaylandOutput& output) {
    surface->setSleepReadyCallback([this] { handleSleepReady(); });
    surface->setTransitionCallback([this] { handleTransitionStateChanged(); });
    surface->setOnLogin([this] { tryAuthenticate(); });
@@ -166,10 +167,10 @@ index 32fb894a7..23cc314db 100644
    surface->setOnPasswordChanged([this](const std::string& value) { handlePasswordEdited(value); });
    surface->setLoginBoxServices(m_sessionActions, m_mpris, m_weather, m_httpClient);
 diff --git a/src/shell/lockscreen/lock_screen.h b/src/shell/lockscreen/lock_screen.h
-index dd3be2edb..c17632869 100644
+index 2dca488fd..adc1ccbb6 100644
 --- a/src/shell/lockscreen/lock_screen.h
 +++ b/src/shell/lockscreen/lock_screen.h
-@@ -87,6 +87,9 @@ public:
+@@ -86,6 +86,9 @@ public:
    void onOutputPowerChanged();
    /// Outputs were powered back on; keys right after this are wake keys.
    void markOutputsWoke();
@@ -179,7 +180,7 @@ index dd3be2edb..c17632869 100644
  
    template <typename Fn> void forEachSurface(Fn&& fn) {
      for (auto& instance : m_instances) {
-@@ -160,6 +163,9 @@ private:
+@@ -159,6 +162,9 @@ private:
    /// Runs the lock-screen action bound to this chord. True when the chord is bound
    /// (even if suppressed as a wake key), so the key is consumed.
    bool tryActionShortcut(std::uint32_t sym, std::uint32_t modifiers);
@@ -189,7 +190,7 @@ index dd3be2edb..c17632869 100644
  
    WaylandConnection* m_wayland = nullptr;
    RenderContext* m_renderContext = nullptr;
-@@ -212,6 +218,12 @@ private:
+@@ -211,6 +217,12 @@ private:
    bool m_graceAllowed = false;
    // CLOCK_BOOTTIME millis of the last resume or output power-on; guards wake keys.
    std::int64_t m_wokeAtMillis = 0;
@@ -203,10 +204,10 @@ index dd3be2edb..c17632869 100644
    double m_pointerEnterY = 0.0;
    Timer m_unlockTransitionTimer;
 diff --git a/src/shell/lockscreen/lock_surface.cpp b/src/shell/lockscreen/lock_surface.cpp
-index 76ead0b98..c62b22d37 100644
+index bab3d2f02..66e6842f1 100644
 --- a/src/shell/lockscreen/lock_surface.cpp
 +++ b/src/shell/lockscreen/lock_surface.cpp
-@@ -1864,6 +1864,11 @@ void LockSurface::rebuildSessionButtons() {
+@@ -1851,6 +1851,11 @@ void LockSurface::rebuildSessionButtons() {
          .flexGrow = 1.0F,
          .onClick =
              [this, cfg] {
@@ -219,7 +220,7 @@ index 76ead0b98..c62b22d37 100644
                  m_sessionActions->invoke(cfg);
                }
 diff --git a/src/shell/lockscreen/lock_surface.h b/src/shell/lockscreen/lock_surface.h
-index e23ceca9c..227e8a831 100644
+index 0751ee543..ca1557b73 100644
 --- a/src/shell/lockscreen/lock_surface.h
 +++ b/src/shell/lockscreen/lock_surface.h
 @@ -21,6 +21,7 @@
@@ -239,7 +240,7 @@ index e23ceca9c..227e8a831 100644
    void setLoginBoxServices(
        SessionActionRunner* sessionActions, MprisService* mpris, const WeatherService* weather, HttpClient* httpClient
    );
-@@ -232,6 +235,7 @@ private:
+@@ -229,6 +232,7 @@ private:
    std::function<void()> m_onLogin;
    std::function<void()> m_onCycleLayout;
    std::function<void(const std::string&)> m_onPasswordChanged;
