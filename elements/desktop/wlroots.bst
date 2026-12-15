@@ -117,5 +117,5 @@ variables:
 
 sources:
 - kind: tar
-  url: freedesktop_files:wlroots/wlroots/-/archive/0.20.2/wlroots-0.20.2.tar.gz
-  ref: 972c7ac44b17828f4702bfae7cd8347346a3fb5b2c1076cfa2c3fcedac5ec343
+  url: freedesktop_files:wlroots/wlroots/-/archive/0.20.3/wlroots-0.20.3.tar.gz
+  ref: 5824878b5fde4092656406ff9aa95057329ad4ab62b8e3b346e7afbe6137379f
