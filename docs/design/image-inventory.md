@@ -66,6 +66,7 @@ element does, its row's text is a review question.
 | `core/pangolin-cli.bst` | Pangolin reverse-proxy/VPN client. Prebuilt binary. |
 | `core/tailscale.bst` | Tailscale client and daemon. Prebuilt binaries; tailscaled ships disabled. |
 | `config/tailscale-setup.bst` | `mise tailscale:setup`: enables tailscaled, makes the user its operator, signs in. |
+| `config/modem-removal.bst` | Removes cellular modem support at compose time: ModemManager, libmbim/libqmi/libqrtr-glib, NetworkManager's WWAN plugin and the carrier database (#2128). |
 | `config/networkd-mask.bst` | Masks systemd-networkd and its wait-online unit, because NetworkManager owns the interfaces. |
 | `core/composefs-loop-udisks-ignore.bst` | udev rule hiding composefs erofs loop mounts from UDisks and Nautilus. |
 | `config/u2f-config.bst` | Wires pam_u2f into the sudo, greeter and sshd PAM stacks. |
@@ -137,7 +138,6 @@ element does, its row's text is a review question.
 | `desktop/xdg-terminal-exec.bst` | xdg-terminal-exec. |
 | `config/xdg-terminals-list.bst` | Pins the command-running terminal to ghostty (#1005). |
 | `desktop/ddcutil.bst` | ddcutil, DDC/CI monitor control. |
-| `desktop/lpac.bst` | lpac, eSIM profile manager (LPA) for WWAN modules (#1083). |
 | `config/plymouth-theme.bst` | Plymouth spinner theme with the krytis watermark. |
 | `desktop/game-devices-udev.bst` | Game controller udev rules. |
 | `desktop/solaar.bst` | Solaar library, CLI and Logitech hidraw `uaccess` rule, for the noctalia MX Control plugin. |

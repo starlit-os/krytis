@@ -243,10 +243,6 @@ depends:
   # Closes #177.
   - desktop/ddcutil.bst
 
-  # ── Mobile broadband ───────────────────────────────────────────────────
-  # lpac: eSIM profile management (download/enable/disable/delete) on WWAN
-  # modules, alongside ModemManager. See docs/skills/esim.md. Refs #1083.
-  - desktop/lpac.bst
 
   # ── Boot splash ────────────────────────────────────────────────────────
   # plymouth: graphical boot splash between firmware hand-off and greetd.

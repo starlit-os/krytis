@@ -48,6 +48,9 @@ depends:
   # (#1890); until then it arrived only through Nautilus -> localsearch, so
   # dropping Nautilus would have dropped networking.
   - gnome-build-meta.bst:core-deps/NetworkManager.bst
+  # No cellular modems (#2128): deletes ModemManager, the modem libraries and
+  # NetworkManager's WWAN plugin that NetworkManager brings in.
+  - config/modem-removal.bst
   # NetworkManager (see docs/skills/bst.md § NetworkManager Is Present and
   # Running) owns every physical interface
   # before systemd-networkd's own matching runs, leaving networkd's
