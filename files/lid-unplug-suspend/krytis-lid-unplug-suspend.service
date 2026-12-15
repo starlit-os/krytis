@@ -1,0 +1,8 @@
+[Unit]
+Description=Check the closed lid policy after losing mains power
+After=systemd-logind.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/libexec/krytis/lid-unplug-suspend.sh
+SyslogIdentifier=krytis-lid-unplug

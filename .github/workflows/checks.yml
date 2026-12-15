@@ -144,6 +144,8 @@ jobs:
         # in a temp dir (#1923): queueing, nesting, stopping a job's whole tree
         # and the heavy-job pgrep pattern. No root, VM or network.
         run: mise run heavy-lock-test
+      - name: Lid unplug suspend tests
+        run: mise run lid-unplug-suspend-test
 
       - name: Shell syntax
         # Catches the class of typo that only surfaces when a task is invoked,

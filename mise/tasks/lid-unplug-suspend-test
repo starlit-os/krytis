@@ -1,0 +1,75 @@
+#!/usr/bin/env bash
+#MISE description="Test lid unplug policy with isolated logind and sleep commands"
+set -euo pipefail
+dir=files/lid-unplug-suspend
+bash -n "$dir/lid-unplug-suspend.sh"
+sh -n "$dir/lid-unplug-resume"
+if command -v udevadm >/dev/null && udevadm verify --help >/dev/null 2>&1; then
+    udevadm verify --no-style "$dir"/*.rules
+fi
+grep -Fq 'ENV{KRYTIS_MAINS_ONLINE}=="1", ATTR{online}=="0", RUN+="/usr/bin/systemctl --no-block start krytis-lid-unplug-suspend.service"' "$dir"/*.rules
+grep -Fxq 'ExecStart=/usr/libexec/krytis/lid-unplug-suspend.sh' "$dir"/*.service
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+export work
+sed "s|/run/krytis-lid-resume|$work/resume|g; s|/proc/uptime|$work/uptime|g" "$dir/lid-unplug-suspend.sh" >"$work/check"
+sed "s|/run/krytis-lid-resume|$work/resume|g; s|/proc/uptime|$work/uptime|g" "$dir/lid-unplug-resume" >"$work/hook"
+printf '100.00 0\n' >"$work/uptime"
+cat >"$work/busctl" <<'STUB'
+#!/bin/bash
+read -r n <"$work/count"
+echo "$((n+1))" >"$work/count"
+[[ -f $work/$n ]] || exit 1
+while IFS= read -r line; do echo "$line"; done <"$work/$n"
+STUB
+# The stub expands its own arguments at runtime.
+# shellcheck disable=SC2016
+printf '%s\n' '#!/bin/bash' 'echo "$*" >>"$work/actions"' >"$work/systemctl"
+printf '%s\n' '#!/bin/bash' 'exit 0' >"$work/sleep"
+chmod +x "$work"/{busctl,systemctl,sleep}
+check() {
+    local name=$1 expected=$2 polls=$3 n=0 reply
+    shift 3
+    rm -f "$work"/[0-9]
+    : >"$work/actions"
+    echo 0 >"$work/count"
+    for reply; do
+        printf '%s\n' "$reply" >"$work/$n"
+        n=$((n+1))
+    done
+    echo "Testing $name"
+    PATH="$work" /bin/bash "$work/check"
+    [[ $(<"$work/count") == "$polls" && $(<"$work/actions") == "$expected" ]]
+}
+ok='b true
+b false
+b false
+s "suspend"
+s ""
+t 30000000
+b false'
+ac=$(sed '3s/false/true/' <<<"$ok")
+open=${ok/true/false}
+check battery '--check-inhibitors=no suspend' 1 "$ok"
+check docked '' 1 "${ok/false/true}"
+check open '' 1 "$open"
+check plugged '' 7 "$ac" "$ac" "$ac" "$ac" "$ac" "$ac" "$ac"
+check delayed '--check-inhibitors=no suspend' 3 "$ac" "$ac" "$ok"
+check reopened '' 2 "$ac" "$open"
+check failed '' 1
+check malformed '' 1 "${ok/true/maybe}"
+check truncated '' 1 'b true'
+check inhibited '' 1 "${ok/\"\"/\"sleep:handle-lid-switch\"}"
+check sleeping '' 1 "${ok%false}true"
+for action in ignore lock poweroff; do check "$action" '' 1 "${ok/suspend/$action}"; done
+for action in sleep hibernate hybrid-sleep suspend-then-hibernate; do
+    check "$action" "--check-inhibitors=no $action" 1 "${ok/suspend/$action}"
+done
+check boot '' 1 "${ok/30000000/120000000}"
+sh "$work/hook" pre
+[[ ! -e $work/resume ]]
+sh "$work/hook" post
+check resume '' 1 "$ok"
+printf '130.00 0\n' >"$work/uptime"
+check elapsed '--check-inhibitors=no suspend' 1 "$ok"
+echo 'Lid unplug checks passed'

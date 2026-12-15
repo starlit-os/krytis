@@ -934,9 +934,10 @@ prompt, so with an enrolled FIDO2 key plugged in it takes the PIN rather than th
 
 What a lid close does depends on the power source (§ Lid policy per power source):
 
-| Lid closed | logind key | Result |
+| Lid event | Policy | Result |
 |---|---|---|
 | On battery, undocked | `HandleLidSwitch=suspend` | lock, then suspend (chain below) |
+| Unplug while shut, undocked | `krytis-lid-unplug-suspend.service` | suspend on battery |
 | On AC, undocked | `HandleLidSwitchExternalPower=lock` | lock, keep running |
 | Docked or a second display | `HandleLidSwitchDocked=ignore` | nothing |
 
@@ -1214,15 +1215,11 @@ decision after its event-loop iterations for as long as the lid is closed. It pa
 after some other event wakes logind's loop, and what wakes it decides each case. Both were
 checked on adora (#1781, 2026-11-25 to 2026-11-27):
 
-- **Unplug AC, undocked: the laptop does not suspend, at least not promptly.** (Docked, the
-  lid stays ignored whatever the power source.) logind watches input,
-  graphics and DRM devices and seat tags (`manager_connect_udev()` in systemd v260
-  `src/login/logind.c`), not `power_supply`. Unplugging the charger delivers no event of its
-  own, so the recheck waits for some unrelated event to wake logind (a device change, a D-Bus
-  call). Only then does it pick `HandleLidSwitch=suspend` and suspend. Until that happens the
-  laptop stays up on battery with the lid shut, for an unbounded time. On adora logind logged
-  nothing, and did not suspend, for five minutes after the unplug. #1783 tracks the fix: a udev rule on AC going offline that suspends
-  when logind reports the lid closed and not docked.
+- **Unplug AC with the lid shut and undocked.** The system service
+  `krytis-lid-unplug-suspend.service` requests the configured battery sleep action (#1783).
+  logind itself does not monitor `power_supply`. Before this fix adora stayed awake for
+  five minutes after unplugging (#1781). A call to logind can itself wake its event loop
+  and cause a lid recheck, so avoid polling it during hardware acceptance.
 - **Undock, or unplug the external display, while still on AC: no lock.** The display going
   away is a DRM event, so the recheck does run. It picks `HandleLidSwitchExternalPower=lock`,
   which is ignored on a recheck, so the session stays as it was while docked, normally unlocked.
@@ -1238,6 +1235,29 @@ lid policy in the recheck when the hold-off ends. That recheck passes `is_edge=f
 battery it still suspends, but on AC the lock is skipped as above. On adora, on AC, a close a
 few seconds after resume locked nothing.
 
+**How the unplug trigger works.** `config/lid-unplug-suspend.bst` installs the rule,
+oneshot and helpers from `files/lid-unplug-suspend/`. The rule saves each Mains device's
+online state in the udev database. Only a change from 1 to 0 queues the service. An add,
+a missing previous value and repeated offline events leave it alone. A bare
+`SYSTEMD_WANTS` on offline events can restart a finished oneshot on systemd 262
+(`device_add_udev_wants()` in systemd's `src/core/device.c`). Reloading the rules on
+a running machine needs an online event to seed the previous state.
+
+On adora (systemd 262.2, 2026-12-14), AC and USB-C supply 001 both went offline,
+002 stayed offline and BAT0 began discharging. Two seconds after the event
+`OnExternalPower` was false. Both UCSI supplies share a controller. systemd's
+`on_ac_power()` considers their online flags when either port is a sink, and assumes
+external power until a battery discharges. The helper retries every half second for
+up to three seconds of settling time, checking the lid, dock and power again each time.
+
+The helper honours a blocked `handle-lid-switch` and skips non-sleep actions,
+incomplete replies and sleep already in progress. It compares logind's
+`HoldoffTimeoutUSec` with uptime since boot or the last post-sleep hook
+(`/run/krytis-lid-resume`). During holdoff it leaves the deferred decision to logind.
+For sleep actions it skips ordinary sleep blockers as the image default does.
+The helper does not read local changes to `LidSwitchIgnoreInhibited`.
+Run `mise run lid-unplug-suspend-test` for the isolated policy checks.
+
 **To check the live values:**
 
 ```sh
@@ -1245,6 +1265,7 @@ busctl get-property org.freedesktop.login1 /org/freedesktop/login1 \
   org.freedesktop.login1.Manager \
   HandleLidSwitch HandleLidSwitchExternalPower HandleLidSwitchDocked
 # expect: s "suspend" / s "lock" / s "ignore"
+journalctl -b -t krytis-lid-unplug
 ```
 
 A drop-in under `/etc/systemd/logind.conf.d/` overrides the image's
@@ -1317,9 +1338,9 @@ it (§ Lid policy per power source).
   not up within it, logind suspends anyway — that is the "closed the lid, woke up unlocked"
   failure mode, and this is the knob to raise *if it is ever actually observed*. Not raised
   pre-emptively: that would trade a real 5s delay on every suspend for a hypothetical race.
-- **`LidSwitchIgnoreInhibited` (`yes`)** means block-type `handle-lid-switch` inhibitors are
-  ignored; only *delay* inhibitors (noctalia's) are honoured. Consequence: an app cannot hold
-  the lid open — "playing a video with an inhibitor" will not stop a lid suspend.
+- **`LidSwitchIgnoreInhibited` (`yes`)** skips ordinary sleep blockers. A low-level
+  `handle-lid-switch` inhibitor still prevents lid handling. Delay inhibitors still
+  give noctalia time to lock before sleep.
 
 ## Mesa Layout in the Image
 

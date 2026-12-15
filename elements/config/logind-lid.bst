@@ -13,10 +13,9 @@
 # laptop on AC still ignores the lid. While the lid stays shut logind
 # re-evaluates (button_recheck()), but only after another event wakes it, and
 # `lock` is skipped on a recheck. So undocking on AC with the lid shut leaves
-# the session as it was, and unplugging AC with the lid shut does NOT suspend
-# promptly: logind does not watch power_supply, so the recheck waits for some
-# unrelated event to wake it (#1783).
-# Both seen on hardware in #1781. See docs/skills/desktop.md § Lid policy per
+# the session as it was. logind does not watch power_supply. The companion
+# config/lid-unplug-suspend.bst handles AC loss with the lid shut (#1783).
+# For the original hardware observations see #1781 and docs/skills/desktop.md § Lid policy per
 # power source.
 #
 # The point of pinning is that lid behaviour is a property of this image, so
@@ -55,9 +54,9 @@
 #                                   anyway. No evidence noctalia's lock is that
 #                                   slow; raising it would trade a real 5s suspend
 #                                   delay for a hypothetical race.
-#   LidSwitchIgnoreInhibited (yes)  block-type handle-lid-switch inhibitors are
-#                                   ignored, so only delay inhibits (noctalia's)
-#                                   are honoured. An app cannot hold the lid open.
+#   LidSwitchIgnoreInhibited (yes)  ignores ordinary sleep blockers. Low-level
+#                                   handle-lid-switch inhibitors still apply,
+#                                   as do delay inhibitors during suspend.
 
 kind: manual
 

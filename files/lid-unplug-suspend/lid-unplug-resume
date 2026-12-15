@@ -1,0 +1,5 @@
+#!/bin/sh
+# /proc/uptime includes sleep. Record resume in the same clock domain.
+[ "$1" = post ] || exit 0
+read -r uptime rest </proc/uptime || exit 0
+printf '%s\n' "$uptime" >/run/krytis-lid-resume
