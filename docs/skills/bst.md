@@ -1060,13 +1060,13 @@ not look like a tar archive". Write the tar to a file name relative to the workt
 it out (#1083):
 
 ```bash
-mise run bst -- artifact checkout --deps none --tar lpac.tar desktop/lpac.bst >/dev/null
-mv lpac.tar "$OUTDIR/" && tar -tvf "$OUTDIR/lpac.tar" | grep -v '^d'
+mise run bst -- artifact checkout --deps none --tar out.tar <element>.bst >/dev/null
+mv out.tar "$OUTDIR/" && tar -tvf "$OUTDIR/out.tar" | grep -v '^d'
 ```
 
 When you check the binary for a stray library path, grep `readelf -d` for `RPATH` as well as
 `RUNPATH`. A CMake install RPATH built in fdsdk's sandbox comes out as `DT_RPATH`: lpac's
-`/usr/lib/x86_64-linux-gnu/lpac` did, and `grep RUNPATH` missed it. `-DCMAKE_SKIP_INSTALL_RPATH=ON`
+`/usr/lib/x86_64-linux-gnu/lpac` did (`desktop/lpac.bst`, removed in #2128), and `grep RUNPATH` missed it. `-DCMAKE_SKIP_INSTALL_RPATH=ON`
 drops it when the directory is never installed.
 
 ## `install -Dm###` modes are clamped to 644/755
@@ -4847,6 +4847,8 @@ stacks/desktop.bst
 `core-deps/upower.bst` arrived the same way, through `core-deps/power-profiles-daemon.bst` and Nautilus.
 
 **Declare what you rely on, even when it's already in the image** (#1890). This section used to conclude that elements could assume `org.freedesktop.NetworkManager` and `org.freedesktop.UPower` without a dependency. That was how krytis came to depend on Nautilus for its networking: NetworkManager is the network manager in use and noctalia's network panel drives it, yet dropping Nautilus (the Luciole trial, #1845) would have removed it silently. The same audit (2026-12-04, #1862) found flatpak and `xdg-desktop-portal` hanging off the xdp-gnome/xdp-gtk backends, bluez off pipewire, and gcr-4 (the ssh-agent `config/ssh-agent-env.bst` points at) off krytis-prompter. #1890 declared all of them where they're relied on: NetworkManager in `stacks/base-system.bst`, flatpak, `xdg-desktop-portal`, bluez and UPower in `stacks/desktop.bst`, and gcr in `config/ssh-agent-env.bst`. A D-Bus name, a unit or an exec'd binary never shows in DT_NEEDED, so `mise run vestigial-deps` can't see these edges; `config/greetd-config.bst`'s `kbd` entry is the same pattern for an exec'd binary.
+
+**NetworkManager brings in the whole cellular stack, and krytis deletes it at compose time** (#2128). `core-deps/NetworkManager.bst` depends on fdsdk's `components/modemmanager.bst` (which pulls in libmbim, libqmi and libqrtr-glib), `core-deps/mobile-broadband-provider-info.bst` and `components/ppp.bst`. Neither machine has a WWAN modem, so `config/modem-removal.bst` removes ModemManager, `mmcli`, the mbim/qmi tools and libraries, NetworkManager's `libnm-device-plugin-wwan.so` and the carrier database through integration commands, instead of rebuilding NetworkManager with `-Dmodem_manager=false`. Because the compose runs before `oci/krytis/image.bst` applies the presets, deleting `ModemManager.service` also means its `multi-user.target.wants` link and `dbus-org.freedesktop.ModemManager1.service` alias are never created. Two things must stay: **libmm-glib** (with its typelib), because `libnm-wwan.so` links it and the Bluetooth device plugin links `libnm-wwan.so` for Bluetooth DUN (`ldd` on `libnm-device-plugin-bluetooth.so`); deleting it breaks NetworkManager's Bluetooth support. And **ppp**, which the NetworkManager ppp plugin also uses for PPPoE. Before adding a path to the element's `rm` list, check what still links the file (`ldd` or `readelf -d` over `/usr/bin`, `/usr/libexec` and NetworkManager's plugin directory on a booted image); the `rm` calls have no `-f`, so a path an update renames fails the build instead of silently surviving.
 
 **How to check what's really on a live krytis image** (more reliable than grepping this repo): read `/usr/manifest.json` on the booted system. It's produced by `elements/oci/krytis/manifest.bst` (`kind: collect_manifest`) and lists every module in the actual build closure with its `x-cpe` product/version:
 
