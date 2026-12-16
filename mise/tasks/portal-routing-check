@@ -20,8 +20,8 @@ Each probe ends when xdp owns org.freedesktop.portal.Desktop, not on a fixed
 clock. xdp registers every portal in its bus-acquired handler and only then
 requests the name (xdp-main.c, xdg-desktop-portal 1.22.1), so ownership means
 every `Using` line is already written. Registration activates each backend
-synchronously, and every xdg-desktop-portal-gtk activation spawns a process
-that dies with no display. On an idle host that takes ~1 s. With a build and
+synchronously, and each activation of a GTK backend such as xdp-gnome spawns
+a process that dies with no display. On an idle host that takes ~1 s. With a build and
 a QEMU guest running it took more than the old fixed 4 s window, and the
 cut-off output read as 21 interfaces silently routed to none. XDP_SECONDS is
 now only a ceiling. A probe that hits it fails as NOT READY, not as a routing

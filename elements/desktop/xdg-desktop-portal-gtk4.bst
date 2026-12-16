@@ -1,6 +1,6 @@
 # xdg-desktop-portal-gtk4: the Access, Notification, Inhibit and Email portal
 # backend under Umbriel, replacing xdg-desktop-portal-gtk (GTK3) for those four
-# (#1889, investigation #181, plan docs/plans/2026-11-10-xdg-desktop-portal-gtk4.md).
+# (#1889, investigation #181, plan docs/plans/done/2026-11-10-xdg-desktop-portal-gtk4.md).
 # Upstream JohnRTitor/xdg-desktop-portal-gtk4 directly, no fork.
 #
 # Feature-limited build. Only the four interfaces krytis routes here are
