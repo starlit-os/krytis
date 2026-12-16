@@ -30,6 +30,8 @@ fi
 # shellcheck source=mise/lib/boot-keys.sh
 source "$(dirname "${BASH_SOURCE[0]}")/../lib/boot-keys.sh"
 require_key_pairs files/boot-keys
+source mise/lib/pcr-key.sh
+pcr_secret_args
 
 # NOTE ON ENGINE VERSIONS — do not re-add a minimum-version check here without
 # evidence. #524 added `podman >= 5` on the theory that the two-phase squash was
@@ -169,6 +171,7 @@ podman build --squash-all \
     --build-arg SEAL_INPUTS="${SEAL_LABEL}" \
     --secret id=db_key,src=files/boot-keys/db.key \
     --secret id=db_crt,src=files/boot-keys/db.crt \
+    "${PCR_SECRET[@]}" \
     -v "${UKI_TMP}:/var/tmp" \
     -f Containerfile.seal-uki .
 SEALED_ID=$(cat "${SEAL_TMP}/sealed.iid" 2>/dev/null || true)

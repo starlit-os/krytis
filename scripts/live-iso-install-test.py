@@ -178,6 +178,7 @@ class VM:
         self.template = regular_file(args.vars)
         self.qemu = executable("qemu-system-x86_64")
         self.fw_vars = executable("virt-fw-vars")
+        self.tpm = None
         self.cert = None
         self.live_secure_boot = False
 
@@ -201,6 +202,24 @@ class VM:
             "-drive", f"if=pflash,format=raw,unit=0,readonly=on,file={self.code}",
             "-drive", f"if=pflash,format=raw,unit=1,file={self.path('vars.fd')}",
         ]
+        if self.a.tpm:
+            # A fresh process per QEMU connection, preserving the TPM's NV state.
+            state = self.path("state")
+            os.makedirs(state, exist_ok=True)
+            sock = self.path("swtpm.sock")
+            if os.path.exists(sock):
+                os.unlink(sock)
+            self.tpm = subprocess.Popen([executable("swtpm"), "socket", "--tpm2",
+                                         "--tpmstate", f"dir={state}",
+                                         "--ctrl", f"type=unixio,path={sock}"])
+            for _ in range(100):
+                if os.path.exists(sock):
+                    break
+                time.sleep(0.1)
+            else:
+                raise TimeoutError("swtpm socket did not appear")
+            cmd += ["-chardev", f"socket,id=tpm,path={sock}",
+                    "-tpmdev", "emulator,id=tpm0,chardev=tpm", "-device", "tpm-tis,tpmdev=tpm0"]
         if with_iso:
             cmd += ["-drive", f"if=virtio,format=raw,readonly=on,file={self.iso}"]
         cmd += [
@@ -243,6 +262,10 @@ class VM:
             except OSError:
                 os.kill(pid, 15)
             time.sleep(2)
+        if self.tpm:
+            self.tpm.terminate()
+            self.tpm.wait()
+            self.tpm = None
 
 
 def options(**kw):
@@ -302,7 +325,7 @@ def live(vm, ser, encrypt):
           out.strip()[:160])
 
     opts = options(encrypt=encrypt, passphrase=PASSPHRASE if encrypt else "", fido2=False,
-                   tpm2=False, keymap="de", timezone="Europe/Stockholm",
+                   tpm2=vm.a.tpm, keymap="de", timezone="Europe/Stockholm",
                    **{"user-name": "ada", "real-name": "Ada Lovelace",
                       "password": ACCOUNT_SECRET})
     start = time.time()
@@ -365,7 +388,7 @@ def live(vm, ser, encrypt):
 
 
 def installed(vm, ser, encrypt):
-    if encrypt:
+    if encrypt and not vm.a.tpm:
         ser.wait(r"(?i)passphrase for", 400)
         time.sleep(2)
         ser.send(PASSPHRASE + "\r")
@@ -385,6 +408,7 @@ def installed(vm, ser, encrypt):
           sb.get("booted_via_shim") == "yes" and sb.get("trust") == "mok" and sb.get("sealed") == "yes",
           json.dumps(sb))
     st, out = ser.sh("bootc status --format=json")
+    booted = {}
     try:
         booted = json.loads(out[out.index("{"):out.rindex("}") + 1])["status"]["booted"]
         boot_type = booted.get("composefs", {}).get("bootType")
@@ -393,8 +417,18 @@ def installed(vm, ser, encrypt):
         boot_type, image = None, None
     check("bootc: UKI boot of the sealed image", boot_type == "Uki" and image and "sealed" in image,
           f"{boot_type} {image}")
-    st, out = ser.sh("bootc upgrade --check 2>&1 | tail -3", timeout=300)
-    check("bootc upgrade --check: no changes", "No changes in" in out, out.strip())
+    if vm.a.tpm:
+        # A disposable PCR key requires a local test build. Its manifest
+        # differs from the public update channel by construction.
+        with open(regular_file(os.path.splitext(vm.iso)[0] + ".json")) as metadata:
+            expected = json.load(metadata)
+        check("installed manifest matches the TPM fixture",
+              booted.get("image", {}).get("imageDigest") == expected["manifest_digest"])
+        check("installed verity digest matches the TPM fixture",
+              booted.get("composefs", {}).get("verity") == expected["image_id"])
+    else:
+        st, out = ser.sh("bootc upgrade --check 2>&1 | tail -3", timeout=300)
+        check("bootc upgrade --check: no changes", "No changes in" in out, out.strip())
     st, out = ser.sh("systemctl --failed --no-legend --plain")
     check("no failed units", st == 0 and not out.strip(), out.strip())
     st, out = ser.sh("homectl list --no-legend; getent passwd live || echo NO-LIVE")
@@ -439,6 +473,46 @@ def installed(vm, ser, encrypt):
         st, out = ser.sh("findmnt -no SOURCE /sysroot")
         check("root unlocked as /dev/mapper/root", "/dev/mapper/root" in out, out.strip())
     ser.send("systemctl poweroff\r")
+    time.sleep(2)  # Keep the serial connection open until the shell reads the command.
+
+
+def tpm_cycle(vm):
+    # The first installed boot may have used the temporary installer token.
+    # Require another boot with no passphrase before changing the db.
+    for name in ("signed", "drift", "recovered"):
+        if name == "drift":
+            os.replace(vm.path("vars.fd"), vm.path("vars-before-drift.fd"))
+            vm.vars("--add-db-hash", SHIM_LOCK_GUID, "ab" * 32,
+                    src=vm.path("vars-before-drift.fd"))
+        ser = vm.start(name, False)
+        if name == "drift":
+            ser.wait(r"(?i)passphrase for", 400)
+            time.sleep(2)
+            ser.send(PASSPHRASE + "\r")
+        ser.root_prompt()
+        check(f"{name} reached root shell", True)
+        if name == "drift":
+            ser.send("mise tpm:enroll-luks && echo RE''ENROLLED\r")
+            ser.wait(r"(?i)passphrase for", 90)
+            ser.send(PASSPHRASE + "\r")
+            ser.wait("REENROLLED", 120)
+        st, out = ser.sh("mise tpm:status")
+        check(f"{name} sees signed boot policy", st == 0 and "signed PCR 11 policy present" in out)
+        st, out = ser.sh("cryptsetup luksDump --dump-json-metadata /dev/vda2 | "
+                         "jq -e '[.tokens[] | select(.type==\"systemd-tpm2\")] | "
+                         "length==1 and .[0].\"tpm2-pcrs\"==[7] and .[0].tpm2_pubkey_pcrs==[11]'")
+        check(f"{name} has exactly one TPM slot with PCR 7 and signed 11", st == 0, out.strip())
+        if name == "recovered":
+            ser.send("mise tpm:wipe-luks && echo WI''PED\r")
+            ser.wait(r"(?i)passphrase for", 90)
+            ser.send(PASSPHRASE + "\r")
+            ser.wait("WIPED", 120)
+            st, out = ser.sh("cryptsetup luksDump --dump-json-metadata /dev/vda2 | "
+                             "jq -e '(.keyslots|length)>0 and all(.tokens[]; .type!=\"systemd-tpm2\")'")
+            check("wipe preserves recovery slot and removes TPM", st == 0, out.strip())
+        ser.send("systemctl poweroff\r")
+        time.sleep(2)
+        vm.wait_off()
 
 
 def main():
@@ -447,6 +521,7 @@ def main():
     p.add_argument("--work", required=True)
     p.add_argument("--code", required=True)
     p.add_argument("--vars", required=True)
+    p.add_argument("--tpm", action="store_true")
     p.add_argument("--encrypt", action="store_true")
     # #1943: boot the live ISO through shim with Secure Boot on. MOK holds Krytis's
     # db certificate (for systemd-boot) and any --extra-mok, such as the throwaway
@@ -483,6 +558,8 @@ def main():
                     src=vm.path("vars-live.fd"))
             installed(vm, vm.start("installed", False), args.encrypt)
             vm.wait_off()
+            if args.tpm:
+                tpm_cycle(vm)
     except (TimeoutError, OSError, subprocess.CalledProcessError) as error:
         check("test ran to the end", False, str(error)[:400])
     finally:

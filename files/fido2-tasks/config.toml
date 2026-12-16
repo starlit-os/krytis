@@ -17,3 +17,15 @@ description = "Show enrolled FIDO2 keys for login, sudo and LUKS slots"
 [tasks."fido2:test-sudo"]
 run = "/etc/mise/tasks/fido2/test-sudo"
 description = "Verify pam_u2f is wired and prompt a live sudo escalation to test it"
+
+[tasks."tpm:enroll-luks"]
+run = "/etc/mise/tasks/tpm/root-luks enroll-luks"
+description = "Enroll or replace the root TPM slot"
+
+[tasks."tpm:wipe-luks"]
+run = "/etc/mise/tasks/tpm/root-luks wipe-luks"
+description = "Remove root TPM slots"
+
+[tasks."tpm:status"]
+run = "/etc/mise/tasks/tpm/root-luks status"
+description = "Inspect the root TPM policy"

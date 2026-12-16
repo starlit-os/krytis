@@ -56,6 +56,16 @@ NO_TPM = ("This computer has no TPM 2.0 security chip, or it is turned off "
 STOPPED = ('The installer stopped unexpectedly. Restart from the install '
            'media to try again.')
 
+PCR_PIN = '/usr/lib/krytis/secure-boot/tpm2-pcr-public.pem'
+
+
+def signed_payload():
+    if not os.path.isfile(PCR_PIN) or not os.access('/usr/libexec/krytis-verify-pcr-policy', os.X_OK):
+        return False
+    return quiet('/usr/libexec/krytis-verify-pcr-policy', PCR_PIN,
+                 '/etc/krytis-payload-pcr.pem', '/etc/krytis-payload-pcr.json').returncode == 0
+
+
 # %s is the root partition. The partition label would not do: another disk
 # can carry a partition with the same label.
 RESEAL_UNIT = """[Unit]
@@ -66,7 +76,8 @@ After=tpm2.target
 
 [Service]
 Type=oneshot
-ExecStart=/usr/bin/systemd-cryptenroll --unlock-tpm2-device=auto --wipe-slot=tpm2 --tpm2-device=auto --tpm2-pcrs=7 %s
+ExecStartPre=/usr/libexec/krytis-verify-pcr-policy /usr/lib/krytis/secure-boot/tpm2-pcr-public.pem /run/systemd/tpm2-pcr-public-key.pem /run/systemd/tpm2-pcr-signature.json
+ExecStart=/usr/bin/systemd-cryptenroll --unlock-tpm2-device=auto --wipe-slot=tpm2 --tpm2-device=auto --tpm2-pcrs=7 --tpm2-public-key=/usr/lib/krytis/secure-boot/tpm2-pcr-public.pem --tpm2-public-key-pcrs=11 %s
 ExecStartPost=/usr/bin/rm -f /etc/dakota-tpm-reseal-pending
 
 [Install]
@@ -638,7 +649,7 @@ class Installer:
     def GetEncryptionOptions(self):
         """Krytis (#1941): whether a TPM 2.0 is there, and the security keys
         plugged in, for the encryption page to offer."""
-        return has_tpm2(), fido2_devices()
+        return has_tpm2() and signed_payload(), fido2_devices()
 
     def GetDisks(self):
         return [(d.name, d.ident, d.model, d.transport, d.size,
@@ -691,6 +702,8 @@ class Installer:
             }
             if encrypt and len(settings['passphrase']) < 8:
                 raise Refused('Choose a passphrase of at least 8 characters.')
+            if settings['tpm2'] and not signed_payload():
+                raise Refused('TPM unlock requires a PCR-signed installed image.')
             if settings['tpm2'] and not has_tpm2():
                 raise Refused(NO_TPM)
             if settings['fido2'] and not keys:
@@ -831,12 +844,13 @@ class Installer:
             os.write(fd, self._settings['passphrase'].encode())
             os.close(fd)
             if tpm2:
-                # With Secure Boot off the policy would change when it is
-                # turned on, so bind to no PCR now and let the reseal unit
-                # bind to PCR 7 later.
-                pcrs = '7' if secure_boot_enabled() else ''
+                # With Secure Boot off the late reseal must still unlock
+                # outside enter-initrd. Only the replacement slot gets PCR 11.
+                policy = (['--tpm2-pcrs=7', f'--tpm2-public-key={PCR_PIN}',
+                           '--tpm2-public-key-pcrs=11'] if secure_boot_enabled()
+                          else ['--tpm2-pcrs='])
                 run(*repart, f'--key-file={keyfile}', '--tpm2-device=auto',
-                    f'--tpm2-pcrs={pcrs}', disk)
+                    *policy, disk)
             else:
                 run(*repart, f'--key-file={keyfile}', disk)
             run('udevadm', 'settle')

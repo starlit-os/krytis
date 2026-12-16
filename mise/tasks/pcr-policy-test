@@ -1,0 +1,40 @@
+#!/usr/bin/env bash
+#MISE description="Exercise root PCR signing and live UKI rejection with a disposable key"
+set -euo pipefail
+repo=$PWD
+source mise/lib/pcr-key.sh
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+cd "$tmp"
+mkdir -p files/secure-boot
+pcr_secret_args
+[[ ${#PCR_SECRET[@]} == 0 ]]
+"$repo/mise/tasks/generate-pcr-key"
+pin=files/secure-boot/tpm2-pcr-public.pem
+cp files/boot-keys/pcr.pub "$pin"
+pcr_secret_args
+[[ ${#PCR_SECRET[@]} == 2 ]]
+if "$repo/mise/tasks/generate-pcr-key" 2>/dev/null; then exit 1; fi
+kernel=/usr/lib/systemd/boot/efi/linuxx64.efi.stub
+/usr/bin/python3 /usr/bin/ukify build --linux="$kernel" --uname=test --output=live.efi
+python3 "$repo/scripts/live-uki-id.py" check-live live.efi
+for n in 1 2; do
+    /usr/bin/python3 /usr/bin/ukify build --linux="$kernel" --uname=test --output="root$n.efi" \
+        --measure --pcr-banks=sha256 --phases=enter-initrd \
+        --pcr-private-key=files/boot-keys/pcr.key --pcr-public-key="$pin"
+done
+cmp root1.efi root2.efi
+if python3 "$repo/scripts/live-uki-id.py" check-live root1.efi; then exit 1; fi
+verify="$repo/files/fido2-tasks/tpm/verify-policy.py"
+python3 "$repo/scripts/live-uki-id.py" section root1.efi .pcrsig > policy.json
+python3 "$repo/scripts/live-uki-id.py" section root1.efi .pcrpkey > embedded.pem
+"$verify" "$pin" embedded.pem policy.json
+for mutation in '.sha256[0].pcrs=[7]' '.sha256[0].pol=("00"*32)' '.sha256[0].sig="AAAA"' '.sha256 += .sha256'; do
+    jq "$mutation" policy.json > bad.json
+    if "$verify" "$pin" embedded.pem bad.json 2>/dev/null; then exit 1; fi
+done
+echo wrong > "$pin"
+if pcr_secret_args 2>/dev/null; then exit 1; fi
+rm files/boot-keys/pcr.key
+if pcr_secret_args 2>/dev/null; then exit 1; fi
+echo PASS

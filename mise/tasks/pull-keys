@@ -11,6 +11,10 @@ declare -A KEYS=(
     [DB_KEY]=db.key    [DB_CRT]=db.crt
 )
 
+if [[ -f files/secure-boot/tpm2-pcr-public.pem ]]; then
+    KEYS[PCR_KEY]=pcr.key
+fi
+umask 077
 for secret in "${!KEYS[@]}"; do
     dest="files/boot-keys/${KEYS[$secret]}"
     fnox get "$secret" > "$dest"

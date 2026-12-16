@@ -488,6 +488,11 @@ def build(image: Path, out: Path, reference: str) -> None:
         if f"composefs.digest=v1-sha512-12:{image_id}" not in cmdline.split():
             raise BuildFailed(f"{uki[0]} names another composefs image: {cmdline}")
         boot_digest = hashlib.sha256(sections[".linux"] + sections[".initrd"]).hexdigest()
+        # Only the deployment UKI can authorize root unlock. Pass the public
+        # key to the live installer separately from the live stub's /run.
+        if sections.get(".pcrsig") and sections.get(".pcrpkey"):
+            (deploy / "etc/krytis-payload-pcr.json").write_bytes(sections[".pcrsig"])
+            (deploy / "etc/krytis-payload-pcr.pem").write_bytes(sections[".pcrpkey"])
         (root / "dakota-sealed-uki").write_text(uki[1] + "\n")
         print(f"sealed: {uki[0]} (object {uki[1]})")
         (deploy / f"{image_id}.origin").write_text(
@@ -552,6 +557,8 @@ def build(image: Path, out: Path, reference: str) -> None:
                           stdout=subprocess.DEVNULL, stderr=subprocess.STDOUT).returncode != 0:
             raise BuildFailed(f"{live_uki} isn't signed by {cert}")
         sections = pe_sections(Path(live_uki).read_bytes())
+        if ".pcrsig" in sections:
+            raise BuildFailed("Live UKI must not carry a root unlock signature")
         # The UKI was signed for this very image: its .krytis section names the
         # image's config digest (Codacy on #1997), as the referrer lookup did.
         signed_for = dict(line.split("=", 1) for line in

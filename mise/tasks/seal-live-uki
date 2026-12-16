@@ -185,6 +185,7 @@ echo "==> [4/4] Checking the signed UKI..."
 mise run bst shell --mount "$(host_path "${WORK}")" /work iso/tools.bst -- -- \
     sh -euc 'sbverify --cert /work/db.crt /work/krytis-live.efi
              python3 /work/sbat-check.py /work/krytis-live.efi systemd-stub'
+python3 scripts/live-uki-id.py check-live "${WORK}/krytis-live.efi"
 CMDLINE=$(python3 scripts/live-uki-id.py section "${WORK}/krytis-live.efi" .cmdline)
 case " ${CMDLINE} " in
     *" root=live:LABEL=${LABEL} "*) ;;

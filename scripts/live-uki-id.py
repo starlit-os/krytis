@@ -112,10 +112,17 @@ def main(argv):
     check.add_argument("uki")
     check.add_argument("modules_dir")
     check.add_argument("--payload-config", required=True)
+    live = sub.add_parser("check-live")
+    live.add_argument("uki")
     section = sub.add_parser("section")
     section.add_argument("uki")
     section.add_argument("name")
     args = parser.parse_args(argv)
+
+    if args.command == "check-live":
+        if ".pcrsig" in pe_sections(args.uki):
+            raise SystemExit("Live UKI must not carry a root unlock signature")
+        return 0
 
     if args.command == "section":
         sections = pe_sections(args.uki)

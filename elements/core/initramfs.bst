@@ -103,10 +103,8 @@ config:
       # directory was absent from every initrd and the plugin path could never run:
       # no plugin, no libfido2 scan, no user-presence request, straight to passphrase.
       #
-      # Its siblings libcryptsetup-token-systemd-tpm2.so and -pkcs11.so are equally
-      # absent. They are NOT added here because nothing ships TPM-bound or PKCS#11
-      # LUKS today; whichever lands first (#368 for TPM) must add its own plugin and
-      # an assertion below, or it will fail exactly this way.
+      # Include the TPM2 token plugin for libcryptsetup token activation.
+      # The gpt-auto systemd-cryptsetup path can also unseal directly.
       #
       # The last FOUR entries are not libraries. The unit, drop-in and libexec wrapper
       # come from config/fido2-root-unlock.bst and make the root volume attempt FIDO2
@@ -117,7 +115,7 @@ config:
       # and dracut copies neither extra units nor drop-ins for generator-created units,
       # so naming them here is the only way they reach the initrd — where they have to
       # be, since root is unlocked before switch-root. See #250.
-      printf 'reproducible=yes\nhostonly=no\ncompress=zstd\nadd_dracutmodules+=" ostree bootc plymouth tpm2-tss "\ninstall_items+=" %{libdir}/libtss2-tcti-device.so.0 %{libdir}/libfido2.so.1 %{libdir}/cryptsetup/libcryptsetup-token-systemd-fido2.so %{indep-libdir}/systemd/system/krytis-fido2-root-unlock.service %{indep-libdir}/systemd/system/systemd-cryptsetup@root.service.d/50-krytis-fido2-root.conf %{libexecdir}/krytis-fido2-root-unlock %{bindir}/systemd-ask-password "\n' \
+      printf 'reproducible=yes\nhostonly=no\ncompress=zstd\nadd_dracutmodules+=" ostree bootc plymouth tpm2-tss "\ninstall_items+=" %{libdir}/libtss2-tcti-device.so.0 %{libdir}/libfido2.so.1 %{libdir}/cryptsetup/libcryptsetup-token-systemd-fido2.so %{libdir}/cryptsetup/libcryptsetup-token-systemd-tpm2.so %{indep-libdir}/systemd/system/krytis-fido2-root-unlock.service %{indep-libdir}/systemd/system/systemd-cryptsetup@root.service.d/50-krytis-fido2-root.conf %{libexecdir}/krytis-fido2-root-unlock %{bindir}/systemd-ask-password "\n' \
         | tee "%{install-root}/usr/lib/dracut/dracut.conf.d/30-bootcrew-bootc-container-build.conf" \
              "/usr/lib/dracut/dracut.conf.d/30-bootcrew-bootc-container-build.conf"
 
@@ -186,6 +184,8 @@ config:
         'systemd-cryptsetup dlopen()s it for fido2-device=auto, which the UKI
        cmdline always sets, so FIDO2 LUKS unlock silently cannot work and every
        unlock falls back to a passphrase. See #473 and mise/tasks/luks-install-test.'
+      assert_lib 'libcryptsetup-token-systemd-tpm2\.so' 'libcryptsetup-token-systemd-tpm2.so' \
+        'libcryptsetup loads this plugin to activate systemd-tpm2 tokens.'
       assert_lib 'libcryptsetup-token-systemd-fido2\.so' 'libcryptsetup-token-systemd-fido2.so' \
         'libcryptsetup dlopen()s it to service the LUKS2 FIDO2 token that
        systemd-cryptenroll writes, so without it attach_luks2_by_fido2_via_plugin()

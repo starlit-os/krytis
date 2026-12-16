@@ -180,6 +180,7 @@ rm -rf "${WORK}/keys"
 echo "==> [5/5] Checking it..."
 mise run bst shell --mount "$(host_path "${WORK}")" /work iso/tools.bst -- -- \
     sbverify --cert /work/db.crt /work/krytis-seed-live.efi
+python3 scripts/live-uki-id.py check-live "${WORK}/krytis-seed-live.efi"
 CMDLINE=$(python3 scripts/live-uki-id.py section "${WORK}/krytis-seed-live.efi" .cmdline)
 if ! grep -qF " composefs.digest=?v1-sha512-12:${IMAGE_ID} " <<< " ${CMDLINE} "; then
     echo "==> ERROR: .cmdline doesn't name the boot image: ${CMDLINE}" >&2

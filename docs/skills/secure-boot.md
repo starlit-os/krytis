@@ -2,14 +2,57 @@
 
 ## Signed UKI PCR changes do not affect FIDO2 or passphrase LUKS unlock
 
-TPM PCR measurements (PCR 4 = boot manager, PCR 7 = secure boot policy, PCR 11 = UKI sections) are only consumed by **TPM-bound unseal operations**. krytis's two actual unlock paths ignore them entirely:
+TPM PCR measurements (PCR 4 = boot manager, PCR 7 = secure boot policy, PCR 11 = UKI sections) are only consumed by **TPM-bound unseal operations**. These two independent unlock paths ignore them entirely:
 
 - **FIDO2** — LUKS2-token-plugin path (`attach_luks2_by_fido2_via_plugin()`, see `docs/skills/fido2.md`): challenge-response with the security key. No TPM involvement at any point.
 - **Passphrase** — plain KDF against the LUKS header. Cryptographically independent of PCR state.
 
-So enabling secure boot / switching to a signed UKI (which flips PCR 7 and changes PCR 4's extension sequence) cannot lock out a fleet that has **no TPM-bound enrollments**. #312 verified zero TPM-bound volumes and no TPM kargs or enrollment tooling in the image; the `tpm2-tss`/`tpm2-tools`/`tpm2-pkcs11` packages in `base-system.bst` are libraries, not enrollment paths. The ISO's installer (tuna-os/bootc-installer) is the one way that could change: on a TPM 2.0 machine its TPM2 switch defaults on and fisherman stages a first-boot `systemd-cryptenroll --tpm2-pcrs=7` (#1276). Two things keep the population empty. **By design since #1276:** the live ISO hides the TPM from the installer's probe (`docs/skills/krytis-live-config.md` § The installer's TPM2 default is turned off by hiding the TPM from its probe), so the GUI writes `luks-passphrase`; `mise run tpm-install-test --probe-only` asserts it. **By accident before that, as of 2026-10-15:** the staged enrollment never ran on a composefs install (`tpm-install-test` reports `not-staged`), because fisherman wrote the unit to the physical root, where systemd never sees it. A user who turns TPM2 on by hand still gets `not-staged`, and an upstream fix to fisherman's path would make that a real PCR 7-bound slot. That is #368's to design.
+## TPM root unlock (#368)
 
-**Decision rule:** when a boot-chain change "breaks TPM PCRs," first enumerate which enrolled unlock mechanisms actually read those PCRs. If the answer is none, the PCR delta is a non-issue — don't build mitigations for a population of zero.
+On a PCR-signed installation, run the following system tasks as root. Keep a working
+recovery passphrase. A TPM slot unlocks independently of a FIDO2 slot, even if both
+are present. The FIDO2 service runs first and can wait ten seconds for a missing key.
+A combined two-factor slot is separate work (#1991).
+
+- `mise tpm:status` reads the active root mapping, PCRs and TPM token metadata.
+- `mise tpm:enroll-luks` asks for the passphrase and replaces TPM slots during
+  enrollment. It requires Secure Boot and the running UKI's signed policy. No TPM PIN
+  is required. After a firmware, db, MOK or dbx change (including fwupd updates)
+  changes PCR 7, boot with the passphrase and repeat enrollment. Do the same when
+  rotating the PCR key. Keep the passphrase even after a successful reboot.
+- `mise tpm:wipe-luks` checks the passphrase before removing all TPM slots.
+  Neither operation selects a device by scanning for the first LUKS header.
+
+Use `systemd-analyze condition --quiet ConditionSecurity=uefi-secureboot` for
+the same check as the reseal service. Seeking past the EFI attributes with
+`od -j4` can fail on efivarfs even when the variable is readable.
+
+PCR 7 binds the Secure Boot state. Signed PCR 11 authorizes the deployment UKI at
+`enter-initrd` only. Later phases and non-root volumes are outside this policy.
+An update signed by the same PCR key can unlock without re-enrollment when PCR 7
+is unchanged. **There is no rollback protection.** An older trusted UKI with a
+valid signature under the enrolled key can also unlock. Never sign a live UKI
+with this key. Both live sealing tasks reject a `.pcrsig`.
+
+### Enabling release signing
+
+Generate a separate RSA pair with `mise run generate-pcr-key` in a clean checkout.
+The owner stores `files/boot-keys/pcr.key` as the Proton Pass field
+`Secure Boot Keys/pcr.key` accessible to the publish service account. Commit only
+the public half, copying `pcr.pub` into `files/secure-boot/` as `tpm2-pcr-public.pem`.
+That pin enables signing. Until it lands, the installer hides TPM enrollment and
+the system task refuses it. Existing slots are unchanged. The existing publish
+job runs `pull-keys` and cleans up the private key with the other key files.
+The verifier hashes the PKCS#1 DER public key for systemd’s `pkfp` field.
+The default SubjectPublicKeyInfo encoding produces a different fingerprint.
+The seal label includes the public pin. Phase two checks the key against the
+image and only mounts the private key for the signing step.
+
+Run `mise run pcr-policy-test` for a disposable signature and reproducibility
+check. Run `mise run heavy-lock -- mise run live-iso-install-test --mode tpm`
+with a sealed test ISO and swtpm to exercise a second unattended boot, a firmware
+db change, recovery by passphrase, re-enrollment and another unattended boot.
+Use disposable release and PCR keys for that image.
 
 ## Under a UKI, the LUKS regression risk is what got frozen at seal time, not PCRs
 
@@ -31,7 +74,9 @@ lsinitrd /boot/EFI/Linux/krytis.efi | grep -e libfido2 -e krytis-fido2-root-unlo
 
 travier's `fedora-atomic-desktops-sealed` `uki.sh` uses `ukify --measure` and masks `systemd-tpm2-setup-early.service`, `systemd-tpm2-setup.service`, `systemd-pcrphase.service`, `systemd-pcrproduct.service`. Both are workload-specific, not defaults:
 
-- `--measure` populates PCR 11 for TPM attestation/unlock flows. With no TPM-bound volumes it buys nothing and makes PCR 11 part of the boot contract a future TPM design must inherit. Re-evaluate inside a TPM-LUKS feature, where PCR selection (7+11 vs others) is designed as a whole.
+- The stub measures the UKI. `ukify --measure` reports predicted values.
+  Signing with `--pcr-private-key` embeds the policy signature. Specify
+  `--phases=enter-initrd` explicitly to avoid signing later phases too.
 - The masks work around specific hardware TPM hangs across a large Fedora Atomic fleet. Masking four units "just in case" — with no observed failures — is debt a future TPM feature has to unmask and debug.
 
 **Escalation rule:** only mask if sealed-boot verification or real hardware shows a `systemd-tpm2-*`/`systemd-pcr*` unit failing or hanging (`systemctl --failed`, `journalctl -b -p err`). Then mask the unit that failed, not travier's whole list, and record the finding in the TPM-LUKS issue (#368).
@@ -40,7 +85,7 @@ travier's `fedora-atomic-desktops-sealed` `uki.sh` uses `ukify --measure` and ma
 
 The escalation rule above has fired once. systemd's preset enables `systemd-pcrlock-make-policy.service`, and it runs on every boot whose UKI systemd-stub measured (`ConditionSecurity=measured-uki`), which means any real machine with a TPM. Its first run allocates a TPM2 NV index and writes `/var/lib/systemd/pcrlock.json`. Each later run must satisfy the policy already in that NV index before it may rewrite it. The automatic access PIN doesn't help, because it is sealed under a policy bound to the same NV index (`man systemd-pcrlock`, `make-policy`). After a firmware update changes PCR 0, or a firmware setting changes PCR 1, the stored policy can never be satisfied again. The unit then fails on every boot with `Esys_PolicyOR() … ErrorCode (0x000001c4)` / `None of the alternative values for PCR 0 encoded in policy match the current TPM state`, and the system is `degraded`.
 
-On adora that state dated from 2026-08-07 and failed every boot from 2026-08-19 until the mask. Nothing reads the policy: there are no TPM2 LUKS slots (§ Signed UKI PCR changes do not affect FIDO2 or passphrase LUKS unlock), and no `sysupdate.d` transfers, so `systemd-sysupdate-notify-pcrlock.socket` never asks for a recompute. `config/pcrlock-policy-mask.bst` masks only `make-policy`, from `/etc` like `config/networkd-mask.bst`, so bootc's `/etc` merge carries it to installed machines. The other `systemd-pcrlock-*.service` units only write `.pcrlock` files into `/var/lib/pcrlock.d` and succeed. `systemd-pcrphase*` and `systemd-tpm2-setup*` are untouched.
+On adora that state dated from 2026-08-07 and failed every boot from 2026-08-19 until the mask. The signed PCR 11 policy does not depend on pcrlock. There are no `sysupdate.d` transfers, so `systemd-sysupdate-notify-pcrlock.socket` never asks for a recompute. `config/pcrlock-policy-mask.bst` masks only `make-policy`, from `/etc` like `config/networkd-mask.bst`, so bootc's `/etc` merge carries it to installed machines. The other `systemd-pcrlock-*.service` units only write `.pcrlock` files into `/var/lib/pcrlock.d` and succeed. `systemd-pcrphase*` and `systemd-tpm2-setup*` are untouched.
 
 - **Existing machines keep the stale NV index and `pcrlock.json`.** They're harmless while nothing reads them. `systemd-pcrlock remove-policy`, run as root, deallocates the index and deletes the file. The man page doesn't say whether it works when the stored policy can no longer be satisfied. It does: on adora (2026-11-27) it printed `Removed NV index 0x19df8d0` and `Removed policy file '/var/lib/systemd/pcrlock.json'.` and exited 0.
 - **No VM gate sees this unit.** `boot-test` has no TPM, so the condition is false and the unit is skipped. `tpm-boot-test` stops in the initrd, while `make-policy` runs after switch-root. A fresh swtpm also succeeds on the first run, because the failure needs a PCR 0/1 change after that run. Verify on hardware with `systemctl is-enabled systemd-pcrlock-make-policy.service` (expect `masked`) and `systemctl is-system-running`.

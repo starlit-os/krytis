@@ -21,6 +21,10 @@ config:
   - ':'
   install-commands:
   - install -Dm644 krytis-db.cer "%{install-root}%{indep-libdir}/krytis/secure-boot/krytis-db.cer"
+  - |
+    if test -f tpm2-pcr-public.pem; then
+      install -Dm644 tpm2-pcr-public.pem "%{install-root}%{indep-libdir}/krytis/secure-boot/tpm2-pcr-public.pem"
+    fi
   # The public Krytis KEK, so krytis-secure-boot status can tell full enrollment
   # (Krytis KEK in firmware: dbx-append works) from a machine that only trusts
   # the db key. Checked against the signing KEK at seal, like the db one.
@@ -35,9 +39,7 @@ config:
 
 sources:
 - kind: local
-  path: files/secure-boot/krytis-db.cer
-- kind: local
-  path: files/secure-boot/krytis-kek.cer
+  path: files/secure-boot
 - kind: local
   path: files/microsoft-kek-certs
   directory: microsoft-kek

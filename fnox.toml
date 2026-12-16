@@ -17,6 +17,7 @@ PK_KEY  = { provider = "protonpass", value = "Secure Boot Keys/PK.key" }
 PK_CRT  = { provider = "protonpass", value = "Secure Boot Keys/PK.crt" }
 KEK_KEY = { provider = "protonpass", value = "Secure Boot Keys/KEK.key" }
 KEK_CRT = { provider = "protonpass", value = "Secure Boot Keys/KEK.crt" }
+PCR_KEY = { provider = "protonpass", value = "Secure Boot Keys/pcr.key" }
 DB_KEY  = { provider = "protonpass", value = "Secure Boot Keys/db.key" }
 DB_CRT  = { provider = "protonpass", value = "Secure Boot Keys/db.crt" }
 # Static cosign key hosts enforce (#418): a Proton Pass *note* whose body is the

@@ -59,7 +59,7 @@ FROM ${SEALED_BASE} AS uki-builder
 ARG SEAL_SECURE_BOOT=false
 ARG SEAL_INPUTS=
 
-RUN --mount=type=secret,id=db_key --mount=type=secret,id=db_crt \
+RUN --mount=type=secret,id=db_key --mount=type=secret,id=db_crt --mount=type=secret,id=pcr_key \
     --mount=type=bind,from=sealed-base,target=/target \
     --mount=type=bind,source=scripts/sbat-check.py,target=/run/sbat-check.py \
     if [ "$SEAL_SECURE_BOOT" = "true" ]; then \
@@ -68,7 +68,15 @@ RUN --mount=type=secret,id=db_key --mount=type=secret,id=db_crt \
         SOURCE_DATE_EPOCH=$(python3 -c 'import ssl, sys; print(int(ssl.cert_time_to_seconds(sys.argv[1])))' \
             "$(openssl x509 -in /run/secrets/db_crt -noout -startdate | cut -d= -f2)") && \
         export SOURCE_DATE_EPOCH && \
-        bootc container ukify --rootfs /target -- \
+        set -- && \
+        pin=/target/usr/lib/krytis/secure-boot/tpm2-pcr-public.pem && \
+        if [ -e "$pin" ] || [ -e /run/secrets/pcr_key ]; then \
+            openssl rsa -in /run/secrets/pcr_key -pubout -out /tmp/pcr.pub && \
+            cmp /tmp/pcr.pub "$pin" && \
+            set -- --measure --pcr-banks=sha256 --phases=enter-initrd \
+                --pcr-private-key=/run/secrets/pcr_key --pcr-public-key="$pin"; \
+        fi && \
+        bootc container ukify --rootfs /target -- "$@" \
             --secureboot-private-key /run/secrets/db_key \
             --secureboot-certificate /run/secrets/db_crt \
             --signtool systemd-sbsign \

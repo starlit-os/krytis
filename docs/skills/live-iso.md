@@ -208,7 +208,7 @@ Krytis changes from #1941:
   (at least 8 characters; it is the LUKS key, there is no recovery key), `fido2` (default:
   a key is plugged in), `fido2-pin`, `tpm2` (default false), `user-name`, `real-name`,
   `password`, `keymap`, `timezone`. Everything is checked before the disk is touched.
-  `GetEncryptionOptions()` returns whether there is a TPM 2.0 and the security keys
+  `GetEncryptionOptions()` returns whether TPM enrollment is available and the security keys
   plugged in, for the encryption page (§ The installer screens).
 - **The account** is created with `homectl create` and krytis-firstboot's settings
   (`--member-of=wheel --disk-size=35% …`), right after the target disk joins the filesystem
@@ -281,7 +281,14 @@ the service checks everything again before it erases anything.
 
 - **Encryption:** the passphrase twice; a security key switch, enabled only when exactly
   one key is plugged in (with a button to look again), and its PIN row once it is on; a
-  TPM switch, shown only when `GetEncryptionOptions()` finds a TPM 2.0, off by default.
+  TPM switch, off by default. It requires TPM 2.0 and a deployment UKI with
+  `.pcrsig` and a `.pcrpkey` matching the shipped pin. The ISO builder records
+  the deployment key and signature in the seed because the live stub sees a different UKI.
+  With Secure Boot on, repart binds PCR 7 and signed 11 immediately. With it
+  off, the temporary slot has **no PCR binding** until Secure Boot is enabled
+  and `dakota-tpm-reseal.service` succeeds. The late service needs this temporary
+  slot because the final policy only unlocks in the initrd. Verify the resulting
+  token with `mise tpm:status`. See `docs/skills/secure-boot.md` § TPM root unlock (#368).
 - **Your Account:** full name, user name (filled in from the first word of the full name
   until the user types their own, with a guard so filling it doesn't re-trigger the
   handler), password twice. The user name rule is the service's `USER_NAME`.
@@ -327,11 +334,21 @@ fields; their `changed` handlers run. QEMU's `screendump` gives the screenshots.
 `output/krytis-live-seed.iso` in QEMU and boots the result. It's the gate in
 the retirement criteria in `docs/design/live-installer.md`, and the guard for the installer's
 copy of bootc's boot setup (#1934): `--mode plain`, `encrypted` or `both` (the default).
-Each mode is two boots, driven by `scripts/live-iso-install-test.py` over a serial root
+For a PCR-signed payload, `--mode tpm` adds three installed boots after the
+initial install and boot. It keeps swtpm state across QEMU processes, verifies
+unattended unlock, adds a hash to db to force passphrase recovery, re-enrolls,
+boots unattended again and checks TPM removal. The default `both` skips this
+test. With a local Podman seal, first export to an OCI layout with
+`skopeo copy containers-storage:localhost/krytis:sealed oci:output/fixture:sealed`.
+Use `--image oci:output/fixture:sealed` for `build-live-iso`. The conversion
+can change the layer representation and must finish before the ISO task
+requires skopeo to preserve digests.
+
+The first two boots are driven by `scripts/live-iso-install-test.py` over a serial root
 shell (`docs/skills/bootc-vm.md` § An interactive root shell on a sealed install with no
 account yet; the socket is in the 0700 work directory, disposable VMs only):
 
-- **live:** Secure Boot off, because the live kernel isn't signed yet (#1943). The script
+- **live:** Secure Boot off by default. Use `--live-secure-boot` for a signed live UKI. The script
   drives the service with `gdbus` like the screens will (§ The installer service):
   refusals first (a non-admin caller, including a non-admin `Install` with a valid disk
   identity, after which the disk must still have no partitions; a changed disk identity;
