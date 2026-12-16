@@ -12,6 +12,15 @@
 # image. See docs/skills/bootc-vm.md § A second staged update breaks bootc
 # until the orphan is removed.
 #
+# Masks bootc-fetch-apply-updates.timer in /etc (#2127). core/bootc.bst
+# installs the vendor timer with [Install] WantedBy=timers.target and no
+# preset names it, so `systemctl preset-all` enables it. Its service runs
+# `bootc upgrade --apply --quiet`, which would force reboots and race
+# starlit-update if upstream ever relaxed ConditionPathExists=/run/ostree-booted
+# for composefs. Masking in /etc reaches existing installs via bootc's
+# three-way /etc merge and neutralises any surviving timers.target.wants
+# symlink (same pattern as config/sysupdate-timer-mask.bst).
+#
 # Gated on ConditionACPower= (native) plus a busctl check-conditions.sh
 # script for power-profile and metered-network state. NetworkManager
 # (stacks/base-system.bst), UPower and power-profiles-daemon
@@ -55,6 +64,9 @@ config:
     cat > "%{install-root}%{indep-libdir}/systemd/user-preset/71-krytis-starlit-update.preset" <<'EOF'
     enable starlit-update-user.timer
     EOF
+
+    install -d "%{install-root}%{sysconfdir}/systemd/system"
+    ln -sf /dev/null "%{install-root}%{sysconfdir}/systemd/system/bootc-fetch-apply-updates.timer"
 
 sources:
 - kind: local
