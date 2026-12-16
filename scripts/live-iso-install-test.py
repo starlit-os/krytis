@@ -493,7 +493,9 @@ def tpm_cycle(vm):
         check(f"{name} reached root shell", True)
         if name == "drift":
             ser.send("mise tpm:enroll-luks && echo RE''ENROLLED\r")
-            ser.wait(r"(?i)passphrase for", 90)
+            ser.wait(r"(?i)passphrase for[^\r\n]*:", 90)
+            # A tty mode change can flush input sent while the prompt is printed.
+            time.sleep(2)
             ser.send(PASSPHRASE + "\r")
             ser.wait("REENROLLED", 120)
         st, out = ser.sh("mise tpm:status")
@@ -504,7 +506,9 @@ def tpm_cycle(vm):
         check(f"{name} has exactly one TPM slot with PCR 7 and signed 11", st == 0, out.strip())
         if name == "recovered":
             ser.send("mise tpm:wipe-luks && echo WI''PED\r")
-            ser.wait(r"(?i)passphrase for", 90)
+            ser.wait(r"(?i)passphrase for[^\r\n]*:", 90)
+            # A tty mode change can flush input sent while the prompt is printed.
+            time.sleep(2)
             ser.send(PASSPHRASE + "\r")
             ser.wait("WIPED", 120)
             st, out = ser.sh("cryptsetup luksDump --dump-json-metadata /dev/vda2 | "

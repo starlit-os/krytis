@@ -342,7 +342,14 @@ test. With a local Podman seal, first export to an OCI layout with
 `skopeo copy containers-storage:localhost/krytis:sealed oci:output/fixture:sealed`.
 Use `--image oci:output/fixture:sealed` for `build-live-iso`. The conversion
 can change the layer representation and must finish before the ISO task
-requires skopeo to preserve digests.
+requires skopeo to preserve digests. Keep the matching JSON sidecar with the
+ISO. TPM mode checks the installed manifest and verity digest against it because
+a test-key build differs from the published update channel.
+
+For interactive enrollment and removal, wait for the full serial prompt and
+give the guest time to switch terminal modes before sending the passphrase.
+Sending it on the first match of “passphrase for” can leave cryptsetup waiting
+at an empty prompt until the test times out.
 
 The first two boots are driven by `scripts/live-iso-install-test.py` over a serial root
 shell (`docs/skills/bootc-vm.md` § An interactive root shell on a sealed install with no
