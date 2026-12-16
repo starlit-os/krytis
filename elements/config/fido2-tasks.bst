@@ -12,6 +12,7 @@ kind: manual
 
 depends:
 - freedesktop-sdk.bst:public-stacks/runtime-gnu.bst
+- freedesktop-sdk.bst:components/python3-cryptography.bst
 - core/mise.bst
 - core/gum.bst
 

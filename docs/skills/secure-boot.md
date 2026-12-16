@@ -45,6 +45,9 @@ the system task refuses it. Existing slots are unchanged. The existing publish
 job runs `pull-keys` and cleans up the private key with the other key files.
 The verifier hashes the PKCS#1 DER public key for systemd’s `pkfp` field.
 The default SubjectPublicKeyInfo encoding produces a different fingerprint.
+Use RSA PKCS#1 v1.5 verification with SHA-256 over the decoded `pol` bytes.
+The signed message is itself a digest, but using `Prehashed` here would skip
+the hash performed by systemd-measure when signing.
 The seal label includes the public pin. Phase two checks the key against the
 image and only mounts the private key for the signing step.
 
