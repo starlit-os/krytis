@@ -832,6 +832,19 @@ else
     FAILED=1
 fi
 
+# bootc-fetch-apply-updates.timer ships masked (#2127; config/starlit-update.bst).
+# core/bootc.bst installs it with no preset, so preset-all enables it. Today
+# ConditionPathExists=/run/ostree-booted skips it on composefs, but its service
+# runs `bootc upgrade --apply --quiet`, which would force reboots and race
+# starlit-update.timer if upstream ever adapted the condition for composefs.
+BOOTC_TIMER=$(SSH systemctl is-enabled bootc-fetch-apply-updates.timer 2>/dev/null || true)
+if [ "${BOOTC_TIMER}" = "masked" ]; then
+    echo "    bootc-fetch-apply-updates.timer is masked"
+else
+    echo "    FAIL: bootc-fetch-apply-updates.timer must be masked (#2127; config/starlit-update.bst): is-enabled=${BOOTC_TIMER:-<none>}" >&2
+    FAILED=1
+fi
+
 # systemd must not reset the clock to its epoch (#1595). PID 1 checks twice,
 # in the initrd and again after switch-root, and either check can reset it.
 # With BuildStream's 2011 timestamp as the epoch, every boot from 2026-11-11
