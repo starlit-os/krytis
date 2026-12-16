@@ -116,7 +116,7 @@ jobs:
         uses: jdx/mise-action@ea69a564b0fc6275e517b0f8e00bb1c5cb3cbedd # v5.6.1
         with:
           # renovate: datasource=github-releases depName=jdx/mise
-          version: 2026.12.8
+          version: 2026.12.9
           experimental: true
           # Only the [tools] this job runs, so an unused tool's download can't
           # fail it; task.run_auto_install is off (env above) so `mise run`
@@ -219,7 +219,7 @@ jobs:
         uses: jdx/mise-action@ea69a564b0fc6275e517b0f8e00bb1c5cb3cbedd # v5.6.1
         with:
           # renovate: datasource=github-releases depName=jdx/mise
-          version: 2026.12.8
+          version: 2026.12.9
           experimental: true
           # Only the [tools] this job runs, so an unused tool's download can't
           # fail it; task.run_auto_install is off (env above) so `mise run`
@@ -325,7 +325,7 @@ jobs:
         uses: jdx/mise-action@ea69a564b0fc6275e517b0f8e00bb1c5cb3cbedd # v5.6.1
         with:
           # renovate: datasource=github-releases depName=jdx/mise
-          version: 2026.12.8
+          version: 2026.12.9
           experimental: true
           # Only the [tools] this job runs, so an unused tool's download can't
           # fail it; task.run_auto_install is off (env above) so `mise run`
@@ -431,7 +431,7 @@ jobs:
         uses: jdx/mise-action@ea69a564b0fc6275e517b0f8e00bb1c5cb3cbedd # v5.6.1
         with:
           # renovate: datasource=github-releases depName=jdx/mise
-          version: 2026.12.8
+          version: 2026.12.9
           experimental: true
           # Only the [tools] this job runs, so an unused tool's download can't
           # fail it; task.run_auto_install is off (env above) so `mise run`
@@ -530,7 +530,7 @@ jobs:
         uses: jdx/mise-action@ea69a564b0fc6275e517b0f8e00bb1c5cb3cbedd # v5.6.1
         with:
           # renovate: datasource=github-releases depName=jdx/mise
-          version: 2026.12.8
+          version: 2026.12.9
           experimental: true
           # Only the [tools] this job runs, so an unused tool's download can't
           # fail it; task.run_auto_install is off (env above) so `mise run`
@@ -629,7 +629,7 @@ jobs:
         uses: jdx/mise-action@ea69a564b0fc6275e517b0f8e00bb1c5cb3cbedd # v5.6.1
         with:
           # renovate: datasource=github-releases depName=jdx/mise
-          version: 2026.12.8
+          version: 2026.12.9
           experimental: true
           # Only the [tools] this job runs, so an unused tool's download can't
           # fail it; task.run_auto_install is off (env above) so `mise run`
@@ -730,7 +730,7 @@ jobs:
         uses: jdx/mise-action@ea69a564b0fc6275e517b0f8e00bb1c5cb3cbedd # v5.6.1
         with:
           # renovate: datasource=github-releases depName=jdx/mise
-          version: 2026.12.8
+          version: 2026.12.9
           experimental: true
           # Only the [tools] this job runs, so an unused tool's download can't
           # fail it; task.run_auto_install is off (env above) so `mise run`
@@ -1005,7 +1005,7 @@ jobs:
         uses: jdx/mise-action@ea69a564b0fc6275e517b0f8e00bb1c5cb3cbedd # v5.6.1
         with:
           # renovate: datasource=github-releases depName=jdx/mise
-          version: 2026.12.8
+          version: 2026.12.9
           experimental: true
           # Only the [tools] this job runs, so an unused tool's download can't
           # fail it; task.run_auto_install is off (env above) so `mise run`
@@ -1170,7 +1170,7 @@ jobs:
         uses: jdx/mise-action@ea69a564b0fc6275e517b0f8e00bb1c5cb3cbedd # v5.6.1
         with:
           # renovate: datasource=github-releases depName=jdx/mise
-          version: 2026.12.8
+          version: 2026.12.9
           experimental: true
           # Only the [tools] this job runs, so an unused tool's download can't
           # fail it; task.run_auto_install is off (env above) so `mise run`
@@ -1236,7 +1236,7 @@ jobs:
         uses: jdx/mise-action@ea69a564b0fc6275e517b0f8e00bb1c5cb3cbedd # v5.6.1
         with:
           # renovate: datasource=github-releases depName=jdx/mise
-          version: 2026.12.8
+          version: 2026.12.9
           experimental: true
           # Only the [tools] this job runs, so an unused tool's download can't
           # fail it; task.run_auto_install is off (env above) so `mise run`
@@ -1335,7 +1335,7 @@ jobs:
         uses: jdx/mise-action@ea69a564b0fc6275e517b0f8e00bb1c5cb3cbedd # v5.6.1
         with:
           # renovate: datasource=github-releases depName=jdx/mise
-          version: 2026.12.8
+          version: 2026.12.9
           experimental: true
           # Only the [tools] this job runs, so an unused tool's download can't
           # fail it; task.run_auto_install is off (env above) so `mise run`
@@ -1437,7 +1437,7 @@ jobs:
         uses: jdx/mise-action@ea69a564b0fc6275e517b0f8e00bb1c5cb3cbedd # v5.6.1
         with:
           # renovate: datasource=github-releases depName=jdx/mise
-          version: 2026.12.8
+          version: 2026.12.9
           experimental: true
           # Only the [tools] this job runs, so an unused tool's download can't
           # fail it; task.run_auto_install is off (env above) so `mise run`
@@ -1534,7 +1534,7 @@ jobs:
         uses: jdx/mise-action@ea69a564b0fc6275e517b0f8e00bb1c5cb3cbedd # v5.6.1
         with:
           # renovate: datasource=github-releases depName=jdx/mise
-          version: 2026.12.8
+          version: 2026.12.9
           experimental: true
           # Only the [tools] this job runs, so an unused tool's download can't
           # fail it; task.run_auto_install is off (env above) so `mise run`
@@ -1631,7 +1631,7 @@ jobs:
         uses: jdx/mise-action@ea69a564b0fc6275e517b0f8e00bb1c5cb3cbedd # v5.6.1
         with:
           # renovate: datasource=github-releases depName=jdx/mise
-          version: 2026.12.8
+          version: 2026.12.9
           experimental: true
           # Only the [tools] this job runs, so an unused tool's download can't
           # fail it; task.run_auto_install is off (env above) so `mise run`
@@ -1733,7 +1733,7 @@ jobs:
         uses: jdx/mise-action@ea69a564b0fc6275e517b0f8e00bb1c5cb3cbedd # v5.6.1
         with:
           # renovate: datasource=github-releases depName=jdx/mise
-          version: 2026.12.8
+          version: 2026.12.9
           experimental: true
           # Only the [tools] this job runs, so an unused tool's download can't
           # fail it; task.run_auto_install is off (env above) so `mise run`
@@ -1843,7 +1843,7 @@ jobs:
         uses: jdx/mise-action@ea69a564b0fc6275e517b0f8e00bb1c5cb3cbedd # v5.6.1
         with:
           # renovate: datasource=github-releases depName=jdx/mise
-          version: 2026.12.8
+          version: 2026.12.9
           experimental: true
           # Only the [tools] this job runs, so an unused tool's download can't
           # fail it; task.run_auto_install is off (env above) so `mise run`
@@ -1941,7 +1941,7 @@ jobs:
         uses: jdx/mise-action@ea69a564b0fc6275e517b0f8e00bb1c5cb3cbedd # v5.6.1
         with:
           # renovate: datasource=github-releases depName=jdx/mise
-          version: 2026.12.8
+          version: 2026.12.9
           experimental: true
           # Only the [tools] this job runs, so an unused tool's download can't
           # fail it; task.run_auto_install is off (env above) so `mise run`
@@ -2044,7 +2044,7 @@ jobs:
         uses: jdx/mise-action@ea69a564b0fc6275e517b0f8e00bb1c5cb3cbedd # v5.6.1
         with:
           # renovate: datasource=github-releases depName=jdx/mise
-          version: 2026.12.8
+          version: 2026.12.9
           experimental: true
           # Only the [tools] this job runs, so an unused tool's download can't
           # fail it; task.run_auto_install is off (env above) so `mise run`
@@ -2150,7 +2150,7 @@ jobs:
         uses: jdx/mise-action@ea69a564b0fc6275e517b0f8e00bb1c5cb3cbedd # v5.6.1
         with:
           # renovate: datasource=github-releases depName=jdx/mise
-          version: 2026.12.8
+          version: 2026.12.9
           experimental: true
           # Only the [tools] this job runs, so an unused tool's download can't
           # fail it; task.run_auto_install is off (env above) so `mise run`
@@ -2249,7 +2249,7 @@ jobs:
         uses: jdx/mise-action@ea69a564b0fc6275e517b0f8e00bb1c5cb3cbedd # v5.6.1
         with:
           # renovate: datasource=github-releases depName=jdx/mise
-          version: 2026.12.8
+          version: 2026.12.9
           experimental: true
           # Only the [tools] this job runs, so an unused tool's download can't
           # fail it; task.run_auto_install is off (env above) so `mise run`
@@ -2333,7 +2333,7 @@ jobs:
         uses: jdx/mise-action@ea69a564b0fc6275e517b0f8e00bb1c5cb3cbedd # v5.6.1
         with:
           # renovate: datasource=github-releases depName=jdx/mise
-          version: 2026.12.8
+          version: 2026.12.9
           experimental: true
           # Only the [tools] this job runs, so an unused tool's download can't
           # fail it; task.run_auto_install is off (env above) so `mise run`
@@ -2436,7 +2436,7 @@ jobs:
         uses: jdx/mise-action@ea69a564b0fc6275e517b0f8e00bb1c5cb3cbedd # v5.6.1
         with:
           # renovate: datasource=github-releases depName=jdx/mise
-          version: 2026.12.8
+          version: 2026.12.9
           experimental: true
           # Only the [tools] this job runs, so an unused tool's download can't
           # fail it; task.run_auto_install is off (env above) so `mise run`
@@ -2540,7 +2540,7 @@ jobs:
         uses: jdx/mise-action@ea69a564b0fc6275e517b0f8e00bb1c5cb3cbedd # v5.6.1
         with:
           # renovate: datasource=github-releases depName=jdx/mise
-          version: 2026.12.8
+          version: 2026.12.9
           experimental: true
           # Only the [tools] this job runs, so an unused tool's download can't
           # fail it; task.run_auto_install is off (env above) so `mise run`
