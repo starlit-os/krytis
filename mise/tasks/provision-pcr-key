@@ -1,0 +1,44 @@
+#!/usr/bin/env bash
+#MISE description="Provision the release PCR key in Proton Pass and verify its public pin"
+set -euo pipefail
+set +x
+umask 077
+cd "$(dirname "$0")/../.."
+pin=files/secure-boot/tpm2-pcr-public.pem
+item='PCR Signing Key'
+vault=$(grep -oP '^vault = "\K[^"]+' fnox.toml)
+[[ -n "$vault" ]] || exit 1
+if [[ -e "$pin" || -L "$pin" || -e files/boot-keys/pcr.key ]]; then
+    echo "A PCR pin or local key already exists. Refusing to replace it." >&2
+    exit 1
+fi
+
+# Fail closed on a failed listing. Never put a PEM in --field or --note.
+for state in active trashed; do
+    pass-cli item list --vault-name "$vault" --filter-state "$state" --output json |
+        jq -e --arg title "$item" '(.items | type == "array") and all(.items[]; .title != $title)' >/dev/null || {
+            echo "Cannot confirm the PCR note is absent ($state). Check Proton Pass." >&2
+            exit 1
+        }
+done
+
+[[ $(stat -f -c %T /dev/shm) == tmpfs ]] || exit 1
+work=$(mktemp -d /dev/shm/krytis-pcr.XXXXXXXX)
+cleanup() {
+    for f in "$work"/*; do
+        [[ ! -f "$f" ]] || unlink "$f"
+    done
+    rmdir "$work"
+}
+trap cleanup EXIT
+openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:3072 -quiet -out "$work/key"
+openssl pkey -in "$work/key" -pubout -out "$work/public"
+jq -n --arg title "$item" --rawfile key "$work/key" '{title: $title, note: $key}' |
+    pass-cli item create note --vault-name "$vault" --from-template - >/dev/null
+echo "Created the PCR signing note. Verifying the publish lookup through fnox."
+fnox get PCR_KEY | openssl pkey -passin pass: -pubout -out "$work/derived"
+cmp "$work/public" "$work/derived"
+set -C
+cat "$work/public" > "$pin"
+chmod 644 "$pin"
+echo "Verified and pinned $pin"

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-#MISE description="Create a dedicated RSA PCR signing pair for local testing or vault import"
+#MISE description="Create a dedicated RSA PCR signing pair for disposable local tests"
 set -euo pipefail
 umask 077
 dir=files/boot-keys
@@ -8,4 +8,4 @@ mkdir -p "$dir"
 set -C
 openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:3072 -quiet > "$dir/pcr.key"
 openssl rsa -in "$dir/pcr.key" -pubout > "$dir/pcr.pub"
-echo "Keep pcr.key private. Only pcr.pub may be pinned in files/secure-boot."
+echo "Test key only. Keep pcr.key private and never commit the test pin."

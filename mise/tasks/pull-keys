@@ -28,5 +28,7 @@ chmod 644 files/boot-keys/*.crt
 # shellcheck source=mise/lib/boot-keys.sh
 source "$(dirname "${BASH_SOURCE[0]}")/../lib/boot-keys.sh"
 require_key_pairs files/boot-keys
+source mise/lib/pcr-key.sh
+pcr_secret_args
 
 echo "==> Keys pulled and validated in files/boot-keys/"

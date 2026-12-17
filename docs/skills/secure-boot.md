@@ -36,13 +36,20 @@ with this key. Both live sealing tasks reject a `.pcrsig`.
 
 ### Enabling release signing
 
-Generate a separate RSA pair with `mise run generate-pcr-key` in a clean checkout.
-The owner stores `files/boot-keys/pcr.key` as the Proton Pass field
-`Secure Boot Keys/pcr.key` accessible to the publish service account. Commit only
-the public half, copying `pcr.pub` into `files/secure-boot/` as `tpm2-pcr-public.pem`.
-That pin enables signing. Until it lands, the installer hides TPM enrollment and
-the system task refuses it. Existing slots are unchanged. The existing publish
-job runs `pull-keys` and cleans up the private key with the other key files.
+The release pin is `files/secure-boot/tpm2-pcr-public.pem`. The publish job
+uses `pull-keys` to read `PCR_KEY` from the **PCR Signing Key** note in the
+Krytis vault and cleans up the private key with the UEFI keys. An unsigned
+payload cannot enroll. Existing slots are unchanged.
+
+`mise run provision-pcr-key` is for first provisioning only. It refuses an
+existing pin, local key or vault note. It generates an RSA-3072 key on tmpfs,
+creates the note over stdin and verifies the public half through fnox before
+writing the pin. Proton Pass CLI 2.8.1 takes new field values in process
+arguments, so use the note template as for cosign. If the note was created
+but lookup failed, recover the public key from that note after fixing access.
+Do not generate another pair. Use `mise run generate-pcr-key` only for local
+test fixtures, in a separate checkout with disposable UEFI keys.
+
 The verifier hashes the PKCS#1 DER public key for systemd’s `pkfp` field.
 The default SubjectPublicKeyInfo encoding produces a different fingerprint.
 Use RSA PKCS#1 v1.5 verification with SHA-256 over the decoded `pol` bytes.
