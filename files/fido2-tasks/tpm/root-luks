@@ -2,7 +2,10 @@
 # gpt-auto names the encrypted root mapping "root". Never guess from blkid.
 set -euo pipefail
 export LC_ALL=C
-[[ $EUID == 0 ]] || { echo "Run the TPM task as root." >&2; exit 1; }
+# Run as the desktop user (`mise tpm:status`) and elevate here. `sudo mise tpm:…`
+# runs mise as root against the system config, which installs root's whole tool
+# set and fails in unrelated ways (docs/skills/fido2.md § System tasks elevate themselves).
+[[ $EUID == 0 ]] || exec sudo -- "$0" "$@"
 pin=/usr/lib/krytis/secure-boot/tpm2-pcr-public.pem
 signature=/run/systemd/tpm2-pcr-signature.json
 device=$(cryptsetup status root | awk '$1 == "device:" {print $2}')
@@ -23,7 +26,7 @@ case ${1:-} in
         systemd-analyze pcrs 7 11
         cryptsetup luksDump --dump-json-metadata "$device" |
             jq '.tokens[] | select(.type=="systemd-tpm2") | {keyslots, pcrs: ."tpm2-pcrs", signed: ."tpm2_pubkey_pcrs"}'
-        echo "After a dbx update, boot with the passphrase and run mise tpm:enroll-luks as root."
+        echo "After a dbx update, boot with the passphrase and run mise tpm:enroll-luks."
         ;;
     enroll-luks)
         check_policy || { echo "Boot a PCR-signed Krytis UKI with Secure Boot enabled." >&2; exit 1; }

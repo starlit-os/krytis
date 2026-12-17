@@ -9,10 +9,37 @@ TPM PCR measurements (PCR 4 = boot manager, PCR 7 = secure boot policy, PCR 11 =
 
 ## TPM root unlock (#368)
 
-On a PCR-signed installation, run the following system tasks as root. Keep a working
+On a PCR-signed installation, run the following system tasks as your own user; each
+elevates itself (`docs/skills/fido2.md` § System tasks elevate themselves). Keep a working
 recovery passphrase. A TPM slot unlocks independently of a FIDO2 slot, even if both
-are present. The FIDO2 service runs first and can wait ten seconds for a missing key.
-A combined two-factor slot is separate work (#1991).
+are present. A combined two-factor slot is separate work (#1991).
+
+**While the TPM policy holds, the TPM slot wins, even with the security key plugged
+in.** `krytis-fido2-root-unlock.service` runs first, but its headless
+`systemd-cryptsetup attach … fido2-device=auto,headless=yes` goes through the
+libcryptsetup token plugins, and the initrd carries
+`libcryptsetup-token-systemd-tpm2.so`. On adora (2026-12-17, image
+`26.08.202612170646`, Secure Boot on, PIN-protected key plugged in) that first
+attach unlocked root with no PIN prompt and no output. The unit finished in about
+4 s, and `systemd-cryptsetup@root.service` was skipped on
+`ConditionPathExists=!/dev/mapper/root`. The journal doesn't name the keyslot;
+the missing "PIN querying disabled" line, which the previous FIDO2-only boot
+logged, is the evidence. So with a valid TPM slot, FIDO2 is only asked after a
+PCR 7 or PCR 11 mismatch, and the "FIDO2 first" ordering doesn't apply.
+
+**Force a mismatch by turning Secure Boot off for one boot.** PCR 7 changes, and
+turning it back on restores it without re-enrolling. Measured on adora the same day:
+
+- Key plugged in: `TPM policy does not match current system state`, then the FIDO2
+  PIN and touch unlock root (about 22 s into the boot).
+- Key unplugged: the FIDO2 unit gives up with `No FIDO device detected`, then
+  `systemd-cryptsetup@root.service` tries the TPM2 token a second time before the
+  passphrase prompt. A failed TPM2 unseal costs about 7 s on that ThinkPad, so the
+  prompt appears about 26 s into the boot.
+- Secure Boot back on: the next boot unlocked through the TPM again.
+
+A PCR 11 mismatch can't be forced the same way: every published UKI carries a
+valid `.pcrsig` for its own PCR 11, and Secure Boot rejects an edited command line.
 
 - `mise tpm:status` reads the active root mapping, PCRs and TPM token metadata.
 - `mise tpm:enroll-luks` asks for the passphrase and replaces TPM slots during
