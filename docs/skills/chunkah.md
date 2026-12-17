@@ -221,10 +221,11 @@ What this rests on, checked 2026-12-17:
   `CHUNKAH_CONFIG_STR`.
 - **`podman load` then `podman push` keeps manifest annotations**, recompression included (podman
   6.2.1, tested by hand). The config's `created` is not touched.
-- **The version string and the date can differ by a time-zone offset.** `generate-image-version`
-  formats `%cd` in the committer's zone. GitHub merge commits carry the zone of whoever merged:
-  `e22cd261` is `+01:00` and `b050d65f` is `Z`. The annotation is UTC. So bootc can show
-  `Version: 26.08.202612171432 (2026-12-17 13:32:11 UTC)`, the same moment, measured 2026-12-17.
+- **The version string and the date are both UTC** (#2153). Both format the same commit's
+  committer time with `TZ=UTC` and `--date=format-local:`, so bootc shows
+  `Version: 26.08.202612171332 (2026-12-17 13:32:11 UTC)`. Plain `--date=format:` would use the
+  zone recorded in the commit, and GitHub merge commits record the merger's (`e22cd261` is
+  `+01:00`, `b050d65f` is `Z`). See [`mise.md`](mise.md) § Standard build workflow.
 - **chunkify now needs a full-history checkout and `include/image-version.yml`** for the commit time.
   It fails before mounting anything if either is missing. `publish.yml`'s publish job fetches with
   `fetch-depth: 0`.

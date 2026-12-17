@@ -235,6 +235,13 @@ process whose parent is `systemd --user` is an orphan.
   `bst` and `validate` tasks declare `depends=["generate-image-version"]` so it's always
   regenerated automatically. `mise bootstrap` also generates it for fresh clones.
   Manual `mise generate-image-version` is only needed if you want to regenerate without building.
+- **The image version is stamped in UTC** (#2153). `generate-image-version` formats the stamp
+  commit's committer time with `TZ=UTC git log --date=format-local:%Y%m%d%H%M`. Plain
+  `--date=format:` uses the zone recorded in the commit, and a GitHub merge commit records the
+  zone of whoever merged: web-UI merges here are `+01:00`, automation is `Z`. With mixed zones, a
+  later merge could stamp a lower version: `2cb36a48` (05:46 UTC, merged at `+01:00`) stamped
+  `…0646` and the later `c5c8bd6a` (05:51 UTC) `…0551`. Format any commit time you compare or
+  sort the same way, as `chunkify` does for the `org.opencontainers.image.created` annotation.
 - `lint` must be run after `load-image` — not automatically re-triggered. **`mise lint` on
   its own is not a build and will happily pass against a stale image.** It runs the
   Containerfile against whatever `localhost/krytis-input:latest` currently is, so on a branch
