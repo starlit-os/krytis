@@ -12,6 +12,7 @@ kind: manual
 
 depends:
 - freedesktop-sdk.bst:public-stacks/runtime-gnu.bst
+- freedesktop-sdk.bst:components/python3-cryptography.bst
 - core/mise.bst
 - core/gum.bst
 
@@ -28,6 +29,8 @@ config:
       install -Dm755 "fido2/${script}" \
         "%{install-root}%{sysconfdir}/mise/tasks/fido2/${script}"
     done
+    install -Dm755 tpm/verify-policy.py "%{install-root}%{libexecdir}/krytis-verify-pcr-policy"
+    install -Dm755 tpm/root-luks "%{install-root}%{sysconfdir}/mise/tasks/tpm/root-luks"
     install -Dm644 config.toml \
       "%{install-root}%{sysconfdir}/mise/config.toml"
   - '%{install-extra}'

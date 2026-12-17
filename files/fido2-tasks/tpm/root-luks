@@ -1,0 +1,40 @@
+#!/usr/bin/env bash
+# gpt-auto names the encrypted root mapping "root". Never guess from blkid.
+set -euo pipefail
+export LC_ALL=C
+[[ $EUID == 0 ]] || { echo "Run the TPM task as root." >&2; exit 1; }
+pin=/usr/lib/krytis/secure-boot/tpm2-pcr-public.pem
+signature=/run/systemd/tpm2-pcr-signature.json
+device=$(cryptsetup status root | awk '$1 == "device:" {print $2}')
+[[ -b $device ]] && cryptsetup isLuks --type luks2 "$device" || {
+    echo "Expected an active LUKS2 root mapping." >&2
+    exit 1
+}
+check_policy() {
+    systemd-analyze condition --quiet ConditionSecurity=uefi-secureboot || return 1
+    /usr/libexec/krytis-verify-pcr-policy "$pin" /run/systemd/tpm2-pcr-public-key.pem "$signature"
+}
+case ${1:-} in
+    status)
+        echo "Root backing device $device"
+        if check_policy; then echo "Secure Boot enabled and signed PCR 11 policy present"
+        else echo "Secure Boot or signed PCR 11 policy unavailable"; fi
+        systemd-cryptenroll --tpm2-device=list
+        systemd-analyze pcrs 7 11
+        cryptsetup luksDump --dump-json-metadata "$device" |
+            jq '.tokens[] | select(.type=="systemd-tpm2") | {keyslots, pcrs: ."tpm2-pcrs", signed: ."tpm2_pubkey_pcrs"}'
+        echo "After a dbx update, boot with the passphrase and run mise tpm:enroll-luks as root."
+        ;;
+    enroll-luks)
+        check_policy || { echo "Boot a PCR-signed Krytis UKI with Secure Boot enabled." >&2; exit 1; }
+        echo "Enter the recovery passphrase to enroll and replace existing TPM slots on $device."
+        exec systemd-cryptenroll --tpm2-device=auto --tpm2-pcrs=7 \
+            --tpm2-public-key="$pin" --tpm2-public-key-pcrs=11 --wipe-slot=tpm2 "$device"
+        ;;
+    wipe-luks)
+        echo "Verify the recovery passphrase before removing all TPM slots on $device."
+        cryptsetup open --test-passphrase --disable-external-tokens "$device"
+        exec systemd-cryptenroll --wipe-slot=tpm2 "$device"
+        ;;
+    *) exit 2 ;;
+esac

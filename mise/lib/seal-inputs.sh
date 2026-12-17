@@ -105,14 +105,14 @@ seal_inputs() {
         return 1
     fi
     {
-        printf 'format 1\n'
+        printf 'format 2\n'
         printf 'source-id %s\n' "${source_id}"
         printf 'seal-epoch %s\n' "${epoch}"
         printf 'timestamp %s\n' "${ts}"
         {
             printf '%s\n' files/boot-keys/PK.crt files/boot-keys/KEK.crt files/boot-keys/db.crt \
                 Containerfile Containerfile.seal-uki mise/tasks/seal-uki \
-                files/secure-boot/owner-guid files/secure-boot/efi-time-floor
+                mise/lib/pcr-key.sh files/secure-boot/tpm2-pcr-public.pem files/secure-boot/owner-guid files/secure-boot/efi-time-floor
             printf '%s\n' files/microsoft-uefi-certs/* | LC_ALL=C sort
         } | while IFS= read -r f; do
             if [ -f "${f}" ]; then

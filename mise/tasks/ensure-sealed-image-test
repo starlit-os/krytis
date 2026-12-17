@@ -132,6 +132,7 @@ cp "$SRC/Containerfile" "$SRC/Containerfile.seal-uki" "$TREE/"
 for k in PK KEK db; do echo "fake $k certificate" >"$TREE/files/boot-keys/$k.crt"; done
 echo aff4e370-a0a3-4462-abe7-cf0e45636859 >"$TREE/files/secure-boot/owner-guid"
 echo 1767225600 >"$TREE/files/secure-boot/efi-time-floor"
+echo "PCR signing key" >"$TREE/files/secure-boot/tpm2-pcr-public.pem"
 echo "fake microsoft certificate" >"$TREE/files/microsoft-uefi-certs/fake.der"
 cat >"$TREE/mise/tasks/seal-uki" <<'EOF'
 #!/usr/bin/env bash
@@ -225,6 +226,8 @@ next_commit() { GIT_COMMITTER_DATE="@1797100000 +0000" tgit commit -q --allow-em
 raise_floor() { echo 1767225601 >"$TREE/files/secure-boot/efi-time-floor"; }
 edit_seal_containerfile() { echo "# changed" >>"$TREE/Containerfile.seal-uki"; }
 b2 "a certificate" rotate_cert
+rotate_pcr_pin() { echo "new PCR key" >"$TREE/files/secure-boot/tpm2-pcr-public.pem"; }
+b2 "PCR signing key" rotate_pcr_pin
 b2 "SEAL_EPOCH (a new commit)" next_commit
 tgit reset -q --hard HEAD~1
 b2 "efi-time-floor" raise_floor
