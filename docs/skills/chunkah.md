@@ -192,6 +192,43 @@ pass `--drop-root-copy`. chunkah copies the source image's config, labels includ
 (`secure-boot.md` § Sealed-image freshness is a label, not `Created`). `files/fakecap-manifest.tsv` stays hand-regenerated: a
 stale manifest only grows the `chunkah/unclaimed` layer.
 
+### Image dates and versions for `bootc status`
+
+Both published images have every file mtime and the config's `created` fixed at the clock-epoch
+(`seal-uki` and `lint` build with `--timestamp`, #1582, #2151), so `created` says nothing about the
+image. `chunkify` adds the real values without touching a layer (#2150):
+
+| Passed to chunkah | Value | Read by |
+| --- | --- | --- |
+| `--annotation org.opencontainers.image.created` | committer time (UTC) of the commit in `include/image-version.yml` | `bootc status` date |
+| `--label org.opencontainers.image.version` | `image-version` from the same file | `bootc status` `Version:` row |
+| `--label org.opencontainers.image.revision` | `git rev-parse HEAD` | people, registries |
+| `--annotation org.opencontainers.image.base.name-` / `.base.digest-` | removed | podman pointed them at localhost build tags |
+
+What this rests on, checked 2026-12-17:
+
+- **bootc 1.17.6 reads the date from the manifest annotation first**, then the config's `created`.
+  It ignores a *label* of that name, because derived images inherit their base's labels
+  (`crates/lib/src/status.rs` `image_created`; the composefs backend reads the same manifest). The
+  version comes from the config label `org.opencontainers.image.version`, then `version`
+  (`ostree-ext` `version_for_config`). With a version, bootc prints `Version: <version> (<date>)`.
+- **Don't change the config's `created` instead.** chunkah v0.7.1 uses it as the default mtime
+  clamp (`resolve_created_epoch` in `src/cmd_build.rs`): every file mtime is capped at it, so a
+  value that moved per commit could change layers. A label or a manifest annotation changes only
+  the config or manifest digest. The layers and the composefs digest stay the same.
+- **chunkah's `KEY-` syntax works for `--annotation` too**: one `parse_key_value_pairs` handles
+  labels and annotations. Command-line values override the ones inherited through
+  `CHUNKAH_CONFIG_STR`.
+- **`podman load` then `podman push` keeps manifest annotations**, recompression included (podman
+  6.2.1, tested by hand). The config's `created` is not touched.
+- **The version string and the date can differ by a time-zone offset.** `generate-image-version`
+  formats `%cd` in the committer's zone. GitHub merge commits carry the zone of whoever merged:
+  `e22cd261` is `+01:00` and `b050d65f` is `Z`. The annotation is UTC. So bootc can show
+  `Version: 26.08.202612171432 (2026-12-17 13:32:11 UTC)`, the same moment, measured 2026-12-17.
+- **chunkify now needs a full-history checkout and `include/image-version.yml`** for the commit time.
+  It fails before mounting anything if either is missing. `publish.yml`'s publish job fetches with
+  `fetch-depth: 0`.
+
 **Overlay tmpdir disk-pressure fix**, ported from dakota's `e0b5a52`
 (upstream `projectbluefin/dakota`, 2026-06-13 — confirmed via `git log
 HEAD..upstream/main` that this is dakota's *current* logic, not a stale

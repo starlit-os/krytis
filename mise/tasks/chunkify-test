@@ -5,7 +5,8 @@ tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 cp "$(dirname "$0")/chunkify" "$tmp/"
 cd "$tmp"
-mkdir -p files/fakecap
+mkdir -p files/fakecap include
+printf "image-version: '26.08.202612162002'\ncommit: '%s'\n" "$(printf 'd%.0s' {1..40})" >include/image-version.yml
 export PATH="$tmp:$PATH"
 export src candidate
 src=$(printf 'a%.0s' {1..64})
@@ -21,6 +22,12 @@ case $name in
     id) echo "${uid:-1000}" ;;
     sudo) export store=root; exec "$@" ;;
     verify-composefs-digest) [[ $scenario != digest ]] ;;
+    git)
+        [[ ${metadata:-} != nogit ]] || exit 128
+        case "$*" in
+            "log -1 --format=%cd "*) echo 2026-12-16T20:02:00Z ;;
+            "rev-parse HEAD") printf 'c%.0s' {1..40}; echo ;;
+        esac ;;
     podman)
         case "$*" in
             "image mount "*) echo /lower ;;
@@ -56,7 +63,7 @@ case $name in
 esac
 EOF
 chmod +x stub
-for tool in mktemp id podman sudo mount mountpoint umount load-image-root verify-composefs-digest; do
+for tool in git mktemp id podman sudo mount mountpoint umount load-image-root verify-composefs-digest; do
     ln -s stub "$tool"
 done
 ln -s "$tmp/stub" files/fakecap/fakecap-restore
@@ -99,4 +106,29 @@ grep -q 'root podman save' calls
 uid=0 ./chunkify --tag localhost/test:input --drop-root-copy >out
 grep -qx 'user podman load' calls
 if grep -Eq 'podman save|load-image-root' calls; then exit 1; fi
+# OCI metadata (#2150): chunkah gets the version, revision and created
+# values, and drops podman's localhost base.* annotations.
+rm -f promoted
+: >calls
+./chunkify --tag localhost/test:input --drop-root-copy >out
+run=$(grep -m1 'podman run --rm --pull never ' calls)
+for want in "--label org.opencontainers.image.version=26.08.202612162002" \
+    "--label org.opencontainers.image.revision=$(printf 'c%.0s' {1..40})" \
+    "--annotation org.opencontainers.image.created=2026-12-16T20:02:00Z" \
+    "--annotation org.opencontainers.image.base.name-" \
+    "--annotation org.opencontainers.image.base.digest-"; do
+    [[ $run == *"$want"* ]] || { echo "chunkah call lacks: $want" >&2; exit 1; }
+done
+# Missing metadata fails before any podman call.
+export metadata
+for metadata in nogit noversion; do
+    : >calls
+    if [[ $metadata == noversion ]]; then mv include/image-version.yml version.bak; fi
+    if ./chunkify --tag localhost/test:input --drop-root-copy >out 2>&1; then
+        echo "chunkify passed with metadata=$metadata" >&2
+        exit 1
+    fi
+    if [[ $metadata == noversion ]]; then mv version.bak include/image-version.yml; fi
+    if grep -q podman calls; then echo "podman ran with metadata=$metadata" >&2; exit 1; fi
+done
 echo 'chunkify-test PASSED'
