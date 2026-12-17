@@ -9,7 +9,8 @@ TPM PCR measurements (PCR 4 = boot manager, PCR 7 = secure boot policy, PCR 11 =
 
 ## TPM root unlock (#368)
 
-On a PCR-signed installation, run the following system tasks as root. Keep a working
+On a PCR-signed installation, run the following system tasks as your own user; each
+elevates itself (`docs/skills/fido2.md` § System tasks elevate themselves). Keep a working
 recovery passphrase. A TPM slot unlocks independently of a FIDO2 slot, even if both
 are present. The FIDO2 service runs first and can wait ten seconds for a missing key.
 A combined two-factor slot is separate work (#1991).

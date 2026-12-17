@@ -263,6 +263,18 @@ on 2026-10-13 (#1145):
 4. Delete the local handle and `.pub` (`~/.ssh/id_ed25519_sk_rk_<HostName>*`), then the
    host's `known_hosts` entries (`ssh-keygen -R <address>`).
 
+## System tasks elevate themselves
+
+The image's root-only system tasks (`fido2:enroll-luks`, `tpm:status`,
+`tpm:enroll-luks`, `tpm:wipe-luks`) are run as the desktop user and re-exec
+their own script with `sudo -- "$0" "$@"` when `$EUID` isn't 0. Don't tell users
+to type `sudo mise <task>`: that runs mise itself as root, which reads
+`/etc/mise/config.toml` with root's state and installs root's whole tool set
+before the task starts, and then fails in ways unrelated to the task (found
+on adora during #368's hardware check, 2026-12-17). Elevating inside the
+script skips mise entirely on the root side, because the script path is
+executed directly.
+
 ## enroll-luks task: fresh bootc installs have no /etc/crypttab
 
 A freshly installed bootc system with encrypted root has **no `/etc/crypttab`**. The encrypted block device is configured via the bootloader/initrd, not crypttab. The task must fall back to a `blkid` scan when crypttab is absent or yields nothing:

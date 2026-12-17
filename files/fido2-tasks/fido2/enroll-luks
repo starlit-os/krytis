@@ -3,9 +3,11 @@
 
 set -euo pipefail
 
+# Run as the desktop user and elevate here: `sudo mise fido2:enroll-luks` runs
+# mise as root, which installs root's whole tool set and fails in unrelated ways
+# (docs/skills/fido2.md § System tasks elevate themselves).
 if [[ $EUID -ne 0 ]]; then
-  echo "This task enrolls a LUKS token — run as root: sudo mise fido2:enroll-luks" >&2
-  exit 1
+  exec sudo -- "$0" "$@"
 fi
 
 # Collect LUKS devices from /etc/crypttab
