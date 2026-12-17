@@ -12,8 +12,20 @@ TPM PCR measurements (PCR 4 = boot manager, PCR 7 = secure boot policy, PCR 11 =
 On a PCR-signed installation, run the following system tasks as your own user; each
 elevates itself (`docs/skills/fido2.md` § System tasks elevate themselves). Keep a working
 recovery passphrase. A TPM slot unlocks independently of a FIDO2 slot, even if both
-are present. The FIDO2 service runs first and can wait ten seconds for a missing key.
-A combined two-factor slot is separate work (#1991).
+are present. A combined two-factor slot is separate work (#1991).
+
+**While the TPM policy holds, the TPM slot wins, even with the security key plugged
+in.** `krytis-fido2-root-unlock.service` runs first, but its headless
+`systemd-cryptsetup attach … fido2-device=auto,headless=yes` goes through the
+libcryptsetup token plugins, and the initrd carries
+`libcryptsetup-token-systemd-tpm2.so`. On adora (2026-12-17, image
+`26.08.202612170646`, Secure Boot on, PIN-protected key plugged in) that first
+attach unlocked root with no PIN prompt and no output. The unit finished in about
+4 s, and `systemd-cryptsetup@root.service` was skipped on
+`ConditionPathExists=!/dev/mapper/root`. The journal doesn't name the keyslot;
+the missing "PIN querying disabled" line, which the previous FIDO2-only boot
+logged, is the evidence. So with a valid TPM slot, FIDO2 is only asked after a
+PCR 7 or PCR 11 mismatch, and the "FIDO2 first" ordering doesn't apply.
 
 - `mise tpm:status` reads the active root mapping, PCRs and TPM token metadata.
 - `mise tpm:enroll-luks` asks for the passphrase and replaces TPM slots during
