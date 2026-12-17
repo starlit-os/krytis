@@ -6,6 +6,21 @@ set -euo pipefail
 
 TAG="${usage_tag:-localhost/krytis:latest}"
 
-echo "==> Building Containerfile → ${TAG} (runs bootc container lint inside)..."
-podman build --squash-all -t "${TAG}" -f Containerfile .
+# shellcheck source=mise/lib/seal-inputs.sh
+source "$(dirname "${BASH_SOURCE[0]}")/../lib/seal-inputs.sh"
+
+# Build FROM the input's ID, and rewrite every mtime and the image's `created`
+# to the epoch in its /usr/lib/clock-epoch, as seal-uki does (#2151). Without
+# --timestamp, every file a Containerfile step writes got the wall-clock build
+# time, and so did `created`, which chunkah uses as its mtime clamp: those
+# chunked layers changed on every build even when their content didn't. Any
+# other value would undo the clock-epoch mtime the Containerfile sets (#1595).
+# The real date for `bootc status` is a manifest annotation chunkify sets (#2150).
+SOURCE_ID=$(podman image inspect --format '{{.Id}}' localhost/krytis-input:latest)
+TIMESTAMP=$(seal_timestamp "${SOURCE_ID}")
+
+echo "==> Building Containerfile → ${TAG} (runs bootc container lint inside, timestamp ${TIMESTAMP})..."
+podman build --squash-all --timestamp "${TIMESTAMP}" \
+    --build-arg BASE_IMAGE="${SOURCE_ID}" \
+    -t "${TAG}" -f Containerfile .
 echo "==> Lint passed. Image tagged as ${TAG}."
