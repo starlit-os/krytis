@@ -12,7 +12,7 @@ kind: manual
 # still not enabled by default: it only does anything with Logitech HID++
 # hardware attached.
 #
-# Three patches, all under patches/noctalia-plugin-mx-control/, applied in order:
+# Four patches, all under patches/noctalia-plugin-mx-control/, applied in order:
 # - accept-pro-device-names: the backend's device-name filter accepts
 #   Logitech's PRO-series mice ("PRO X Wireless"). Without it the panel never
 #   lists them, and DPI never shows.
@@ -21,6 +21,9 @@ kind: manual
 #   `settings: []` (#1292).
 # - lightspeed-asleep-is-offline: on top of that backport. An asleep
 #   Lightspeed device counts as offline instead of being re-read every 2 s.
+# - keep-onboard-lighting: re-applying saved settings after a reconnect skips
+#   Solaar's "LED Control" switch, which otherwise turned a G915's backlight
+#   off until an onboard profile was selected.
 #
 # community-plugins has no tags, so this tracks main. Every commit to any
 # plugin there, including the bot's "update plugin catalog" commits, moves the
@@ -56,3 +59,5 @@ sources:
   path: patches/noctalia-plugin-mx-control/retry-empty-settings.patch
 - kind: patch
   path: patches/noctalia-plugin-mx-control/lightspeed-asleep-is-offline.patch
+- kind: patch
+  path: patches/noctalia-plugin-mx-control/keep-onboard-lighting.patch

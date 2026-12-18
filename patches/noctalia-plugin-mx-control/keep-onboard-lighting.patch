@@ -1,0 +1,61 @@
+# The re-apply step turns a G915's lighting off after every reconnect.
+#
+# Since mx-control 0.2.5, serve's reapply_saved() writes every saved Solaar
+# setting back to a device that reset or came back online. That includes the
+# "LED Control" switch (rgb_control, led_control). Turned on, it hands the
+# lighting to the host, which must then paint the zones. serve never does,
+# and the plugin skips colour settings, so the keyboard went dark within 10 s
+# of reconnecting (or stayed dark) until an onboard profile was selected in
+# the panel, which hands the lighting back. Seen 2026-12-18 on a G915 TKL
+# (Lightspeed 046d:c547) with `rgb_control: true` in Solaar's config.yaml.
+#
+# Fix: never re-apply those two switches; every other saved setting is still
+# written. Verified 2026-12-18 on that keyboard: the backlight stays on after a
+# reconnect.
+#
+# Committed to kitten-lily/noctalia-mxcontrol as 2215356 (branch
+# fix/keep-onboard-lighting) for upstreaming to gamaraan/noctalia-mxcontrol.
+# Remove once community-plugins' mx-control/ skips them in reapply_saved().
+diff --git a/mx-control/backend/mxctl.py b/mx-control/backend/mxctl.py
+index 769498f3..91943409 100755
+--- a/mx-control/backend/mxctl.py
++++ b/mx-control/backend/mxctl.py
+@@ -44,6 +44,10 @@ KIND_NAMES = {
+ 
+ # Settings that need a live Solaar process (gestures, sliding DPI, rules).
+ SKIP_WRITE_KINDS = {"packed_range", "graphic_eq", "color"}
++# "LED Control" switches. On hands lighting to the host, which must then paint
++# the zones; serve never does, so re-applying it after a reset leaves the
++# keyboard dark until an onboard profile takes the lighting back.
++SKIP_REAPPLY_NAMES = {"rgb_control", "led_control"}
+ 
+ # Serve blocks on inotify. Topology is only rescanned when hidraw changes,
+ # or on this heartbeat if inotify is unavailable.
+@@ -844,6 +848,8 @@ def reapply_saved(devices, configured: set) -> bool:
+             for setting in dev.settings:
+                 if setting is None or ignored.get(setting.name) == "ignore":
+                     continue
++                if setting.name in SKIP_REAPPLY_NAMES:
++                    continue
+                 if KIND_NAMES.get(int(getattr(setting, "kind", 0) or 0)) in SKIP_WRITE_KINDS:
+                     continue
+                 setting.apply()  # writes the saved value; logs and skips a failed write
+diff --git a/mx-control/tests/reapply_test.py b/mx-control/tests/reapply_test.py
+index 85a023f4..4fce7b50 100644
+--- a/mx-control/tests/reapply_test.py
++++ b/mx-control/tests/reapply_test.py
+@@ -69,6 +69,14 @@ quiet = Dev("B", sensitive={"dpi": "ignore"})
+ mxctl.reapply_saved([quiet], configured)
+ assert quiet.applied() == {"dpi": 0, "smart-shift": 1, "rgb": 0}
+ 
++# LED Control is not re-applied: taking the lighting over without painting it
++# turns a keyboard's backlight off after every reconnect.
++keyboard = Dev("E")
++keyboard.name = "G915 TKL LIGHTSPEED Wireless RGB Mechanical Gaming Keyboard"
++keyboard.settings = [Setting("onboard_profiles"), Setting("rgb_control"), Setting("led_control"), Setting("brightness_control")]
++assert mxctl.reapply_saved([keyboard], configured)
++assert keyboard.applied() == {"onboard_profiles": 1, "rgb_control": 0, "led_control": 0, "brightness_control": 1}
++
+ # Without ConfigChange: applied once while online, again after being offline.
+ old = Dev("C", config_change=False)
+ assert mxctl.reapply_saved([old], configured)
