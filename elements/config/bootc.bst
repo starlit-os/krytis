@@ -18,4 +18,5 @@ config:
   - install -Dm644 -t "%{install-root}%{indep-libdir}/bootc/kargs.d" 20-plymouth.toml
   - install -Dm644 -t "%{install-root}%{indep-libdir}/bootc/kargs.d" 30-fido2-luks.toml
   - install -Dm644 -t "%{install-root}%{indep-libdir}/bootc/kargs.d" 40-btrfs-compress.toml
+  - install -Dm644 -t "%{install-root}%{indep-libdir}/bootc/kargs.d" 50-root-device-timeout.toml
   - "%{install-extra}"

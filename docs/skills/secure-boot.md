@@ -1928,8 +1928,9 @@ untouched. New installs from an ISO built after 2026-09-19 do not need it:
 sudo sfdisk --part-type /dev/nvme0n1 3 4f68bce3-e8cd-4db1-96e7-fbcaf984b709
 ```
 
-`mise run luks-boot-test` guards it, and its `--generic-guid` arm reproduces the failure
-so a pass cannot be luck.
+`mise run luks-boot-test` guards it, and its `--generic-guid` arm checks that a generic
+GUID gets no prompt, so a pass cannot be luck. Since #2169 that arm waits for a root that
+never appears instead of timing out (next section).
 
 **The general rule:** when an installer configures anything by writing kernel arguments,
 a sealed UKI does not receive that configuration. Prefer mechanisms that live on disk
@@ -1944,7 +1945,7 @@ volume isn't open yet, and emergency mode on a locked root has no way back. proj
 recovery key, and now boots every encrypted install with
 `rootflags=x-systemd.device-timeout=infinity`.
 
-Krytis has the same bug. Measured 2026-12-18 on the published sealed image (`mise run
+Krytis had the same bug until #2169. Measured 2026-12-18 on the published sealed image (`mise run
 luks-boot-test --keep`, then the kept disk re-booted with a timestamped serial console):
 the prompt appears at 3.5 s, `dev-gpt-auto-root.device: Job … start timed out` at 93 s,
 emergency mode at 98 s, and `sulogin` refuses because root is locked. Adding
@@ -1954,6 +1955,11 @@ timeout. It merges with the UKI's `rootflags=compress=zstd:1`, because
 run up to `TimeoutSec=210` (`files/fido2-root-unlock/krytis-fido2-root-unlock.service`)
 before the passphrase fallback, so it hits this too.
 
-The fix goes in a `files/bootc-config/` kargs.d toml, which `bootc container ukify` bakes
-into the sealed UKI; not in the installer. `luks-boot-test` passed the failing run: it
-checks only that the prompt appeared, not what happened 90 s later. Both are #2169.
+**Fixed by `files/bootc-config/50-root-device-timeout.toml`** (#2169), a kargs.d toml
+that `bootc container ukify` bakes into the sealed UKI, so every install path gets it: the
+live ISO's command line (and so the installer's copy of it), `bootc install` and the
+sealed UKI. The fix is not in the installer. `luks-boot-test` now leaves the prompt
+unanswered past 90 s and fails on a timeout or emergency mode after it. It had passed the
+failing run, because it checked only that the prompt appeared. Its log can also lack
+systemd's own status lines: `Entering emergency mode`, from dracut's emergency hook, was
+the only signal in that run.

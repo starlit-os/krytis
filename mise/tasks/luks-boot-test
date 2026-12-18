@@ -17,8 +17,14 @@
 # encrypted root, and it only recognises one carrying the discoverable partition GUID:
 #
 #   4f68bce3-e8cd-4db1-96e7-fbcaf984b709  root-x86-64  -> prompt appears
-#   0fc63daf-8483-4772-8e79-3d69d8477de4  linux generic -> no prompt, dev-gpt-auto-root
-#                                                          times out, emergency mode
+#   0fc63daf-8483-4772-8e79-3d69d8477de4  linux generic -> no prompt; the root device
+#                                                          never appears
+#
+# The prompt also has to STAY up. The VM leaves it unanswered for 200 s, past systemd's
+# default 90 s device timeout, which used to end in emergency mode behind the prompt
+# (#2169). rootflags=x-systemd.device-timeout=infinity (files/bootc-config/
+# 50-root-device-timeout.toml) removes the timeout, so a timeout or emergency mode
+# anywhere in the log fails the positive arm.
 #
 # Synthetic media on purpose: a real ESP with the real UKI, and a real LUKS2 header
 # made by cryptsetup on a plain file (no privileges needed), but no installer and no
@@ -155,16 +161,21 @@ prompted() { grep -aqiE 'please enter passphrase for disk' "${LOG}"; }
 timed_out() {
     grep -aqiE 'Timed out waiting for device' "${LOG}" ||
     grep -aqiE 'Dependency failed for sysroot' "${LOG}" ||
-    grep -aqiE 'Reached target emergency' "${LOG}"
+    grep -aqiE 'Reached target emergency' "${LOG}" ||
+    # dracut's emergency hook prints this even when systemd's own status lines are
+    # off the console, as in the #2169 baseline log, where it was the only signal.
+    grep -aqiE 'Entering emergency mode' "${LOG}" ||
+    grep -aqiE 'start timed out' "${LOG}"
 }
 
 if [ "${ARM}" = generic ]; then
     # Negative arm: proves the GUID is what decides, so a pass in the positive arm
-    # cannot be luck. Also documents the exact hardware failure.
-    if timed_out && ! prompted; then
-        echo "==> PASS (negative arm): a generic-GUID LUKS root produced NO prompt and timed"
-        echo "    out on dev-gpt-auto-root, exactly as reported from hardware. Only the"
-        echo "    discoverable GUID is usable when the UKI freezes the cmdline."
+    # cannot be luck. Since #2169 the root device has no timeout, so this boot waits
+    # for a root that never appears instead of timing out as on hardware (#473): no
+    # prompt is the verdict either way.
+    if ! prompted; then
+        echo "==> PASS (negative arm): a generic-GUID LUKS root produced NO prompt in 200 s."
+        echo "    Only the discoverable GUID is usable when the UKI freezes the cmdline."
         exit 0
     fi
     echo "FAIL: expected the generic GUID to prevent unlocking, but it did not." >&2
@@ -178,9 +189,17 @@ if [[ $FIDO2 == true ]] && grep -aiE 'Security key PIN|LUKS2 token PIN' "$LOG"; 
     exit 1
 fi
 
+if prompted && timed_out; then
+    echo "FAIL: the passphrase prompt appeared, then the root device timed out into" >&2
+    echo "      emergency mode while it was unanswered (#2169). The image needs" >&2
+    echo "      rootflags=x-systemd.device-timeout=infinity" >&2
+    echo "      (files/bootc-config/50-root-device-timeout.toml)." >&2
+    exit 1
+fi
+
 if prompted; then
-    echo "==> PASS: the encrypted root was discovered and systemd asked for a passphrase,"
-    echo "    so an installed LUKS system reaches its prompt rather than emergency mode."
+    echo "==> PASS: the encrypted root was discovered, systemd asked for a passphrase,"
+    echo "    and the prompt was still up after 200 s with no timeout or emergency mode."
     exit 0
 fi
 
