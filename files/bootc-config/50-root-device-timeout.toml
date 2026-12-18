@@ -1,0 +1,22 @@
+# Wait for the root device for as long as unlocking takes (#2169).
+#
+# systemd gives dev-gpt-auto-root.device its default 90 s job timeout and then
+# starts emergency mode. On an encrypted root that timer runs while the
+# passphrase prompt is up, so a person who takes longer than 90 s to type the
+# passphrase (or a recovery key) can no longer boot: root is locked, sulogin
+# refuses, and only a hard reset gets out. Measured 2026-12-18 on the sealed
+# image: prompt at 3.5 s, "Job dev-gpt-auto-root.device/start timed out" at
+# 93 s, emergency mode at 98 s. The FIDO2 attempt alone can run up to
+# TimeoutSec=210 (files/fido2-root-unlock/krytis-fido2-root-unlock.service)
+# before the passphrase fallback starts. Same fix as projectbluefin/dakota
+# 0d1d08d.
+#
+# systemd-gpt-auto-generator appends every rootflags= to the root mount's
+# options with a comma, so this merges with 40-btrfs-compress.toml. mount(8)
+# ignores x-* options, so this is filesystem-neutral, unlike compress=, and
+# generate-disk --filesystem ext4 can leave it in place. A plain root that never
+# appears now waits instead of reaching an emergency shell nobody can log into.
+#
+# Applied by bootc at deploy time via /usr/lib/bootc/kargs.d/, and baked into
+# the signed UKI by `bootc container ukify`.
+kargs = ["rootflags=x-systemd.device-timeout=infinity"]

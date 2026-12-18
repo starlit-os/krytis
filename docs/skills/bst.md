@@ -3403,8 +3403,8 @@ and `git grep -c 'kind: manual' -- 'elements/config/*.bst'`, 2026-12-09).
 
 - **Candidates:**
   - `config/bootc.bst` is the exact zirconium-hawaii case: a `kind: local` source
-    (`files/bootc-config`) and six `install -Dm644 -t` lines (`prepare-root.conf`,
-    `10-bootc.conf`, four `kargs.d` tomls). Moving the files into `ostree/`, `tmpfiles.d/`
+    (`files/bootc-config`) and seven `install -Dm644 -t` lines (`prepare-root.conf`,
+    `10-bootc.conf`, five `kargs.d` tomls). Moving the files into `ostree/`, `tmpfiles.d/`
     and `bootc/kargs.d/` makes it an import with `target: '%{indep-libdir}'`.
   - `config/desktop-udev.bst`, per the pattern note above.
 - **Not candidates:** elements that write files from heredocs (`config/gtk-settings.bst`),
