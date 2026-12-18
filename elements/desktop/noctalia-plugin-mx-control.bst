@@ -24,7 +24,8 @@ kind: manual
 #
 # community-plugins has no tags, so this tracks main. Every commit to any
 # plugin there, including the bot's "update plugin catalog" commits, moves the
-# ref, so expect frequent track PRs that change nothing in mx-control/.
+# ref. The track matrix entry's `subdir: mx-control` opens a PR only when
+# mx-control/ itself changed.
 #
 # Runtime: the backend runs `python3 mxctl.py serve` and imports Solaar.
 depends:

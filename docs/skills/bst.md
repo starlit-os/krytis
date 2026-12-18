@@ -2607,6 +2607,26 @@ The cooldown script compares the newest candidate C (the working tree after the 
   - **`mise run tracking-scripts-test`** (Static gates, since 2026-12-05) is the offline harness. Each case uses a bare repo as `origin`, a work clone, and a stub `gh` first on `PATH` that answers from files in the case dir. It checks the trailers each run records, whether and against which head a merge happens, the PR note, and that nothing writes after a merge. Add a case there when changing these scripts. It includes the cases first run by hand on 2026-10-15: merge carry-over of Next, a conflicting `main` edit releasing the hold, a closed PR, a failed lookup and a first-party element.
   - **No-op skip smoke.** On 2026-10-15, throwaway PRs #1288 (`README.md`) and #1289 (a comment in `desktop/presence-bridge.bst`, first-party) checked the three scripts against the real API. For each run, the PR's `headRefOid` and `updatedAt` were compared before and after. Every rerun with nothing new pushed nothing and left the PR untouched, both while holding (with `Next-*` recorded) and for the exempt element. Runs that changed something did act: a newer candidate pushed once to record `Next-*`, crossing `Ready-At` edited the note and marked the PR ready without a push, and a newer update that had cooled replaced the held one. Comparing against the message GitHub stores for an API-created commit (`headline\n\nbody`) matched exactly.
 
+### Tracking one directory of a monorepo: `subdir:`
+
+An element that ships one directory of a busy monorepo gets a track PR for every commit to
+the rest of it. `desktop/noctalia-plugin-mx-control.bst` installs only community-plugins'
+`mx-control/`, but any plugin's commit, and every catalog-bot commit after it, moved the
+`ref:`. Most of its track PRs changed nothing that ships.
+
+Give the `track` matrix entry `subdir: <dir>`. After `bst source track`, the job's "Check
+for changes" step runs `scripts/tracking-subdir-changed.sh <url> <old> <new> <dir>`. It
+fetches both commits' trees without blobs and compares the directory's tree id, so it
+needs no API token and costs one shallow fetch. Unchanged (exit 1) skips the PR. Exit 2
+means the answer is unknown (fetch failed, commit gone, directory in neither commit), and
+the job opens the PR anyway, so a failed lookup never hides an update. The check needs a
+single 40-hex `ref:` on each side; an element with several refs, or none, skips it and
+behaves as before.
+
+A skipped bump leaves `main` on the old ref. The next change to the directory then jumps
+straight to the newest commit, which is what the element ships. An already-open track PR
+is left alone. `mise run tracking-scripts-test` covers the script with a local upstream.
+
 ### A green track job does not prove patches apply
 
 *Source: dakota `71b9fb7` (dakota PR #1740). It re-landed dakota `196e0ab` after dakota
@@ -2634,7 +2654,9 @@ its patches and `desktop/seance.bst` joined the list (seance left the image in #
 - `core/efitools.bst`: two patches and `track: master`, so every upstream commit is a
   candidate.
 - `desktop/noctalia-plugin-mx-control.bst`: three patches and `track: refs/heads/main` on
-  community-plugins, where every catalog-bot commit moves the ref. The most exposed.
+  community-plugins, where every catalog-bot commit moves the ref. The most exposed,
+  though a bump now opens a PR only when `mx-control/` itself changed (§ Tracking one
+  directory of a monorepo: `subdir:`).
 - `desktop/ananicy-cpp.bst`
 - `desktop/noctalia.bst`
 - `desktop/seance.bst` (removed in #1868)

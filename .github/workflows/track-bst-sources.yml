@@ -917,10 +917,14 @@ jobs:
             element: desktop/solaar.bst
             branch: auto/track-solaar
             title: "chore(deps): update solaar"
+          # Ships only community-plugins' mx-control/, but any plugin's commit
+          # there (the catalog bot's too) moves the ref. `subdir` skips a bump
+          # that leaves that directory's tree unchanged.
           - group: manual-merge
             element: desktop/noctalia-plugin-mx-control.bst
             branch: auto/track-noctalia-plugin-mx-control
             title: "chore(deps): update noctalia-plugin-mx-control"
+            subdir: mx-control
           - group: manual-merge
             element: deps/python3-evdev.bst
             branch: auto/track-python3-evdev
@@ -1028,6 +1032,8 @@ jobs:
 
       - name: Check for changes
         id: changes
+        env:
+          SUBDIR: ${{ matrix.subdir }}
         run: |
           BST_PATH="elements/${{ matrix.element }}"
           if git diff --quiet; then
@@ -1044,6 +1050,13 @@ jobs:
             if [ -n "$OLD_SHAS" ] && [ "$OLD_SHAS" = "$NEW_SHAS" ]; then
               echo "has_changes=false" >> "$GITHUB_OUTPUT"
               echo "Ref format normalized but same underlying commit(s) — skipping PR"
+            elif [ -n "$SUBDIR" ] && [ "$(wc -l <<<"$OLD_SHAS")" = 1 ] && [ "$(wc -l <<<"$NEW_SHAS")" = 1 ] &&
+              SLUG=$(grep -oP 'url:\s+github:\K[^\s.]+' "$BST_PATH" | head -1) && [ -n "$SLUG" ] &&
+              { rc=0; bash scripts/tracking-subdir-changed.sh "https://github.com/$SLUG.git" "$OLD_SHAS" "$NEW_SHAS" "$SUBDIR" || rc=$?; [ "$rc" = 1 ]; }; then
+              # Only other parts of the monorepo moved. Exit 2 (lookup failed)
+              # falls through to a PR, so a failure never hides an update.
+              echo "has_changes=false" >> "$GITHUB_OUTPUT"
+              echo "$SUBDIR/ unchanged between ${OLD_SHAS:0:8} and ${NEW_SHAS:0:8} — skipping PR"
             else
               echo "has_changes=true" >> "$GITHUB_OUTPUT"
               echo "Changes detected:"
