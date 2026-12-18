@@ -1942,10 +1942,18 @@ The device job on the root gives up after the default 90 s whatever the reason t
 volume isn't open yet, and emergency mode on a locked root has no way back. projectbluefin/dakota
 `0d1d08d` hit it with a person who simply took longer than that to type a passphrase or a
 recovery key, and now boots every encrypted install with
-`rootflags=x-systemd.device-timeout=infinity`. Krytis sets no device timeout, and its
-FIDO2 attempt alone may run up to `TimeoutSec=210`
-(`files/fido2-root-unlock/krytis-fido2-root-unlock.service`) before the passphrase
-fallback starts. Unverified on krytis as of 2026-12-18: #2169 checks it in a VM, and
-whether `systemd-gpt-auto-generator` honours an `x-systemd.*` option inside `rootflags=`
-or needs another knob. A fix goes in a `files/bootc-config/` kargs.d toml, which `bootc
-container ukify` bakes into the sealed UKI; not in the installer.
+`rootflags=x-systemd.device-timeout=infinity`.
+
+Krytis has the same bug. Measured 2026-12-18 on the published sealed image (`mise run
+luks-boot-test --keep`, then the kept disk re-booted with a timestamped serial console):
+the prompt appears at 3.5 s, `dev-gpt-auto-root.device: Job … start timed out` at 93 s,
+emergency mode at 98 s, and `sulogin` refuses because root is locked. Adding
+`rootflags=x-systemd.device-timeout=infinity` kept the prompt up past 240 s with no
+timeout. It merges with the UKI's `rootflags=compress=zstd:1`, because
+`systemd-gpt-auto-generator` appends every `rootflags=` with a comma. The FIDO2 attempt can
+run up to `TimeoutSec=210` (`files/fido2-root-unlock/krytis-fido2-root-unlock.service`)
+before the passphrase fallback, so it hits this too.
+
+The fix goes in a `files/bootc-config/` kargs.d toml, which `bootc container ukify` bakes
+into the sealed UKI; not in the installer. `luks-boot-test` passed the failing run: it
+checks only that the prompt appeared, not what happened 90 s later. Both are #2169.
