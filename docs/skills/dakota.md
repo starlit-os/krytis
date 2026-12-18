@@ -521,6 +521,27 @@ bash, and the two gaps its last run found were still open 11 days later. →
 tracked as #1621. The same commit also fixed dakota's patch check; see § A green track job
 does not prove the element's patches still apply, above.
 
+### Mined 2026-12-18: the live installer on used disks, sleep, and the unlock timeout
+
+*Source: dakota `097cf10..f7c4e1a`.* Krytis's `files/live-iso/` is forked from dakota
+`3ca251c`, and nothing changed there upstream between `3ca251c` and `097cf10`, so the
+post-fork installer work all lands in this range. No code was ported in this pass, so the
+`3ca251c` base named in `docs/skills/live-iso.md` stays.
+
+- **Releasing a disk that held a system before** (`0d1d08d`). → `docs/skills/live-iso.md`
+  § The installer service; port tracked in #2165.
+- **Block sleep and shutdown for the whole install** (`ac18d90`). → same section; #2166.
+- **A `nomodeset` live entry has to be filtered out of the installed kargs** (`ac18d90`).
+  → same section.
+- **The root device's 90 s timeout catches a slow passphrase** (`0d1d08d`). →
+  `docs/skills/secure-boot.md` § The same 90 s timeout catches a slow passphrase, too;
+  checked in #2169.
+- **Deferred to #479:** p11-kit's user units for Flatpak smart cards (`c323d64`), and
+  `f7c4e1a`/`6ab1de7` as new evidence on the promote-on-digests and NVIDIA items there.
+- Not taken: Nautilus's Ctrl+. shim for `org.gnome.Console` (`48b40a6`; Luciole is the
+  default file manager), the GDM hand-over, QR recovery key and other GNOME-only parts of
+  the ISO work, incus, distrobox and other Bluefin-only additions, and routine bumps.
+
 ## Referencing This Project
 
 Copy patterns from `../dakota/` and adapt — don't symlink or junction into dakota from krytis. Independent BST artifact caches and element trees, same as the `zirconium-hawaii.md` convention.

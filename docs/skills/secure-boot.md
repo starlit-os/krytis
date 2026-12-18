@@ -1935,3 +1935,17 @@ so a pass cannot be luck.
 a sealed UKI does not receive that configuration. Prefer mechanisms that live on disk
 and are discoverable — partition GUIDs, LUKS2 tokens, credentials — over anything that
 has to reach the kernel through a bootloader entry.
+
+### The same 90 s timeout catches a slow passphrase, too (#2169)
+
+The device job on the root gives up after the default 90 s whatever the reason the
+volume isn't open yet, and emergency mode on a locked root has no way back. projectbluefin/dakota
+`0d1d08d` hit it with a person who simply took longer than that to type a passphrase or a
+recovery key, and now boots every encrypted install with
+`rootflags=x-systemd.device-timeout=infinity`. Krytis sets no device timeout, and its
+FIDO2 attempt alone may run up to `TimeoutSec=210`
+(`files/fido2-root-unlock/krytis-fido2-root-unlock.service`) before the passphrase
+fallback starts. Unverified on krytis as of 2026-12-18: #2169 checks it in a VM, and
+whether `systemd-gpt-auto-generator` honours an `x-systemd.*` option inside `rootflags=`
+or needs another knob. A fix goes in a `files/bootc-config/` kargs.d toml, which `bootc
+container ukify` bakes into the sealed UKI; not in the installer.

@@ -185,6 +185,19 @@ no `root=LABEL=dakota-live`, no `dakota.live` and no live hook.
   The installer then finds Krytis's certificate already trusted and queues no MOK
   request (`krytis-secure-boot enroll --if-needed` says `trusted`), so the test checks
   for no `MokNew` in that mode and for exactly Krytis's certificate otherwise.
+- **The live boot chain has to match the installed one, because PCR 7 is sealed in the
+  live session.** With Secure Boot on, the installer binds the TPM slot to PCR 7 while
+  running from the ISO (`daemon.py`, `--tpm2-pcrs=7`). shim extends PCR 7 with its own
+  SBAT and MOK state, so a live medium that booted a different shim, or skipped shim,
+  seals a value the installed boot never reproduces, and the first installed boot asks
+  for the passphrase. Utah hit exactly this when its live medium booted systemd-boot
+  without shim (projectbluefin/dakota-iso `8e6a9d88`, `dd1b2274`). Krytis holds by
+  construction: `build.py` takes shim, MokManager and the signed systemd-boot from the
+  payload image's `/usr/lib/krytis/secure-boot`, the same files the image installs.
+  Keep it that way. A shim or loader from anywhere else, such as a newer download or a
+  cached copy, breaks the seal silently. With Secure Boot off, the live session
+  binds no PCRs and leaves sealing to `dakota-tpm-reseal.service` on the installed
+  system.
 
 ## The installer service (`files/live-iso/installer/daemon.py`)
 
@@ -253,6 +266,53 @@ Krytis changes from #1941:
   more than one key plugged in, and it runs after the disk is erased. `Install` refuses
   FIDO2 enrollment unless exactly one key is present and passes that key's path
   explicitly.
+- **A disk that held a system before can't be released yet.** `release_disk()` only
+  runs swapoff and umount, then wipes. That is Dakota's code from before its fix
+  (projectbluefin/dakota `0d1d08d`, after the `3ca251c` port base). The live session
+  activates what it finds on a used disk: LVM volume groups, RAID arrays, LUKS mappings,
+  and the file manager mounts what the user opens. Any of these keeps the kernel holding
+  the old partitions, so `systemd-repart` fails, and an erase done first only leaves an
+  empty disk that still can't be partitioned. The order Dakota landed on
+  (`disks.release_steps` there):
+  1. Unmount every filesystem before touching any device, deepest mount point first,
+     since one partition can be mounted inside another.
+  2. Take the devices down top-down: swapoff, `vgchange -an`, `cryptsetup close`,
+     `mdadm --stop`. A group or array with members on other disks is stopped as a whole.
+  3. If a step fails because a process holds the disk (a terminal in a folder on it, an
+     open document), end it with SIGTERM, then SIGKILL, and retry. The user has already
+     confirmed the erase. Dakota finds them by device number, walking `/proc`
+     (`disks.users()` there).
+  4. Wipe the signatures inside each partition before the disk's own. They outlive the
+     partition table, so a new partition starting where an old one did is taken for a
+     physical volume or RAID member again.
+
+  `live-iso-install-test` installs to an empty disk only, so it can't catch this.
+  Dakota's install test puts a mounted filesystem, an array, LVM on LUKS with swap, and
+  plain LVM on the target first, and keeps two programs holding it. Port: #2165.
+- **Nothing stops the machine sleeping mid-install.** `daemon.py` takes no inhibitor
+  lock, and on battery `config/logind-lid.bst` suspends on lid close, in the live
+  session as on an installed system. Dakota's daemon (`ac18d90`)
+  runs `systemd-inhibit --what=sleep:shutdown:handle-lid-switch:handle-suspend-key:handle-hibernate-key
+  --mode=block … sleep infinity` for the whole install and kills it after. The daemon
+  holds the lock, not the user session, because the install outlives the session that
+  started it. Port: #2166.
+- **The installed system's kargs are the live command line, filtered.** `daemon.py`
+  copies `/proc/cmdline` minus a deny-list (`initrd=`, `systemd.mask=`, `root=`, …), so
+  any karg a live boot entry adds reaches the installed system unless it's listed there.
+  Dakota added a "basic graphics" entry with `nomodeset` (`ac18d90`) and had to add
+  `nomodeset` to its filter, or the installed system boots without its GPU driver. Port
+  the entry and the filter line together.
+- **`LIVE_MASKS` masks system units only.** `build.py` turns the list into
+  `systemd.mask=` arguments on the live command line, which `systemd-debug-generator`
+  applies to PID 1 only; it isn't installed as a user generator. The live user's own
+  manager still starts `starlit-update-user.timer` (`config/starlit-update.bst`: `mise
+  upgrade`, `flatpak update --user`) and the user instance of `podman-auto-update.timer`.
+  Both are `OnCalendar=daily`, so they only fire in a live session that crosses
+  midnight. A user unit has to be masked in the live home instead, as
+  `elements/iso/installer.bst` does for the keyring units (`/dev/null` links under
+  `.config/systemd/user`). Check which manager runs a new updater or first-boot job
+  before relying on `LIVE_MASKS` (projectbluefin/dakota-iso `711594fe` hit the same
+  split with a user-level Homebrew preinstall). Fix: #2167.
 
 To drive it without the UI (tests, debugging), as root in the live session of a
 disposable test VM. The passphrase and password are command-line arguments here, visible

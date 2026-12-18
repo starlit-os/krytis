@@ -518,3 +518,19 @@ a reviewable PR.
 - Not taken: `fbx64.efi` beside shim makes shim run its fallback (`8e6a9d88`); krytis's
   `build.py` never copies it. The Utah installer medium, and the fisherman CI internals
   #1947 retires.
+
+### 2026-12-18 pass (`047e769..f43e1d4`): where the lessons went
+
+- **Repository-scoped secrets are readable from any branch** (`2bf350d2`). →
+  `docs/skills/ci-runner.md` § R2 publish; moving krytis's secrets is #2168.
+- **`systemd.mask=` on the live command line misses user units** (`711594fe`). →
+  `docs/skills/live-iso.md` § The installer service; fix in #2167.
+- **Promoted from #479:** PCR 7 sealed in the live session needs the same shim chain
+  (`8e6a9d88`, `dd1b2274`) → `docs/skills/live-iso.md` § The signed live UKI; and a
+  caller's `permissions:` cap a reusable workflow's jobs (`74bd985`) →
+  `docs/skills/ci-runner.md` § R2 publish.
+- **Deferred to #479:** choose a switch or rollback candidate by E2E status and
+  `.created`, not tag order (`e29687cb`, `3450c900`).
+- Not taken: 39 Renovate bumps, fisherman `live/` squashfs and Flatpak changes #1947
+  retires, the rclone and timeout tweaks krytis already has, the LUKS E2E brightness check,
+  upstream-only CI scripts, and the experimental EROFS installer.
