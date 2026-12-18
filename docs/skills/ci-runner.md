@@ -738,6 +738,37 @@ single upload step, so no `rclone.conf` is written — which matters more here
 than on an ephemeral runner, since this box is persistent and a config file
 would outlive the job that needed it.
 
+**Repository-scoped means readable from any branch.** `workflow_dispatch` runs the
+copy of `build-iso.yml` on whichever branch is picked, and a push can add a workflow
+that reads secrets, so the R2 token is only as safe as the least-trusted branch push.
+Only an environment secret behind a `main`-only deployment branch policy is gated, which
+is how `PROTON_PASS_PAT` is held (`publish.yml`, `environment: publish`). As of
+2026-12-18, `R2_*`, `TRACKING_APP_PRIVATE_KEY` and both `BUILDBARN_*` tokens are still
+repository secrets (`gh secret list`), and `publish` is the only environment.
+projectbluefin/dakota-iso made this move for its R2 credentials (`2bf350d2`) and hit
+three traps:
+
+- `environment:` is valid on a job only. A step-level one makes GitHub reject the whole
+  workflow file, and both of its publish workflows silently stopped running.
+- GitHub creates a missing environment on first use, with no protection rules. Create
+  it and its branch policy before the workflow change merges.
+- The repository copies have to be deleted after the first publish from `main`, or the
+  environment protects nothing. Rotation (`docs/design/iso-distribution.md`) then has to
+  write the environment secret.
+
+An `if: github.ref == 'refs/heads/main'` beside the environment stops accidental
+dispatches only; a branch copy of the workflow can delete it. This job builds and
+uploads, so an environment on it would also limit ISO builds to `main`. Split the
+upload into its own job first if branch builds must stay possible. Moving them: #2168.
+
+**A job that calls a reusable workflow can't take `environment:`, and its `permissions:`
+cap the callee's.** `publish.yml`'s `warm` job calls `cache-warm.yml` with
+`permissions: contents: read` and passes `BUILDBARN_*` explicitly (`b2a87015`). That works
+because `cache-warm.yml` asks for no more. A callee job that asks for more than the caller
+grants (`pull-requests: write` against `read`) doesn't start when called, while the
+scheduled and dispatched runs of the same file still pass. An environment for these
+secrets has to go on the callee's job (projectbluefin/dakota-iso `74bd985`).
+
 **`RCLONE_CONFIG_R2_NO_CHECK_BUCKET: "true"` is required, not a
 transaction-count optimisation.** rclone checks that a bucket exists —
 and would create it — before its first upload. Those are bucket-level

@@ -29,8 +29,8 @@ repos:
     branch: testing
     local_path: dakota
     skill_file: docs/skills/dakota.md
-    last_checked_sha: 097cf108ccc7f16dc0b5f6e2c7f766674b8afb4b
-    last_checked_date: "2026-12-08"
+    last_checked_sha: f7c4e1a1907537295d4f0dd0bb93c6b372a94734
+    last_checked_date: "2026-12-18"
 
   - name: zirconium-hawaii
     upstream: zirconium-dev/zirconium-hawaii
@@ -43,8 +43,8 @@ repos:
     branch: stable
     local_path: zirconium-hawaii
     skill_file: docs/skills/zirconium-hawaii.md
-    last_checked_sha: 6dc7190e34b51402cac3acdd466334734f3d8bb1
-    last_checked_date: "2026-12-08"
+    last_checked_sha: e8ef245e7128d9fe6f252d4edc75d082106a63c8
+    last_checked_date: "2026-12-18"
 
   - name: dakota-iso
     upstream: projectbluefin/dakota-iso
@@ -56,5 +56,5 @@ repos:
     branch: main
     local_path: dakota-iso
     skill_file: docs/skills/dakota-iso.md
-    last_checked_sha: 047e76944c471dc1bc38ead94bb7cc3962ec8ad2
-    last_checked_date: "2026-12-08"
+    last_checked_sha: f43e1d464a8d7d4a017bb21599212618fbada63a
+    last_checked_date: "2026-12-18"
