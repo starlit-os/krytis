@@ -2653,7 +2653,7 @@ its patches and `desktop/seance.bst` joined the list (seance left the image in #
 
 - `core/efitools.bst`: two patches and `track: master`, so every upstream commit is a
   candidate.
-- `desktop/noctalia-plugin-mx-control.bst`: three patches and `track: refs/heads/main` on
+- `desktop/noctalia-plugin-mx-control.bst`: four patches and `track: refs/heads/main` on
   community-plugins, where every catalog-bot commit moves the ref. The most exposed,
   though a bump now opens a PR only when `mx-control/` itself changed (§ Tracking one
   directory of a monorepo: `subdir:`).

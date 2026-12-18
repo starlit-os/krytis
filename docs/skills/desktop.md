@@ -3722,6 +3722,28 @@ mouse, and with it the only DPI setting, never reached the panel. krytis carries
 see the next section. Check for this whenever `solaar show` lists a device the panel
 doesn't.
 
+**Re-applying settings after a reconnect turned a G915's backlight off.** Since mx-control
+0.2.5, serve's `reapply_saved()` writes every saved setting in `~/.config/solaar/config.yaml`
+back to a device that reset or came back online, within `RESET_CHECK_SEC` (10 s). Solaar's
+"LED Control" switch (`rgb_control`, or `led_control` on older lighting) is one of them.
+Turned on, it hands the lighting to the host, which must then paint the zones. Only the
+Solaar app does that; serve doesn't, and it skips `color`-kind settings anyway. So with
+`rgb_control: true` saved, the keyboard went dark after every reconnect, and selecting a
+profile in the panel brought it back because writing `onboard_profiles` returns the lighting
+to the device. krytis carries a patch that skips both switches (verified on a G915 TKL,
+2026-12-18). When lighting changes after a reconnect, compare the device's saved
+`config.yaml` entry with what `reapply_saved()` writes before suspecting Solaar.
+
+**Test a patched plugin copy with `noctalia msg plugins source add`, not by editing
+`settings.toml`.** noctalia keeps the config in memory and writes it back when a plugin is
+disabled or enabled, so a `[[plugins.source]]` block added to
+`~/.local/state/noctalia/settings.toml` by hand while noctalia runs is silently dropped and
+the old copy keeps running. Instead: copy `/usr/share/noctalia/plugins/mx-control` to
+`<dir>/mx-control`, apply the patch, run `noctalia msg plugins source add <name> path <dir>`
+(it lands after `krytis`, so it wins), then `noctalia msg plugins disable` and `enable`
+`gamaraan/mx-control`. Confirm with `pgrep -af 'mxctl.py serve'` that serve runs from
+`<dir>`. `noctalia msg plugins source remove <name>` and another disable/enable undo it.
+
 ### Battery charge limit on a ThinkPad: `battery-threshold` works as is
 
 *Source: #1775. Verified 2026-11-25 on a ThinkPad T14 Gen 4 (`thinkpad_acpi`) running
@@ -3787,8 +3809,10 @@ Why this works, checked against the pinned noctalia ref `07c8bc7`
 Costs: every commit to *any* plugin in community-plugins, including the bot's catalog
 commits, moves the ref. The track matrix's `subdir:` keeps those from opening PRs that don't
 touch the plugin (`docs/skills/bst.md` § Tracking one directory of a monorepo: `subdir:`).
-As with all skel changes, existing accounts don't get the source. Add it by hand: `noctalia
-msg plugins source add krytis path /usr/share/noctalia/plugins`, or add the TOML block.
+As with all skel changes, existing accounts don't get the source. Add it by hand with `noctalia
+msg plugins source add krytis path /usr/share/noctalia/plugins`. Add the TOML block only
+while noctalia isn't running: it rewrites `settings.toml` from memory on the next plugin
+change and drops a block added under it.
 
 **Proposing a plugin patch upstream** follows community-plugins' PR template, which a bot
 enforces. An update to a plugin must bump its `version` in `plugin.toml`. A PR that touches
