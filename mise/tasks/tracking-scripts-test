@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-#MISE description="Test the tracking cooldown, auto-merge and PR scripts against local git repos and a stubbed gh"
+#MISE description="Test the tracking cooldown, auto-merge, PR and subdir-change scripts against local git repos and a stubbed gh"
 
 # Runs scripts/tracking-cooldown.sh, tracking-merge.sh, commit-tracking-update.sh
 # and tracking-pr.sh on the host. Each case gets a bare repo as origin, a work
@@ -325,6 +325,25 @@ check "cooled, opted out: manual merge only" 'n=$(note n2 "$cooled" false); grep
 check "cooling, opted out: manual merge only" 'n=$(note n3 "$cooling" false); grep -q "needs a manual merge" <<<"$n" && ! grep -qi "merges itself" <<<"$n"'
 check "no Merge-At: says it predates, no claim" 'n=$(note n4 "Tracking-First-Seen: $(utc $((NOW - 50000)))
 Tracking-Ready-At: $(utc $((NOW - 6800)))"); grep -q predates <<<"$n" && ! grep -qi "merges itself" <<<"$n"'
+
+# tracking-subdir-changed.sh: a monorepo bump counts only if the shipped
+# directory's tree moved. Upstream is a local repo; no gh involved.
+SUB="$ROOT/subdir-upstream"
+git init -q "$SUB"
+g() { git -C "$SUB" -c user.name=t -c user.email=t@t -c commit.gpgsign=false "$@"; }
+mkdir -p "$SUB/mx-control" "$SUB/other"
+echo 1 >"$SUB/mx-control/a"; echo 1 >"$SUB/other/a"
+g add -A; g commit -qm base; S0=$(g rev-parse HEAD)
+echo 2 >"$SUB/other/a"; g commit -qam other; S1=$(g rev-parse HEAD)
+echo 2 >"$SUB/mx-control/a"; g commit -qam mx; S2=$(g rev-parse HEAD)
+g rm -rq mx-control; g commit -qm gone; S3=$(g rev-parse HEAD)
+sub() { bash scripts/tracking-subdir-changed.sh "file://$SUB" "$@" >/dev/null 2>&1; echo $?; }
+check "subdir: other plugin only -> unchanged (1)" '[ "$(sub "$S0" "$S1" mx-control)" = 1 ]'
+check "subdir: shipped dir moved -> changed (0)" '[ "$(sub "$S1" "$S2" mx-control)" = 0 ]'
+check "subdir: trailing slash accepted" '[ "$(sub "$S0" "$S1" mx-control/)" = 1 ]'
+check "subdir: dir removed -> changed (0)" '[ "$(sub "$S2" "$S3" mx-control)" = 0 ]'
+check "subdir: dir in neither -> unknown (2)" '[ "$(sub "$S0" "$S1" nope)" = 2 ]'
+check "subdir: missing commit -> unknown (2)" '[ "$(sub "$S0" 0123456789abcdef0123456789abcdef01234567 mx-control)" = 2 ]'
 
 echo
 echo "tracking-scripts-test: $PASS passed, $FAIL failed"

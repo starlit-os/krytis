@@ -3785,7 +3785,8 @@ Why this works, checked against the pinned noctalia ref `07c8bc7`
   arrive as track PRs on the element.
 
 Costs: every commit to *any* plugin in community-plugins, including the bot's catalog
-commits, moves the ref, so expect frequent track PRs that don't touch the patched plugin.
+commits, moves the ref. The track matrix's `subdir:` keeps those from opening PRs that don't
+touch the plugin (`docs/skills/bst.md` § Tracking one directory of a monorepo: `subdir:`).
 As with all skel changes, existing accounts don't get the source. Add it by hand: `noctalia
 msg plugins source add krytis path /usr/share/noctalia/plugins`, or add the TOML block.
 
