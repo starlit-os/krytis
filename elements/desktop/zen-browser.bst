@@ -20,7 +20,7 @@ depends:
 - freedesktop-sdk.bst:components/alsa-lib.bst
 
 variables:
-  version: "1.26b"
+  version: "1.27b"
   strip-binaries: ''
 
 config:
@@ -72,11 +72,11 @@ sources:
   directory: dist
   (?):
   - arch == "x86_64":
-      url: github_files:zen-browser/desktop/releases/download/1.26b/zen.linux-x86_64.tar.xz
-      ref: 2996c430c1d3e69cc0e18d562d42beaf10749a6b44c8f9104e145cee1e7f951d
+      url: github_files:zen-browser/desktop/releases/download/1.27b/zen.linux-x86_64.tar.xz
+      ref: c712dcead842fa7273be1d4d7b3e03919d9fb28235b5dda9be0dfe7955737133
   - arch == "aarch64":
-      url: github_files:zen-browser/desktop/releases/download/1.26b/zen.linux-aarch64.tar.xz
-      ref: 15beb0ae577bf3d8338e89cf21c0841a233519b3ad8dd35aa399e52d11409539
+      url: github_files:zen-browser/desktop/releases/download/1.27b/zen.linux-aarch64.tar.xz
+      ref: 35fdcf2c84cf61c6f924b428bb8127bf0f642b5a3678e03b36b073a0e5086e91
 - kind: remote
-  url: github_raw:zen-browser/desktop/1.26b/LICENSE
+  url: github_raw:zen-browser/desktop/1.27b/LICENSE
   ref: c76f740d1521b9bed9ca7a04ad526c310493c62621b1341d623b431736533b30
