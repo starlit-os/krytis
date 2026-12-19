@@ -24,4 +24,4 @@ sources:
   - '*rc*'
   - '*alpha*'
   - '*beta*'
-  ref: v26.12-0-gf1bf298bcc323a6548151b0b12de88aa6cf4ea41
+  ref: v26.12.1-0-ge55bc5274c94eb480925dc70106f606e1d701848
