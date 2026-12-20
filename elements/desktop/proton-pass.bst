@@ -52,7 +52,7 @@ depends:
 - desktop/xdg-utils.bst
 
 variables:
-  version: "1.45.0"
+  version: "1.46.0"
   strip-binaries: ''
 
 config:
@@ -70,5 +70,5 @@ config:
 sources:
 - kind: remote
   filename: proton-pass.deb
-  url: proton_me:download/pass/linux/proton-pass_1.45.0_amd64.deb
-  ref: 537dcdde7c046a733f1aebd1b556697ed1757f5e0292b443d74832377932987d
+  url: proton_me:download/pass/linux/proton-pass_1.46.0_amd64.deb
+  ref: 0a02f29df4edfd7e89c3fc94fd42f823d9be822c01053127501a1a7421892675
