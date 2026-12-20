@@ -84,8 +84,9 @@ for f in "$BIN" "$ACTIVATION" "$UNIT"; do
     fi
 done
 
-# The ref is `v<version>-0-g<sha>`; a stale artifact reports another version.
-want="$(sed -n 's/^  ref: v\([0-9][^-]*\)-0-g.*/\1/p' elements/desktop/krytis-prompter.bst | head -1)"
+# The ref is `krytis-prompter-v<version>-0-g<sha>` (the app's tags in
+# starlit-os/krytis-apps, #2162); a stale artifact reports another version.
+want="$(sed -n 's/^  ref: krytis-prompter-v\([0-9][^-]*\)-0-g.*/\1/p' elements/desktop/krytis-prompter.bst | head -1)"
 got="$("$BIN" --version 2>&1)"
 check "binary reports the tracked version ($want): $got" [ "$got" = "krytis-prompter $want" ]
 check "activation file names the bus name" grep -qx 'Name=org.gnome.keyring.SystemPrompter' "$ACTIVATION"
