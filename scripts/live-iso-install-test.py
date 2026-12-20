@@ -334,6 +334,7 @@ def live(vm, ser, encrypt):
     if not check("Install accepted", st == 0, out.strip()[:160]):
         return False
     state = ""
+    inhibited = None  # #2166: the daemon's sleep/shutdown lock, seen while it works
     while time.time() - start < 1500:
         time.sleep(15)
         st, out = ser.sh(f"{CALL}GetStatus", show=False)
@@ -342,6 +343,9 @@ def live(vm, ser, encrypt):
             state = m.group(1)
             print(f"  {int(time.time() - start):4d}s {state} {float(m.group(3)):.2f} {m.group(2)}",
                   flush=True)
+        if inhibited is None and state in ("preparing", "installing"):
+            st, out = ser.sh("systemd-inhibit --list --no-pager", show=False)
+            inhibited = out
         if state in ("finished", "failed") or (state == "idle" and time.time() - start > 30):
             break
     minutes = (time.time() - start) / 60
@@ -349,6 +353,12 @@ def live(vm, ser, encrypt):
     if not check("install finished", state == "finished", f"in {minutes:.1f} min"):
         ser.sh("journalctl -b -u dakota-installer --no-pager | tail -40")
         return False
+    check("sleep and shutdown blocked while installing (#2166)",
+          inhibited is not None and "Krytis installer" in inhibited
+          and "handle-lid-switch" in inhibited and "block" in inhibited,
+          (inhibited or "never sampled").strip()[-300:])
+    st, out = ser.sh("systemd-inhibit --list --no-pager")
+    check("the block is gone once the install finished", "Krytis installer" not in out)
     st, out = ser.sh("homectl list --no-legend")
     check("account ada created", "ada" in out)
     st, out = ser.sh("cat /etc/vconsole.conf; readlink /etc/localtime")
