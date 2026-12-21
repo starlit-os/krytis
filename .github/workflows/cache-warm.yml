@@ -64,6 +64,19 @@ jobs:
     # indistinguishable whenever both happened to be online, making routing
     # nondeterministic. See docs/skills/ci-runner.md § Always-on VPS runner.
     runs-on: [self-hosted, linux, x64, krytis-vps]
+    # BUILDBARN_PUSH_TOKEN is an environment secret (#2168): it can poison the
+    # cache that publish signs from. On main (push, schedule, publish's
+    # workflow_call) the job uses `cache-push`, which only main may use. A
+    # branch dispatch, used to warm a junction bump's toolchain before merge
+    # (docs/skills/mise.md), uses `cache-push-branch`: any branch, but each run
+    # waits for the owner's approval. Never `publish`: that would put
+    # PROTON_PASS_PAT on this persistent box (publish-workflow-test checks).
+    # publish.yml still passes the token by name, as GitHub requires; the
+    # environment's copy wins. `deployment: false` skips the deployment
+    # record; branch policies and reviewers still apply (ci-runner.md).
+    environment:
+      name: ${{ github.ref == 'refs/heads/main' && 'cache-push' || 'cache-push-branch' }}
+      deployment: false
     # 24h (#1077). With --deps all a junction bump rebuilds the toolchain
     # here: run 37003574522's first attempt hit the old 360 after 123
     # elements (gcc-stage2 61 min, bootstrap/gcc 70 min) without reaching

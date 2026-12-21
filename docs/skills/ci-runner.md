@@ -743,9 +743,27 @@ copy of `build-iso.yml` on whichever branch is picked, and a push can add a work
 that reads secrets, so the R2 token is only as safe as the least-trusted branch push.
 Only an environment secret behind a `main`-only deployment branch policy is gated, which
 is how `PROTON_PASS_PAT` is held (`publish.yml`, `environment: publish`). As of
-2026-12-21, `R2_*` and both `BUILDBARN_*` tokens are still repository secrets
-(`gh secret list`). `TRACKING_APP_PRIVATE_KEY` moved to environment `tracking`, which
-allows only `main`, the same policy as `publish`.
+2026-12-21, `R2_*` and `BUILDBARN_PULL_TOKEN` are still repository secrets (`gh secret
+list`). The pull token stays one on purpose: PR builds (`build-changed.yml`) and branch
+live-ISO builds need it, and it can only read the cache. `TRACKING_APP_PRIVATE_KEY` moved
+to environment `tracking`, which allows only `main`, the same policy as `publish`.
+
+**`BUILDBARN_PUSH_TOKEN` lives in two environments,** because the cache it writes is what
+`publish` signs from, yet a junction-bump branch still has to warm its toolchain before
+merge (`docs/skills/mise.md`). `cache-warm.yml`'s only job picks one by ref:
+
+- `cache-push`, allowing only `main`, for pushes, the daily schedule and `publish.yml`'s
+  `workflow_call`; unattended.
+- `cache-push-branch`, allowing any branch, with the owner as required reviewer
+  (self-review allowed), for `gh workflow run cache-warm.yml --ref <branch>`. The run
+  waits for the owner's approval in the Actions UI.
+
+A branch copy of the workflow can only name `cache-push-branch` and wait for approval, or
+`cache-push` and be refused. `publish.yml` still passes the token by name. GitHub requires
+the caller to pass a secret even when it exists only in the callee job's environment, and
+the environment's copy wins (["Reuse workflows"](https://docs.github.com/en/actions/how-tos/reuse-automations/reuse-workflows)).
+The job never uses `publish`, whose `PROTON_PASS_PAT` must not reach this persistent box.
+`publish-workflow-test` asserts both points.
 
 **`deployment: false` keeps the branch policy.** `environment: {name: tracking,
 deployment: false}` exposes the environment's secrets without writing a deployment record,

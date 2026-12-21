@@ -19,7 +19,13 @@ assert warm["secrets"] == {
 }
 assert warm["with"] == {"publish_sha": "${{ github.sha }}"}
 vps = cache["jobs"]["warm-cache"]
-assert "krytis-vps" in vps["runs-on"] and "environment" not in vps
+assert "krytis-vps" in vps["runs-on"]
+# The push token's environments only: never `publish`, whose PROTON_PASS_PAT
+# must not reach the persistent VPS (#2168).
+assert vps["environment"] == {
+    "name": "${{ github.ref == 'refs/heads/main' && 'cache-push' || 'cache-push-branch' }}",
+    "deployment": False,
+}
 checkout = next(step for step in vps["steps"] if "checkout@" in step.get("uses", ""))
 assert checkout["with"]["ref"] == "${{ github.sha }}"
 assert "inputs.publish_sha" in cache["concurrency"]["group"]
