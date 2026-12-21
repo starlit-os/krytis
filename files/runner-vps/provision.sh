@@ -29,11 +29,10 @@ apt-get update -qq
 #   - dosfstools + mtools: mkfs.fat + mcopy/mmd, used by
 #     live/src/build-iso.sh to assemble the FAT ESP image without a loop
 #     mount (unprivileged-container-friendly).
-#   - rclone: uploads the sealed ISO to Cloudflare R2 over the
-#     S3-compatible API (#867), on build-iso.yml's `publish_r2` path only.
-#     Credentials never reach this box's disk — the workflow passes them as
-#     RCLONE_CONFIG_* environment variables scoped to that single step, so
-#     there is no rclone.conf to provision, protect, or rotate here.
+#   - rclone: uploaded the sealed ISO to Cloudflare R2 (#867) until #2168
+#     moved that upload to build-iso.yml's hosted publish-r2 job, which pins
+#     its own rclone in mise.toml. No workflow on this box needs it now; it
+#     stays only until the next re-provision drops it.
 #     Unpinned, but not floorless, unlike the rest of this list: the
 #     `provider = Cloudflare` value the workflow sets arrived in rclone
 #     v1.59.0 (2022-07-09, "New S3 providers"). Trixie ships 1.60.1, which
