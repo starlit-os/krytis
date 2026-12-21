@@ -840,7 +840,12 @@ Every workflow in a PR that runs on `main` can read the repo's secrets, and two 
 
 `.github/CODEOWNERS` owns everything (`* @kitten-lily`) except `/elements/`, which has no owner. A tracking PR that only touches elements therefore needs no review and still merges on its own. One that touches anything else (`patches/`, `docs/design/carried-patches.md`, or `CODEOWNERS` itself) waits for the owner. The tracking bot is deliberately **not** a bypass actor: its token has `contents: write`, so it could edit any file. What a bot PR may change *inside* `elements/` is #2198's job.
 
-Code owners are read from the **base** branch, so a PR that edits `CODEOWNERS` is judged by `main`'s copy. The owner merges their own and agent PRs through the admin bypass ("Merge without waiting for requirements"), since GitHub won't let an author approve their own PR. Read both rulesets back with:
+Code owners are read from the **base** branch, so a PR that edits `CODEOWNERS` is judged by `main`'s copy. **A PR whose author is a code owner needs no code-owner review.** The owner's own PRs, and agent PRs opened from the owner's account, merge normally with no bypass. Only a non-owner author is held, which is the case this ruleset is for. Both halves were tested on 2026-12-21:
+
+- #2205, from the owner's account and touching only `scripts/`, showed `reviewDecision: null` and `mergeStateStatus: CLEAN` once its checks were green.
+- #2207, the same kind of change opened as `krytis-tracking-bot` by a throwaway workflow, got an automatic review request to `@kitten-lily` and stayed `BLOCKED` with all 9 checks passing.
+
+`reviewDecision` stayed `null` on the bot's PR too, so read `mergeStateStatus` with the checks green, not `reviewDecision`, to tell whether the rule is holding a PR. `required_approving_review_count: 0` doesn't switch the code-owner requirement off. Read both rulesets back with:
 
 ```shell
 gh api repos/starlit-os/krytis/rulesets --jq '.[] | [.id, .name, .enforcement] | @tsv'
