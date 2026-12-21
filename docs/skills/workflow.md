@@ -831,6 +831,22 @@ gh api $R/code-scanning/default-setup --jq '{state,languages}'   # configured, [
 - **Workflows can't approve PRs.** Nothing in `.github/`, `scripts/` or `mise/` used
   that permission. A workflow that needs it has to turn the setting back on first.
 
+### Code-owner review gates CI secrets
+
+Every workflow in a PR that runs on `main` can read the repo's secrets, and two bots can open PRs without a human: Renovate and the tracking bot (`krytis-tracking-bot`), which merges its own PRs through `scripts/tracking-merge.sh` once "CI passed" is green. #2168 closed the gap with review rather than environments. That's why `.github/CODEOWNERS` exists and why there are two rulesets on `main`:
+
+- **"Main"** (id 18107161) keeps its signed-commit rule, required checks and **no bypass actors** (#701). A bypass actor on a ruleset bypasses *every* rule in it, so the review rule could not go there without also exempting someone from `required_signatures`.
+- **"Code owners"** (id 30101587) holds only a `pull_request` rule with `require_code_owner_review: true` and `required_approving_review_count: 0`. Its bypass actors are the repository admin role and the Renovate app (id 2740), both in `pull_request` mode, so they can merge an unreviewed PR but can't push past the rule.
+
+`.github/CODEOWNERS` owns everything (`* @kitten-lily`) except `/elements/`, which has no owner. A tracking PR that only touches elements therefore needs no review and still merges on its own. One that touches anything else (`patches/`, `docs/design/carried-patches.md`, or `CODEOWNERS` itself) waits for the owner. The tracking bot is deliberately **not** a bypass actor: its token has `contents: write`, so it could edit any file. What a bot PR may change *inside* `elements/` is #2198's job.
+
+Code owners are read from the **base** branch, so a PR that edits `CODEOWNERS` is judged by `main`'s copy. The owner merges their own and agent PRs through the admin bypass ("Merge without waiting for requirements"), since GitHub won't let an author approve their own PR. Read both rulesets back with:
+
+```shell
+gh api repos/starlit-os/krytis/rulesets --jq '.[] | [.id, .name, .enforcement] | @tsv'
+gh api repos/starlit-os/krytis/rulesets/30101587 --jq '{bypass_actors, rules: [.rules[].parameters]}'
+```
+
 ## Where Plan and Design Docs Go
 
 `docs/design/<topic>.md` for living reference (architecture, rationale, deferred work — undated, edited in place). `docs/plans/YYYY-MM-DD-<slug>.md` for dated execution plans, `git mv`'d to `docs/plans/done/` in the PR that lands the work. Full rule and decision test in `AGENTS.md` § Plan & Design Docs.
