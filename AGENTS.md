@@ -400,7 +400,7 @@ Subject line: soft max 72 characters.
 
 ### Commit signing (enforced)
 
-Ruleset "Main" carries `required_signatures` with **no bypass actors** (#701) — every commit reaching `main` must verify, human or bot. Nothing merges otherwise.
+Ruleset "Main" carries `required_signatures` with **no bypass actors** (#701) — every commit reaching `main` must verify, human or bot. Nothing merges otherwise. A second ruleset, "Code owners", requires a code owner's review outside `elements/` and does have bypass actors (the admin role and Renovate). It is separate so that its bypass can't reach the signature rule (#2168, `docs/skills/workflow.md` § Code-owner review gates CI secrets).
 
 - **Humans:** run `mise run fido2:enroll-signing` once per dev machine (#678); it sets `gpg.format=ssh`, `commit.gpgsign=true` and registers the FIDO2 resident key. If a commit lands "Unverified", the cause is almost always a repo-local `user.email` GitHub cannot map to the account — see `docs/skills/workflow.md` § Getting a Commit Signature to Show "Verified" on GitHub.
 - **`renovate[bot]`:** `platformCommit: "enabled"` in `.github/renovate.json5` (#698) routes commits through the GitHub API, which signs them server-side.

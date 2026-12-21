@@ -139,6 +139,11 @@
       "matchUpdateTypes": ["digest", "pin", "patch", "minor"],
       "automerge": true,
       "automergeType": "pr",
+      // Renovate merges through the API itself instead of turning on GitHub's
+      // native auto-merge. Ruleset "Code owners" (#2168) lists the Renovate
+      // app as a bypass actor; a native auto-merge would wait for a code-owner
+      // review forever. See docs/skills/renovate.md § Code-owner review: Renovate merges, not GitHub.
+      "platformAutomerge": false,
       // Must match the repo's only enabled merge method (#697 disabled squash
       // and rebase). Renovate's name for it is "merge-commit"; GitHub's
       // merge_method value "merge" is not in Renovate's enum, and an invalid

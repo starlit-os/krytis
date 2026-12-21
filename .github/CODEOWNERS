@@ -1,0 +1,11 @@
+# Ruleset "Code owners" requires a code owner's review on every PR to main
+# (#2168). The owner and Renovate bypass it; the tracking bot does not, so its
+# PRs merge unreviewed only when every changed file sits under /elements/.
+# See docs/skills/workflow.md § Code-owner review gates CI secrets.
+#
+# This file is owned by the * line, so a bot PR that edits it needs review.
+* @kitten-lily
+
+# No owner: a PR that only moves element refs needs no review. What such a PR
+# may change inside elements/ is #2198's job, not this file's.
+/elements/
