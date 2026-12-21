@@ -82,9 +82,9 @@ FIRST_PARTY = {
         "krytis's own Discord presence service, not a fork "
         "(docs/design/presence-bridge.md)"
     ),
-    "kitten-lily/krytis-prompter": (
-        "krytis's own org.gnome.keyring.SystemPrompter daemon, not a fork "
-        "(docs/design/secrets-service.md, #1502)"
+    "starlit-os/krytis-apps": (
+        "krytis's own apps, krytis-prompter first, not a fork "
+        "(docs/design/secrets-service.md, #1502, #2162)"
     ),
 }
 

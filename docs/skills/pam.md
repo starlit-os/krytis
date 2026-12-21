@@ -1027,7 +1027,7 @@ its activation file (`mise run krytis-prompter-test`, 2026-11-03) showed it. On 
 looks like `RequestName` → `AddMatch` → nothing → `ReleaseName` one idle-timeout later.
 noctalia's fork prompter never hit this because it wasn't activated: it claimed the name at
 startup, long before any caller. Fix and regression test:
-[krytis-prompter § Activation](https://github.com/kitten-lily/krytis-prompter/blob/main/docs/skills/protocol.md#activation).
+[krytis-prompter § Activation](https://github.com/starlit-os/krytis-apps/blob/main/krytis-prompter/docs/skills/protocol.md#activation).
 
 ### Implementing `GcrPrompt` in Python (PyGObject) segfaults gcr: the user_data never arrives
 

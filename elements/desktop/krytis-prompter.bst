@@ -1,8 +1,11 @@
 # krytis-prompter: a standalone, D-Bus-activated org.gnome.keyring.SystemPrompter
 # (GTK4 dialog on a gtk4-layer-shell overlay). oo7 calls it for every unlock
-# prompt PAM can't answer. First-party repo kitten-lily/krytis-prompter, not a
-# fork (#1502). Design and rationale: docs/design/secrets-service.md
-# § A standalone prompter: krytis-prompter.
+# prompt PAM can't answer. First-party, not a fork (#1502): the krytis-prompter/
+# tree of starlit-os/krytis-apps, which holds Krytis's own apps one tree each,
+# with its own Cargo.lock and its own krytis-prompter-v* tags (#2162). It moved
+# there from kitten-lily/krytis-prompter with its history; the tag v0.1.1
+# became krytis-prompter-v0.1.1, same files. Design and rationale:
+# docs/design/secrets-service.md § A standalone prompter: krytis-prompter.
 #
 # Activation, not autostart. The bus starts it on the first BeginPrompting
 # through share/dbus-1/services/org.gnome.keyring.SystemPrompter.service
@@ -19,9 +22,10 @@
 # Install rules mirror upstream's `mise run install` (mise/tasks/install),
 # which this sandbox has no mise to run.
 #
-# Updates: the git_repo source tracks release-plz's v* tags, and
-# `bst source track` regenerates the cargo2 refs from the new tag's Cargo.lock
-# in the same pass. Listed in the track matrix of
+# Updates: the git_repo source tracks the app's krytis-prompter-v* tags, and
+# `bst source track` regenerates the cargo2 refs from the new tag's
+# krytis-prompter/Cargo.lock in the same pass. Other apps' tags and lockfiles
+# don't move this element. Listed in the track matrix of
 # .github/workflows/track-bst-sources.yml.
 kind: manual
 
@@ -45,6 +49,9 @@ depends:
 
 variables:
   cargo-home: '%{build-root}/.cargo'
+  # The app's tree in krytis-apps. cargo finds cargo2's .cargo/config.toml (and
+  # .vendored-crates) at the source root by walking up from here.
+  command-subdir: krytis-prompter
 
 config:
   build-commands:
@@ -64,15 +71,16 @@ config:
 
 sources:
 - kind: git_repo
-  url: github:kitten-lily/krytis-prompter.git
-  track: v*
+  url: github:starlit-os/krytis-apps.git
+  track: krytis-prompter-v*
   exclude:
   - '*rc*'
   - '*alpha*'
   - '*beta*'
-  ref: v0.1.1-0-g41cf632dd6f26aebecdc1e30ebc27e9bda98b6a9
+  ref: krytis-prompter-v0.1.1-0-g6559d4c5f548c1714c1eee0cad9d74666e59a55b
 - kind: cargo2
   url: crates:crates
+  cargo-lock: krytis-prompter/Cargo.lock
   ref:
   - kind: registry
     name: async-trait

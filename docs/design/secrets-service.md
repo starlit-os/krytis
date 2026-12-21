@@ -590,8 +590,10 @@ with the patch — the A/B is quoted in that skill section.
 ## A standalone prompter: krytis-prompter
 
 **Decided 2026-11-03 (#1502): the SystemPrompter moves out of noctalia into its own
-D-Bus-activated daemon**, [kitten-lily/krytis-prompter](https://github.com/kitten-lily/krytis-prompter),
-shipped as `elements/desktop/krytis-prompter.bst`. Two things decided it:
+D-Bus-activated daemon**, krytis-prompter, shipped as
+`elements/desktop/krytis-prompter.bst`. It lives in the `krytis-prompter/` tree of
+[starlit-os/krytis-apps](https://github.com/starlit-os/krytis-apps/tree/main/krytis-prompter)
+(#2162; until 2026-12 its own repository, kitten-lily/krytis-prompter). Two things decided it:
 
 - **A prompt must not depend on noctalia running.** noctalia's prompter only exists
   while noctalia does. When it is stopped or restarting, nothing owns
@@ -653,7 +655,7 @@ daemon then idle-exited 2 s later, and gcr's client failed with "Operation was
 cancelled". Every test in the daemon's own repo started the daemon before the client
 called, so none of them saw it. In the field, that would have been the first prompt
 after every activation: exactly the noctalia-is-down case this daemon exists for. Fixed
-upstream in v0.1.1 ([krytis-prompter § Activation](https://github.com/kitten-lily/krytis-prompter/blob/main/docs/skills/protocol.md#activation)).
+upstream in v0.1.1 ([krytis-prompter § Activation](https://github.com/starlit-os/krytis-apps/blob/main/krytis-prompter/docs/skills/protocol.md#activation)).
 
 **Verified (2026-11-03, v0.1.1, image `26.08.202611011748` host, Umbriel session).**
 
