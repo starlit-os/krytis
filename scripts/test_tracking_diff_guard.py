@@ -159,5 +159,12 @@ class Refused(unittest.TestCase):
         self.assertRefused(old, new, match="not on any branch or tag of https://github.com/a/b.git")
 
 
+    def test_remote_must_be_https(self):
+        with self.assertRaises(Violation):
+            g["remote"]("--upload-pack=touch /tmp/x")
+        with self.assertRaises(Violation):
+            g["remote"]("file:///etc")
+
+
 if __name__ == "__main__":
     unittest.main()

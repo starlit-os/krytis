@@ -1065,7 +1065,8 @@ in `kitten-lily/noctalia`. So the guard first compares the SHA with the tips fro
 ls-remote <url> 'refs/heads/*' 'refs/tags/*'`. Failing that, it fetches only those refs
 (never `refs/pull/*`, which carries fork commits) with `--filter=tree:0` and asks whether
 the commit arrived. That probe runs with `GIT_NO_LAZY_FETCH=1`, because a partial clone
-otherwise fetches a missing object on demand, which is exactly the fork-commit fetch.
+otherwise fetches a missing object on demand, which is exactly the fork-commit fetch. Every URL the guard hands to git comes from the PR, so it goes after `--` and must be
+`https://`, and git runs with `protocol.allow=never` plus `protocol.https.allow=always`.
 
 **The PR never supplies the guard's code.** The job checks out the base commit, fetches
 `refs/pull/<n>/head` only as data to diff, and runs `main`'s script and lockfile. The

@@ -55,10 +55,21 @@ class Violation(Exception):
     pass
 
 
+# URLs come from the PR. Only https may reach a remote, whatever the URL says.
+REMOTE_ONLY_HTTPS = ["-c", "protocol.allow=never", "-c", "protocol.https.allow=always"]
+
+
 def git(*args, cwd=None, env=None):
     return subprocess.run(
         ["git", *args], cwd=cwd, env=env, check=True, capture_output=True, text=True
     ).stdout
+
+
+def remote(url):
+    """A URL that is safe to hand to git as a remote argument."""
+    if not url.startswith("https://"):
+        raise Violation(f"only https upstreams can be checked, not {url!r}")
+    return url
 
 
 def load_aliases(rev):
@@ -159,7 +170,7 @@ class Upstream:
 
     def tips(self, url):
         if url not in self._tips:
-            out = git("ls-remote", url, "refs/heads/*", "refs/tags/*")
+            out = git(*REMOTE_ONLY_HTTPS, "ls-remote", "--", remote(url), "refs/heads/*", "refs/tags/*")
             self._tips[url] = {line.split("\t")[0] for line in out.splitlines() if line}
         return self._tips[url]
 
@@ -173,7 +184,8 @@ class Upstream:
             # Branches and tags only: refs/pull/* carries fork commits.
             # tree:0 fetches every commit but no trees or blobs.
             git(
-                "fetch", "-q", "--no-tags", "--filter=tree:0", url,
+                *REMOTE_ONLY_HTTPS, "fetch", "-q", "--no-tags", "--filter=tree:0",
+                "--", remote(url),
                 "+refs/heads/*:refs/remotes/upstream/*", "+refs/tags/*:refs/tags/*",
                 cwd=repo,
             )
@@ -214,7 +226,7 @@ def check_refs(path, changes, aliases, upstream):
                 if sha in old_src.get("url", ""):
                     continue
                 owner, repo = [s for s in parts.path.split("/") if s][:2]
-                host = "github.com" if parts.hostname.endswith("githubusercontent.com") else parts.hostname
+                host = "github.com" if parts.hostname == "raw.githubusercontent.com" else parts.hostname
                 project = f"https://{host}/{owner}/{repo.removesuffix('.git')}.git"
                 if not upstream.reachable(project, sha):
                     raise Violation(
