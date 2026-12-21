@@ -289,13 +289,15 @@ Krytis changes from #1941:
   `live-iso-install-test` installs to an empty disk only, so it can't catch this.
   Dakota's install test puts a mounted filesystem, an array, LVM on LUKS with swap, and
   plain LVM on the target first, and keeps two programs holding it. Port: #2165.
-- **Nothing stops the machine sleeping mid-install.** `daemon.py` takes no inhibitor
-  lock, and on battery `config/logind-lid.bst` suspends on lid close, in the live
-  session as on an installed system. Dakota's daemon (`ac18d90`)
-  runs `systemd-inhibit --what=sleep:shutdown:handle-lid-switch:handle-suspend-key:handle-hibernate-key
-  --mode=block … sleep infinity` for the whole install and kills it after. The daemon
-  holds the lock, not the user session, because the install outlives the session that
-  started it. Port: #2166.
+- **The install blocks sleep and shutdown while it runs** (#2166, from Dakota
+  `ac18d90`). On battery `config/logind-lid.bst` suspends on lid close, in the live
+  session as on an installed system. `_install()` holds `systemd-inhibit
+  --what=sleep:shutdown:handle-lid-switch:handle-suspend-key:handle-hibernate-key
+  --mode=block … sleep infinity` (`block_sleep()`) for the whole install, success or
+  failure, and ends it after. The daemon holds the lock, not the user session, because
+  the install outlives the session that started it; if the daemon dies, systemd ends the
+  `sleep` with it and the lock goes too. `live-iso-install-test` checks `systemd-inhibit
+  --list` for the `Krytis installer` lock mid-install and for its absence after.
 - **The installed system's kargs are the live command line, filtered.** `daemon.py`
   copies `/proc/cmdline` minus a deny-list (`initrd=`, `systemd.mask=`, `root=`, …), so
   any karg a live boot entry adds reaches the installed system unless it's listed there.

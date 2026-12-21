@@ -55,6 +55,12 @@ NO_TPM = ("This computer has no TPM 2.0 security chip, or it is turned off "
           "in the firmware setup. Disk encryption needs it.")
 STOPPED = ('The installer stopped unexpectedly. Restart from the install '
            'media to try again.')
+# Krytis (#2166, from Dakota ac18d90): what the install keeps the computer
+# from doing while it writes the disk. On battery, logind suspends on lid
+# close (config/logind-lid.bst) in the live session too. The install outlives
+# the session that started it, so the block is the daemon's, not a session's.
+BLOCKED = ('sleep:shutdown:handle-lid-switch:handle-suspend-key:'
+           'handle-hibernate-key')
 
 PCR_PIN = '/usr/lib/krytis/secure-boot/tpm2-pcr-public.pem'
 
@@ -174,6 +180,35 @@ def sealed_marker(target):
         return None
     finally:
         quiet('umount', f'{WORK}/fs')
+
+
+def block_sleep():
+    """Krytis (#2166): keep the computer from sleeping or shutting down
+    until unblock().
+
+    The lock lives as long as the returned process. If the daemon dies,
+    systemd ends the process with it and the lock goes too.
+    """
+    try:
+        return subprocess.Popen(
+            ['systemd-inhibit', f'--what={BLOCKED}', '--mode=block',
+             '--who=Krytis installer', '--why=Installing Krytis',
+             'sleep', 'infinity'],
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    except OSError as e:
+        log(f'could not block sleep: {e}')
+        return None
+
+
+def unblock(process):
+    if process is None:
+        return
+    process.terminate()
+    try:
+        process.wait(timeout=5)
+    except subprocess.TimeoutExpired:
+        process.kill()
+        process.wait()
 
 
 def os_release():
@@ -768,6 +803,13 @@ class Installer:
 
     # -- the install ------------------------------------------------------
     def _install(self, disk, ident, encrypt, want_sb):
+        blocker = block_sleep()  # Krytis (#2166)
+        try:
+            self._install_blocked(disk, ident, encrypt, want_sb)
+        finally:
+            unblock(blocker)
+
+    def _install_blocked(self, disk, ident, encrypt, want_sb):
         try:
             esp, root, target = self._prepare(disk, ident, encrypt)
         except Exception as e:  # report every failure to the UI
