@@ -85,8 +85,17 @@ concurrency:
 env:
   MISE_TASK_RUN_AUTO_INSTALL: "false"
 
+# Every job that mints a tracking-bot token runs in environment "tracking",
+# whose branch policy allows only main, so a workflow on any other branch
+# cannot read TRACKING_APP_PRIVATE_KEY (#2168). `deployment: false` keeps
+# the hourly runs from writing a deployment record per job; the branch
+# policy still applies (tested on 2026-12-21, see docs/skills/ci-runner.md
+# § Repository-scoped means readable from any branch).
 jobs:
   track-linux-cachyos:
+    environment:
+      name: tracking
+      deployment: false
     runs-on: ubuntu-26.04
     permissions:
       contents: write
@@ -192,6 +201,9 @@ jobs:
           bash scripts/tracking-pr.sh "$BRANCH" "$TITLE" /tmp/pr-body.md
 
   track-mise:
+    environment:
+      name: tracking
+      deployment: false
     runs-on: ubuntu-26.04
     permissions:
       contents: write
@@ -295,6 +307,9 @@ jobs:
     # out-of-date dbx silently keeps trusting Microsoft-signed binaries that have
     # since been revoked, and nothing fails to tell you (#446). Microsoft adds
     # revocations on their own schedule, so this has to be pulled, not pinned.
+    environment:
+      name: tracking
+      deployment: false
     runs-on: ubuntu-26.04
     permissions:
       contents: write
@@ -404,6 +419,9 @@ jobs:
           bash scripts/tracking-pr.sh "$BRANCH" "$TITLE" /tmp/pr-body.md
 
   track-gum:
+    environment:
+      name: tracking
+      deployment: false
     runs-on: ubuntu-26.04
     permissions:
       contents: write
@@ -503,6 +521,9 @@ jobs:
           bash scripts/tracking-pr.sh "$BRANCH" "$TITLE" /tmp/pr-body.md
 
   track-libsodium:
+    environment:
+      name: tracking
+      deployment: false
     runs-on: ubuntu-26.04
     permissions:
       contents: write
@@ -602,6 +623,9 @@ jobs:
           bash scripts/tracking-pr.sh "$BRANCH" "$TITLE" /tmp/pr-body.md
 
   track-ghostty:
+    environment:
+      name: tracking
+      deployment: false
     runs-on: ubuntu-26.04
     permissions:
       contents: write
@@ -703,6 +727,9 @@ jobs:
           bash scripts/tracking-pr.sh "$BRANCH" "$TITLE" /tmp/pr-body.md
 
   track-symbols-nerd-font:
+    environment:
+      name: tracking
+      deployment: false
     runs-on: ubuntu-26.04
     permissions:
       contents: write
@@ -803,6 +830,9 @@ jobs:
 
   # ── BST source tracking (git_repo + cargo2 elements) ─────────────────────
   track:
+    environment:
+      name: tracking
+      deployment: false
     runs-on: ubuntu-26.04
     permissions:
       contents: write
@@ -1154,6 +1184,9 @@ jobs:
   # freedesktop-sdk.bst overrides reference gnome-build-meta.bst elements
   # directly — both must land in one commit or the element graph breaks.
   track-core-junctions:
+    environment:
+      name: tracking
+      deployment: false
     runs-on: ubuntu-26.04
     permissions:
       contents: write
@@ -1222,6 +1255,9 @@ jobs:
           bash scripts/tracking-pr.sh "$BRANCH" "$TITLE" /tmp/pr-body.md
 
   track-pangolin:
+    environment:
+      name: tracking
+      deployment: false
     runs-on: ubuntu-26.04
     permissions:
       contents: write
@@ -1321,6 +1357,9 @@ jobs:
           bash scripts/tracking-pr.sh "$BRANCH" "$TITLE" /tmp/pr-body.md
 
   track-tailscale:
+    environment:
+      name: tracking
+      deployment: false
     runs-on: ubuntu-26.04
     permissions:
       contents: write
@@ -1423,6 +1462,9 @@ jobs:
           bash scripts/tracking-pr.sh "$BRANCH" "$TITLE" /tmp/pr-body.md
 
   track-game-devices-udev:
+    environment:
+      name: tracking
+      deployment: false
     runs-on: ubuntu-26.04
     permissions:
       contents: write
@@ -1520,6 +1562,9 @@ jobs:
           bash scripts/tracking-pr.sh "$BRANCH" "$TITLE" /tmp/pr-body.md
 
   track-proton-pass:
+    environment:
+      name: tracking
+      deployment: false
     runs-on: ubuntu-26.04
     permissions:
       contents: write
@@ -1617,6 +1662,9 @@ jobs:
           bash scripts/tracking-pr.sh "$BRANCH" "$TITLE" /tmp/pr-body.md
 
   track-falcond:
+    environment:
+      name: tracking
+      deployment: false
     runs-on: ubuntu-26.04
     permissions:
       contents: write
@@ -1719,6 +1767,9 @@ jobs:
   # element would otherwise never be updated. Option (b) of AGENTS.md's update
   # path gate: a <name>-update mise task plus this track-mise-pattern job. See #640.
   track-libqalculate:
+    environment:
+      name: tracking
+      deployment: false
     runs-on: ubuntu-26.04
     permissions:
       contents: write
@@ -1825,6 +1876,9 @@ jobs:
   # nothing else would ever move it. Option (b) of AGENTS.md's update path gate:
   # the installer-bundle-update mise task plus this track-mise-pattern job (#1454).
   track-installer-bundle:
+    environment:
+      name: tracking
+      deployment: false
     runs-on: ubuntu-26.04
     permissions:
       contents: write
@@ -1927,6 +1981,9 @@ jobs:
           bash scripts/tracking-pr.sh "$BRANCH" "$TITLE" /tmp/pr-body.md
 
   track-falcond-profiles:
+    environment:
+      name: tracking
+      deployment: false
     runs-on: ubuntu-26.04
     permissions:
       contents: write
@@ -2030,6 +2087,9 @@ jobs:
           bash scripts/tracking-pr.sh "$BRANCH" "$TITLE" /tmp/pr-body.md
 
   track-scx-loader:
+    environment:
+      name: tracking
+      deployment: false
     runs-on: ubuntu-26.04
     permissions:
       contents: write
@@ -2136,6 +2196,9 @@ jobs:
           bash scripts/tracking-pr.sh "$BRANCH" "$TITLE" /tmp/pr-body.md
 
   track-zen-browser:
+    environment:
+      name: tracking
+      deployment: false
     runs-on: ubuntu-26.04
     permissions:
       contents: write
@@ -2235,6 +2298,9 @@ jobs:
           bash scripts/tracking-pr.sh "$BRANCH" "$TITLE" /tmp/pr-body.md
 
   track-chunkah:
+    environment:
+      name: tracking
+      deployment: false
     runs-on: ubuntu-26.04
     permissions:
       contents: write
@@ -2319,6 +2385,9 @@ jobs:
 
 
   track-qemu:
+    environment:
+      name: tracking
+      deployment: false
     runs-on: ubuntu-26.04
     permissions:
       contents: write
@@ -2422,6 +2491,9 @@ jobs:
   # boot-vm and convert-to-qcow2 fallbacks run when a host has no qemu. Same
   # shape as track-chunkah, which tracks the only other pinned container digest.
   track-qemu-image:
+    environment:
+      name: tracking
+      deployment: false
     runs-on: ubuntu-26.04
     permissions:
       contents: write
@@ -2511,6 +2583,9 @@ jobs:
   # mise/tasks/tarball-update, so adding an element is a row there plus a name
   # here.
   track-tarball:
+    environment:
+      name: tracking
+      deployment: false
     runs-on: ubuntu-26.04
     permissions:
       contents: write
