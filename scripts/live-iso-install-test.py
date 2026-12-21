@@ -56,6 +56,55 @@ AUTOLOGIN = ("[Service]\nExecStart=\nExecStart=-/usr/bin/agetty --autologin root
 
 results = []
 
+# #2165: what a disk that was in use carries, put on the target before the real
+# install, as Dakota's install test does (projectbluefin/dakota
+# scripts/iso_install_guest.py USED_DISK). Run with the disk as $1 and the prefix
+# of its partitions as $2. Two programs then keep it busy: a working directory on
+# the mounted filesystem, and the plain volume held open.
+USED_DISK = """set -eu
+disk=$1 part=$2
+mkdir -p /run/used/plain /run/used/raid /run/used/volume
+parted --script "$disk" mklabel gpt mkpart plain 1MiB 1GiB mkpart raid-a 1GiB 2GiB \\
+    mkpart raid-b 2GiB 3GiB mkpart luks 3GiB 6GiB mkpart lvm 6GiB 9GiB
+udevadm settle
+mkfs.ext4 -q -F "${part}1"
+mount "${part}1" /run/used/plain
+mdadm --create /dev/md/used --run --quiet --level=1 --raid-devices=2 --metadata=1.2 "${part}2" "${part}3"
+udevadm settle
+mkfs.ext4 -q -F /dev/md/used
+mount /dev/md/used /run/used/raid
+printf used | cryptsetup luksFormat --batch-mode --pbkdf pbkdf2 --pbkdf-force-iterations 1000 "${part}4" -
+printf used | cryptsetup open "${part}4" used-luks -
+pvcreate -q -ff -y /dev/mapper/used-luks
+vgcreate -q used-on-luks /dev/mapper/used-luks
+lvcreate -q -y -L 1G -n root used-on-luks
+lvcreate -q -y -L 512M -n swap used-on-luks
+mkfs.ext4 -q -F /dev/used-on-luks/root
+mount /dev/used-on-luks/root /run/used/volume
+mkswap -q /dev/used-on-luks/swap
+swapon /dev/used-on-luks/swap
+pvcreate -q -ff -y "${part}5"
+vgcreate -q used-plain "${part}5"
+lvcreate -q -y -L 1G -n data used-plain
+udevadm settle
+(cd /run/used/plain && setsid -f sleep 7777 </dev/null >/dev/null 2>&1)
+setsid -f sh -c 'exec 3</dev/used-plain/data; exec sleep 7778' </dev/null >/dev/null 2>&1
+"""
+
+
+def use_disk(ser, disk):
+    """Put USED_DISK on /dev/<disk>. False when the guest couldn't build it."""
+    script = base64.b64encode(USED_DISK.encode()).decode()
+    st, out = ser.sh(f"echo {script} | base64 -d > /run/used-disk.sh && "
+                     f"bash /run/used-disk.sh /dev/{disk} /dev/{disk} 2>&1 | tail -5", timeout=300,
+                     show=False)
+    st2, types = ser.sh(f"lsblk -ln -o TYPE /dev/{disk} | sort | uniq -c | tr -s ' \\n' ' '; "
+                        "pgrep -c -f 'sleep 777[78]'")
+    return check("target made into a used disk: mounts, RAID, LVM on LUKS with swap, "
+                 "plain LVM, two programs holding it (#2165)",
+                 st == 0 and "raid1" in types and "crypt" in types and "lvm" in types
+                 and types.strip().endswith("2"), (out.strip() + " | " + types.strip())[-300:])
+
 
 def check(name, ok, detail=""):
     results.append((name, bool(ok)))
@@ -324,6 +373,9 @@ def live(vm, ser, encrypt):
     check("FIDO2 without a security key is refused", st != 0 and "security key" in out,
           out.strip()[:160])
 
+    if not use_disk(ser, disk):
+        return False
+
     opts = options(encrypt=encrypt, passphrase=PASSPHRASE if encrypt else "", fido2=False,
                    tpm2=vm.a.tpm, keymap="de", timezone="Europe/Stockholm",
                    **{"user-name": "ada", "real-name": "Ada Lovelace",
@@ -359,6 +411,15 @@ def live(vm, ser, encrypt):
           (inhibited or "never sampled").strip()[-300:])
     st, out = ser.sh("systemd-inhibit --list --no-pager")
     check("the block is gone once the install finished", "Krytis installer" not in out)
+    st, out = ser.sh("pgrep -a -f 'sleep 777[78]'; journalctl -b -u dakota-installer "
+                     "--no-pager -o cat | grep -E '^ended '")
+    check("the programs holding the used disk were ended (#2165)",
+          "sleep 7777" not in out and "sleep 7778" not in out and out.count("ended ") >= 2,
+          out.strip()[-300:])
+    st, out = ser.sh(f"lsblk -ln -o NAME,TYPE /dev/{disk}; ls /dev/md 2>&1; "
+                     "vgs --noheadings -o vg_name 2>/dev/null")
+    check("nothing of the used disk is left",
+          not re.search(r"raid1|used-|md/used", out) and "lvm" not in out, out.strip()[-300:])
     st, out = ser.sh("homectl list --no-legend")
     check("account ada created", "ada" in out)
     st, out = ser.sh("cat /etc/vconsole.conf; readlink /etc/localtime")

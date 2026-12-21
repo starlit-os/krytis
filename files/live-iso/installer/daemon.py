@@ -27,6 +27,7 @@ import os
 import pwd
 import re
 import shutil
+import signal
 import struct
 import subprocess
 import sys
@@ -379,27 +380,81 @@ def start_flatpak_preinstall():
         log(f'flatpak preinstall not started: {(r.stderr or r.stdout).strip()}')
 
 
+def end_users(disk):
+    """End the programs that keep the disk in use. Returns what was ended.
+
+    Krytis (#2165): from Dakota 0d1d08d.
+
+    The user has confirmed that the disk is to be erased. A terminal left
+    in a folder on it, or a document opened from it, must not be what stops
+    the install.
+    """
+    tree = json.loads(run('lsblk', '--json', '--output', disks.RELEASE_COLUMNS,
+                          disk))['blockdevices'][0]
+    devices = disks.device_numbers(tree)
+    with open('/proc/self/mountinfo') as f:
+        filesystems = disks.filesystems_on(devices, f.read())
+
+    def holding():
+        return disks.users(filesystems, devices,
+                           spare=frozenset({os.getpid()}))
+    ended = holding()
+    for sig in (signal.SIGTERM, signal.SIGKILL):
+        for pid in holding():
+            try:
+                os.kill(pid, sig)
+            except ProcessLookupError:
+                pass
+        for _ in range(30):
+            if not holding():
+                break
+            time.sleep(0.1)
+    for pid, name in ended.items():
+        log(f'ended {name} ({pid}): it kept {disk} in use')
+    return ended
+
+
 def release_disk(disk):
     """Take the disk out of use and make the kernel forget its partitions.
 
-    The desktop mounts a partition when the user opens it in Files. And
-    systemd-repart cannot create a partition while the kernel still has an
-    old one under the same number, so the old table goes first: wipefs
-    makes the kernel read the now empty disk again, which also fails
-    cleanly when something still uses a partition.
+    Krytis (#2165): Dakota 0d1d08d's version. The one ported at 3ca251c only
+    unmounted and turned swap off, so a disk with LVM, RAID or LUKS on it
+    could not be installed to.
+
+    A disk that was in use before carries more than filesystems: the
+    desktop mounts a partition when the user opens it in Files, and the
+    live session activates the volume groups and RAID arrays it finds. Any
+    of them keeps the kernel from letting go of a partition, and
+    systemd-repart cannot create one while the kernel still has an old one
+    under the same number. Erasing first would not help: it would leave an
+    empty disk that still cannot be partitioned.
+
+    A program that still has a file open on the disk is ended. This runs
+    after the user confirmed the erase.
     """
-    def unmount(devices):
-        for device in devices:
-            unmount(device.get('children', []))
-            for mountpoint in device.get('mountpoints') or []:
-                if mountpoint == '[SWAP]':
-                    run('swapoff', device['path'])
-                elif mountpoint:
-                    run('umount', mountpoint)
-    tree = json.loads(run('lsblk', '--json', '--output', 'PATH,MOUNTPOINTS',
-                          disk))
-    unmount(tree['blockdevices'])
-    run('wipefs', '--all', '--quiet', disk)
+    def tree():
+        return json.loads(run('lsblk', '--json', '--output',
+                              disks.RELEASE_COLUMNS, disk))['blockdevices'][0]
+    groups = disks.parse_groups(quiet(
+        'pvs', '--noheadings', '-o', 'pv_name,vg_name').stdout)
+    for step in disks.release_steps(tree(), groups):
+        try:
+            run(*step)
+        except RuntimeError:
+            if not end_users(disk):
+                raise
+            run('udevadm', 'settle')
+            run(*step)
+    run('udevadm', 'settle')
+    now = tree()
+    left = disks.stacked(now)
+    if left:
+        raise RuntimeError(f'{", ".join(left)} is still in use')
+    # The signatures inside the partitions first: they outlive the table,
+    # and a new partition that starts where an old one did would be taken
+    # for a physical volume or a RAID member again.
+    for path in disks.partitions(now) + [disk]:
+        run('wipefs', '--all', '--quiet', path)
     run('udevadm', 'settle')
     left = run('lsblk', '-ln', '-o', 'PATH', disk).split()[1:]
     if left:

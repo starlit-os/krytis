@@ -266,29 +266,32 @@ Krytis changes from #1941:
   more than one key plugged in, and it runs after the disk is erased. `Install` refuses
   FIDO2 enrollment unless exactly one key is present and passes that key's path
   explicitly.
-- **A disk that held a system before can't be released yet.** `release_disk()` only
-  runs swapoff and umount, then wipes. That is Dakota's code from before its fix
-  (projectbluefin/dakota `0d1d08d`, after the `3ca251c` port base). The live session
-  activates what it finds on a used disk: LVM volume groups, RAID arrays, LUKS mappings,
-  and the file manager mounts what the user opens. Any of these keeps the kernel holding
-  the old partitions, so `systemd-repart` fails, and an erase done first only leaves an
-  empty disk that still can't be partitioned. The order Dakota landed on
-  (`disks.release_steps` there):
+- **A disk that held a system before is released before it is erased** (#2165,
+  ported from projectbluefin/dakota `0d1d08d`, after the `3ca251c` port base). The live
+  session activates what it finds on a used disk: LVM volume groups, RAID arrays, LUKS
+  mappings, and the file manager mounts what the user opens. Any of these keeps the kernel
+  holding the old partitions, so `systemd-repart` fails, and an erase done first only
+  leaves an empty disk that still can't be partitioned. `release_disk()` in `daemon.py`
+  runs `disks.release_steps()`:
   1. Unmount every filesystem before touching any device, deepest mount point first,
      since one partition can be mounted inside another.
-  2. Take the devices down top-down: swapoff, `vgchange -an`, `cryptsetup close`,
-     `mdadm --stop`. A group or array with members on other disks is stopped as a whole.
-  3. If a step fails because a process holds the disk (a terminal in a folder on it, an
-     open document), end it with SIGTERM, then SIGKILL, and retry. The user has already
-     confirmed the erase. Dakota finds them by device number, walking `/proc`
-     (`disks.users()` there).
+  2. Take the devices down top-down: swapoff, `vgchange --activate n`, `cryptsetup
+     close`, `mdadm --stop`. A group or array with members on other disks is stopped as a
+     whole.
+  3. If a step fails, `end_users()` ends the processes that hold the disk (a working
+     directory, an open file or the device itself; SIGTERM, then SIGKILL), logs `ended
+     <name> (<pid>)`, and retries the step. The user has already confirmed the erase.
+     Processes are found by device number through `/proc`, which is the same in every
+     mount namespace, so a sandboxed app is found too, and the filesystems come from
+     `/proc/self/mountinfo`, so the live root is never named.
   4. Wipe the signatures inside each partition before the disk's own. They outlive the
      partition table, so a new partition starting where an old one did is taken for a
      physical volume or RAID member again.
 
-  `live-iso-install-test` installs to an empty disk only, so it can't catch this.
-  Dakota's install test puts a mounted filesystem, an array, LVM on LUKS with swap, and
-  plain LVM on the target first, and keeps two programs holding it. Port: #2165.
+  `live-iso-install-test` builds that disk before the real install (`USED_DISK`: a
+  mounted ext4, a mounted RAID 1, LVM on LUKS with a mounted volume and active swap, and
+  plain LVM, with two programs holding it), then checks the holders were ended and
+  nothing of it is left.
 - **The install blocks sleep and shutdown while it runs** (#2166, from Dakota
   `ac18d90`). On battery `config/logind-lid.bst` suspends on lid close, in the live
   session as on an installed system. `_install()` holds `systemd-inhibit
