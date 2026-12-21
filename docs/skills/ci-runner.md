@@ -1081,6 +1081,16 @@ tracking-diff-guard --test`) run in Static gates. Before it was turned on, a rep
 bot commits of the last 150 tracking PRs passed all of them. The slowest took 8 s, which was
 a full commit fetch for a describe-style ref.
 
+**Open PRs need a fresh event after a new required check lands.** A PR opened before the
+workflow existed never gets a run, so the ruleset holds it forever. Close and reopen it to
+send a `reopened` event, but not in the first moments after the workflow's PR merges.
+GitHub runs `pull_request` workflows from the PR's merge ref, and rebuilds that ref lazily.
+On 2026-12-21, #2203 and #2204 were reopened 33 s after #2210 merged. Every other workflow
+ran, but the guard didn't, because the merge ref still predated it. A second reopen a few
+minutes later ran the guard on both PRs, and both passed. Check that the ref has the file
+first:
+`git fetch origin refs/pull/<n>/merge && git cat-file -e FETCH_HEAD:.github/workflows/<file>`.
+
 ## Cold-build benchmark: `bench-cold-build.yml` (#1126)
 
 Times a **cold** build on one runner: an empty local cache and no artifact remote at all,
