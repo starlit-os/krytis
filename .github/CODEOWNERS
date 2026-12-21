@@ -7,5 +7,6 @@
 * @kitten-lily
 
 # No owner: a PR that only moves element refs needs no review. What such a PR
-# may change inside elements/ is #2198's job, not this file's.
+# may change inside elements/ is enforced by the required "Tracking diff
+# guard" check (.github/workflows/tracking-diff-guard.yml, #2198).
 /elements/

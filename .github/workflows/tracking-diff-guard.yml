@@ -1,0 +1,66 @@
+name: Tracking diff guard
+
+# Required by ruleset "Code owners" (#2198). A PR that touches only elements/
+# needs no review, so for any PR not authored by the code owner or Renovate,
+# this fails unless the diff is a pure tracking update: refs, same-origin
+# urls and version variables in existing elements, with every new git commit
+# on an upstream branch or tag. See docs/skills/ci-runner.md § Tracking diff
+# guard.
+#
+# The script and its dependencies come from the base commit, never from the
+# PR: the PR's commits are fetched only as data to diff. The workflow file
+# itself does come from the PR (pull_request), which is safe only because the
+# tracking bot's token has no `workflows` permission and Renovate, the other
+# app that can write workflows, is a bypass actor anyway.
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, edited]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tracking-diff-guard-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+env:
+  MISE_TASK_RUN_AUTO_INSTALL: "false"
+
+jobs:
+  guard:
+    name: Tracking diff guard
+    # A skipped job reports success to the ruleset and to "CI passed".
+    if: >-
+      github.event.pull_request.user.login != 'kitten-lily' &&
+      github.event.pull_request.user.login != 'renovate[bot]'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 20
+    steps:
+      - name: Check out the base commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Fetch the PR's commits as data
+        env:
+          PR: ${{ github.event.pull_request.number }}
+        run: git fetch --no-tags origin "+refs/pull/${PR}/head:refs/remotes/pr/head"
+
+      - name: Setup mise
+        uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+        with:
+          version: 2026.12.14
+          experimental: true
+          install_args: python uv
+          cache_key_prefix: mise-v1-base
+
+      - name: Install Python dependencies
+        run: uv sync
+
+      - name: Check the diff
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: mise run tracking-diff-guard --base "$BASE" --head "$HEAD"

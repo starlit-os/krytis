@@ -1,0 +1,11 @@
+#!/usr/bin/env bash
+#MISE description="Fail if a PR diff is more than a tracking update (refs, same-origin urls, version variables) (#2198)"
+#USAGE flag "--base <rev>" default="origin/main" help="The PR's target commit"
+#USAGE flag "--head <rev>" default="HEAD" help="The PR's tip"
+#USAGE flag "--test" help="Run the offline unit tests instead"
+set -euo pipefail
+
+if [[ "${usage_test:-false}" == true ]]; then
+    exec uv run python scripts/test_tracking_diff_guard.py
+fi
+exec uv run python scripts/tracking-diff-guard.py --base "${usage_base}" --head "${usage_head}"

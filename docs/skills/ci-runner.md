@@ -1038,6 +1038,48 @@ Verified 2026-11-10 against existing PR heads: #1569 and #1564 (all green → ex
 head whose `Checks` failed (exit 1, names it), a head with a cancelled `Vulnerability Diff`
 (exit 1), and a required name that never appears (exit 1 after the grace period).
 
+## Tracking diff guard
+
+`tracking-diff-guard.yml` (#2198) is required by ruleset "Code owners". That ruleset lets
+a PR that touches only `elements/` merge with no review, so the guard limits what such a
+PR may change there. It runs on every PR except the code owner's (`kitten-lily`) and
+Renovate's (a bypass actor anyway), and a skipped run counts as passing. It fails unless:
+
+- every changed file is an existing `elements/**.bst`, modified (no add, delete or rename);
+- the parsed YAML differs only in `ref:` values, `url:` values that keep their origin, and
+  the `version`/`pkgrel` variables (comments don't count: they aren't in the parse);
+- every new git ref, and every new commit SHA in a forge tarball URL, is reachable from
+  one of the upstream's own branches or tags.
+
+**A URL keeps its origin** when its scheme and host are unchanged and:
+- on a forge (GitHub, GitLab, Codeberg, sourcehut), its owner/repo is unchanged;
+- on PyPI, the project name in the filename is unchanged, because the directories are a
+  content hash;
+- anywhere else, every directory that isn't a version (`glib/`, `crates/serde/`) and the
+  filename up to its first digit are unchanged.
+
+**Why reachability needs a fetch, not `git fetch <sha>`.** GitHub serves a commit from any
+fork through the parent repo's URL. On 2026-12-21, `git fetch
+https://github.com/noctalia-dev/noctalia.git 5e2cedc3…` fetched a commit that exists only
+in `kitten-lily/noctalia`. So the guard first compares the SHA with the tips from `git
+ls-remote <url> 'refs/heads/*' 'refs/tags/*'`. Failing that, it fetches only those refs
+(never `refs/pull/*`, which carries fork commits) with `--filter=tree:0` and asks whether
+the commit arrived. That probe runs with `GIT_NO_LAZY_FETCH=1`, because a partial clone
+otherwise fetches a missing object on demand, which is exactly the fork-commit fetch.
+
+**The PR never supplies the guard's code.** The job checks out the base commit, fetches
+`refs/pull/<n>/head` only as data to diff, and runs `main`'s script and lockfile. The
+workflow file itself comes from the PR, which is safe only while no actor that can edit
+workflows is subject to the check: the tracking bot's token has no `workflows`
+permission.
+
+**A legitimate PR it fails** (a human commit pushed onto a bot branch, a new source, a
+URL moving host) merges through the owner's ruleset bypass. Run it locally with `mise run
+tracking-diff-guard --base origin/main --head <branch>`. Its unit tests (`mise run
+tracking-diff-guard --test`) run in Static gates. Before it was turned on, a replay over the
+bot commits of the last 150 tracking PRs passed all of them. The slowest took 8 s, which was
+a full commit fetch for a describe-style ref.
+
 ## Cold-build benchmark: `bench-cold-build.yml` (#1126)
 
 Times a **cold** build on one runner: an empty local cache and no artifact remote at all,
