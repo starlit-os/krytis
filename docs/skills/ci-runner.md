@@ -743,8 +743,25 @@ copy of `build-iso.yml` on whichever branch is picked, and a push can add a work
 that reads secrets, so the R2 token is only as safe as the least-trusted branch push.
 Only an environment secret behind a `main`-only deployment branch policy is gated, which
 is how `PROTON_PASS_PAT` is held (`publish.yml`, `environment: publish`). As of
-2026-12-18, `R2_*`, `TRACKING_APP_PRIVATE_KEY` and both `BUILDBARN_*` tokens are still
-repository secrets (`gh secret list`), and `publish` is the only environment.
+2026-12-21, `R2_*` and both `BUILDBARN_*` tokens are still repository secrets
+(`gh secret list`). `TRACKING_APP_PRIVATE_KEY` moved to environment `tracking`, which
+allows only `main`, the same policy as `publish`.
+
+**`deployment: false` keeps the branch policy.** `environment: {name: tracking,
+deployment: false}` exposes the environment's secrets without writing a deployment record,
+which matters for `track-bst-sources.yml`: 23 jobs running hourly would otherwise add
+about 550 records a day. GitHub's docs say required reviewers and wait timers still apply
+but don't say the same of branch policies, so it was tested on 2026-12-21. A throwaway
+branch ran one job with `deployment: false` and one without, both reading a dummy
+environment secret. Both were refused before their first step: `Branch
+"test/tracking-env-canary" is not allowed to deploy to tracking due to environment
+protection rules.` The option doesn't work with custom deployment protection rules
+(GitHub Apps), which fail the job.
+
+**A job can still read a repository secret of the same name.** An environment secret
+overrides a repository one, and a job that has no environment, or whose environment
+lacks the name, gets the repository copy. Moving a secret is therefore done only once
+the repository copy is deleted, after the first green run from `main`.
 projectbluefin/dakota-iso made this move for its R2 credentials (`2bf350d2`) and hit
 three traps:
 
