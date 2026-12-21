@@ -80,7 +80,7 @@ fi
 if [ -z "$ROLE" ]; then
     echo "==> FAILED: ${remote_count} toolchain artifact(s) are not in the local cache, and no remote was checked:"
     printf '%s' "$REMOTE_INPUT" | cut -f1 | sed 's/^/    /'
-    echo "    Re-run with --pull to check bow, or run cache-warm first (gh workflow run cache-warm.yml --ref <this branch>)."
+    echo "    Re-run with --pull to check bow, or run cache-warm first (gh workflow run cache-warm.yml --ref <this branch>, then approve it)."
     exit 1
 fi
 
@@ -153,7 +153,7 @@ else
     echo "==> FAILED: $(printf '%s\n' "$bad" | grep -c .) toolchain artifact(s) cannot be pulled from bow, so a build would compile them:"
 fi
 printf '%s\n' "$bad" | awk -F'\t' 'NF {print "    " $2 "  (" $3 ")"}'
-echo "    Run cache-warm first (gh workflow run cache-warm.yml --ref <this branch>, or mise run warm-cache --push)."
+echo "    Run cache-warm first (gh workflow run cache-warm.yml --ref <this branch> and approve it, or mise run warm-cache --push)."
 echo "    If bow evicted the strong-key index entry, run mise run toolchain-cache-check --push --repair from a machine whose local cache holds the artifact."
 echo "    See docs/skills/mise.md § Standard build workflow (stop and ask before rebuilding the toolchain)."
 exit 1

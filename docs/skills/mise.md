@@ -141,7 +141,10 @@ Likely causes, in order, and what to check:
    This one is a real cache miss; the user still decides whether to spend the hours now.
    The daily cache-warm builds `main` only, so a junction-bump branch never gets its
    toolchain warmed by waiting. Once the user approves, dispatch it on the branch:
-   `gh workflow run cache-warm.yml --ref <branch>`. A bare `gh workflow run cache-warm.yml`
+   `gh workflow run cache-warm.yml --ref <branch>`, then approve the run in the Actions
+   UI: a branch run gets the push token only through environment `cache-push-branch`,
+   which waits for the owner (docs/skills/ci-runner.md § Repository-scoped means readable
+   from any branch). A bare `gh workflow run cache-warm.yml`
    warms `main` again and leaves the branch's toolchain missing. On 2026-10-31 the
    26.08.2 → 26.08.4 bump (#1211/#1222) found 65 of 67 toolchain artifacts unpullable.
    The user may prefer to build it locally instead: for the 26.08.5 bump (#1819,
