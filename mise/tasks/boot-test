@@ -681,15 +681,24 @@ SYS_STATE=$(timeout "${SETTLE_WAIT}" ssh -p "${SSH_PORT}" -o StrictHostKeyChecki
 if [ "${SETTLE_RC}" -eq 124 ]; then
     BOOT_TEST_FAILED=1
     echo "    FAIL: boot did not settle within ${SETTLE_WAIT}s (is-system-running --wait timed out)" >&2
-    # Each call gets its own bound: a stalled guest can stall these too.
-    timeout 60 ssh -p "${SSH_PORT}" -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null \
-        -o BatchMode=yes -o IdentitiesOnly=yes -i "${WORKDIR}/id_boottest" root@localhost '
+    # Each call gets its own bound: a stalled guest can stall these too. Capture
+    # the exit status rather than `|| echo` on the pipeline: the remote script's
+    # status is its last command's, so a harmless non-zero there (pgrep finding
+    # no plymouth process) would read as an SSH failure.
+    DIAG_RC=0
+    DIAG=$(timeout 60 ssh -p "${SSH_PORT}" -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null \
+        -o LogLevel=ERROR -o BatchMode=yes -o IdentitiesOnly=yes -i "${WORKDIR}/id_boottest" root@localhost '
         echo "--- pending jobs ---";      systemctl list-jobs --no-pager
         echo "--- failed units ---";      systemctl --failed --no-pager --no-legend
         echo "--- plymouth journal ---";  journalctl -b --no-pager -o short-monotonic \
             -u plymouth-quit.service -u plymouth-quit-wait.service -u plymouth-start.service | tail -60
-        echo "--- plymouth processes ---"; pgrep -a plymouth' 2>&1 | sed 's/^/      /' >&2 \
-        || echo "      (diagnostics over SSH did not answer within 60s)" >&2
+        echo "--- plymouth processes ---"; pgrep -a plymouth || echo "(none)"' 2>&1) || DIAG_RC=$?
+    [ -n "${DIAG}" ] && printf '%s\n' "${DIAG}" | sed 's/^/      /' >&2
+    if [ "${DIAG_RC}" -eq 124 ]; then
+        echo "      (diagnostics over SSH did not finish within 60s)" >&2
+    elif [ "${DIAG_RC}" -ne 0 ]; then
+        echo "      (diagnostics over SSH exited ${DIAG_RC})" >&2
+    fi
     SYS_STATE=$(timeout 30 ssh -p "${SSH_PORT}" -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null \
         -o BatchMode=yes -o IdentitiesOnly=yes -i "${WORKDIR}/id_boottest" root@localhost \
         systemctl is-system-running 2>/dev/null || true)
