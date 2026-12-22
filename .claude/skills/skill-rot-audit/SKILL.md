@@ -40,6 +40,68 @@ The common root is not carelessness. It is that **every one of these was true wh
 written**, and the change that falsified it lived in a different directory. Rot is the
 default state of prose about code, not an anomaly.
 
+## How rot gets in (#860, #1056)
+
+Moved here from `AGENTS.md` (#2047). Its two every-edit rules, dated status claims
+and open issue bodies, are still stated there.
+
+The first deliberate pass touched 48 files. Almost none of the damage was a dead path — a
+link checker finds those. It was **claims that still name a real artifact while saying
+something false about it**, and four mechanisms produced most of them:
+
+- **The fixing commit writes a new section and never re-reads the old one.** #642 rewrote
+  an element header to say "THE EXIT CONDITION IS v262, NOT v261 — this comment used to
+  say…" while `bootc-vm.md` kept the superseded v261. #403 wrote `# NOT
+  state/deploy/<hash>/var` into `bootc-vm.md`, and five weeks later #764 added a recipe to
+  the *same file*, 100 lines away, built on the stale diagram it replaced. When a fix's
+  payload is "the previously documented thing was wrong", the grep for the old value has to
+  cover `docs/`, and the *old* section has to be edited — not a corrected one appended
+  beside it.
+- **Conditional framing outlives its decision.** Whole paragraphs written as "if #84 is
+  re-attempted", "when `containers/image#2235` lands", "not yet wired up". The work ships,
+  the issue closes, and each conditional silently becomes a false statement. Any `#<n>` in
+  a doc whose GitHub state is now CLOSED is the single strongest rot signal in this repo.
+- **The claim written from memory instead of from the file.** `bootc-vm.md` documented
+  `-serial stdio` for `mise run boot-vm`, which has never appeared in that task — it is the
+  textbook QEMU flag, not the one the task uses. `gaming-variant.md` asserted `project.conf`
+  `options:` "only has `arch`" when `x86_64_v3` had been there since the second commit.
+  These are the most dangerous class: they read as verified, sitting in a list of genuinely
+  verified facts. A bullet asserting an inventory ("only", "all N", "nothing else") must
+  cite the command that produced it.
+- **A rename in one file rots citations in files its diff never touches.** #647 renamed one
+  `pam.md` heading and orphaned three citers — `docs/SKILL.md`, `mise/tasks/oo7-prompter-test`,
+  `docs/design/secrets-service.md` — for four weeks, with no signal anywhere. `docs-links`
+  now resolves `<path>.md § <anchor>` citations for exactly this reason.
+
+Two consequences worth carrying: a bare backticked path that belongs to an upstream tree
+(`include/install-extra.yml`, `scripts/build-live-squashfs.sh`) is indistinguishable from a
+first-party one, so **name the owning repo in the sentence**; and rot can be
+*re-executable*, not merely misleading — `secure-boot-uki.md` told a reader to build `.auth`
+files with `cert-to-efi-sig-list` in two places, which is precisely the tool #438 found
+silently emitting empty signature lists. When a fix commit contradicts a design doc,
+updating the doc belongs in that commit.
+
+The #1056 triage (2026-10-02) found two more ways rot gets in, both outside what
+`docs-links` can see:
+
+- **Undated claims about someone else's project.** `signing.md` said "no upstream fix is in
+  flight" while podman-container-tools/container-libs#625 had been open for eight months;
+  `desktop.md` said "no activity since 2026-07-25" about a PR that had new comments in
+  September. Any sentence stating the status of an issue or PR in another repository
+  (open, unmerged, unreleased, no activity, nothing in flight) **links it and says "as of
+  YYYY-MM-DD"**. An undated status reads as current forever; a dated one shows its age.
+- **Open issue bodies are documentation too, and fixing PRs never touch them.** #512 still
+  called #250 open seven weeks after it closed, and #418 still listed as an option the very
+  `publish.yml` change whose comment says "That is the gap #418 closes". When a PR changes a
+  fact, grep the **open** krytis issues for it as well as `docs/`
+  (`gh issue list --state open --search '<term> in:body'`), and edit the bodies that state the
+  old version in the same work session. An inventory table is worse off in an issue than
+  in a doc: #483's carried-patch table was missing six of nine carries (five patched
+  elements and a fork pin), because each was added by a PR whose diff could not show the
+  table. It now lives in `docs/design/carried-patches.md`, where
+  `mise run patch-inventory-check` fails CI when it disagrees with the elements (#1070).
+  Any inventory a PR can make stale belongs in the repo, next to a check that can read it.
+
 ## Workflow
 
 ### 1. Run the mechanical half first
@@ -93,7 +155,7 @@ and the **open krytis issue bodies**, fetches live state, and reports two things
    yet, waiting, tracked in, until #N lands…*) in its own sentence;
 2. another project's issue/PR whose prose makes a status claim (*open, unmerged,
    unreleased, no activity, in flight…*), with its live state, flagged **UNDATED** (no
-   `YYYY-MM-DD` — AGENTS.md's "Undated claims about someone else's project"), **STALE**
+   `YYYY-MM-DD` — § How rot gets in, "Undated claims about someone else's project"), **STALE**
    (it changed after the date the prose gives) or **CLOSED** (described open, isn't).
 
 Every line is a **lead for step 4's classification, not a verdict**: a doc quoting a
@@ -235,7 +297,7 @@ unverified list.
 
 Routing, same convention as `upstream-lessons` and `vuln-scan-triage`: a finding about one
 subsystem goes in that subsystem's `docs/skills/` file; a cross-cutting process finding —
-*how* the rot got in, not what it was — goes in `AGENTS.md` § Skill files rot too. The
+*how* the rot got in, not what it was — goes in § How rot gets in above. The
 diagnosis is the part that compounds; a sweep that fixes 60 claims and records nothing
 about why they rotted buys one clean pass and no immunity.
 

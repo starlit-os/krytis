@@ -43,7 +43,7 @@ The skill file update is part of the implementation — not a post-task step. Up
 - The skill entry lands in the paired PR (the two PRs are opened/updated in the same work session), and
 - The code commit message references the skill entry, or the skill commit references the code commit SHA — so the pairing is traceable.
 
-This substitution counts as same-commit compliance for §3 below; it does **not** relax the rule for changes that are wholly within one repo.
+This substitution counts as same-commit compliance for item 3 of the skills check (`.claude/commands/skills-check.md`); it does **not** relax the rule for changes that are wholly within one repo.
 
 **Before opening a PR — confirm:**
 
@@ -53,41 +53,7 @@ This substitution counts as same-commit compliance for §3 below; it does **not*
 
 ### Self-diagnosis
 
-The user may request a compliance check at any time by asking for a **skills check** (or running `/skills-check` in Claude Code). When asked, run the following diagnosis and report pass/fail per item with specific evidence. Offer to fix failures in place.
-
-**1. Worktree & branch naming**
-- Get the current branch: `git branch --show-current`.
-- If the branch addresses a GitHub issue, run `gh issue view <number>` and read the `parent:` field.
-- Verify the worktree path (`git worktree list`) matches the AGENTS.md convention for top-level issue, issue-with-parent, or no-issue.
-
-**2. Skill file updates**
-- List areas touched: `git diff main...HEAD -- '*.bst' mise/ .github/ docs/`.
-- List skill file changes: `git diff main...HEAD -- docs/skills/`.
-- For each touched area, confirm the corresponding `docs/skills/` file was updated. Flag any gap, and note whether a skill file exists for that area.
-
-**3. Skill file commit timing**
-- List commits: `git log main...HEAD --oneline`.
-- Confirm skill file updates appear in the same commit as the change that produced the learning — not in a later commit.
-- **Cross-repo work** (e.g. a `kitten-lily/*` component-fork change paired with a skill entry here): apply the *Cross-repo exception* in the Skill-improvement mandate. Pass when the skill entry is in the paired PR **and** the two commits cross-reference each other; do not flag the unavoidable two-repo split as a failure.
-
-**4. Memory vs skill file**
-- Recall any lessons written to the memory system this session.
-- For each, confirm a corresponding `docs/skills/` entry exists. Memory is supplementary; the skill file is the authoritative record.
-
-**Verdict:** summarise Pass / Fail / N/A per item. If any failures, offer to fix them before the PR is opened (or add a commit to the branch if the PR is already open).
-
-**5. Root-cause introspection (required for every failure)**
-
-For each failure found above, answer:
-- *What specifically was skipped or missed?*
-- *Why wasn't the discipline applied at the time?* Choose the most accurate:
-  - **Oversight** — knew the rule, had the information, didn't act on it
-  - **Misjudgement** — incorrectly decided this pattern wasn't worth writing back
-  - **Rule gap** — the rule as written didn't clearly cover this case
-  - **Sequencing error** — planned to do it later; later never came
-- *What would have triggered correct behaviour?* (e.g. "checking before committing", "recognising this pattern type earlier")
-
-This step is not optional. A failure reported without a root cause is itself a compliance failure.
+When the user asks for a **skills check** (or runs `/skills-check` in Claude Code), follow `.claude/commands/skills-check.md`. It checks worktree naming, skill-file updates and their commit timing, and memory against skill files, and asks for a root cause for every failure.
 
 ### What counts as a learning worth writing back
 
@@ -105,83 +71,21 @@ Don't write it:
 ### Skill files rot too — prune, don't just append
 
 The loop above describes writing lessons *in*. It does not stop growth from becoming its
-own problem. Sibling fork `dakota` hit this directly: its CI documentation grew to 5385
-lines across three files (`docs/skills/ci.md`, `ci-reference.md`, `ci-tooling.md`) before
-it became unmaintainable — stale in places, contradicted by the workflow YAML it was
-describing in others — and its own agents did an emergency prune down to ~450 lines total,
-restructured around "executable config is the source of truth; prose that disagrees with
-it is stale" (mined into krytis by PR #675, 2026-08-31).
-
-Krytis is heading the same direction: `docs/skills/bst.md` is already 3300+ lines,
-`desktop.md` 2000+. Growth alone isn't the problem — an accurate 3000-line reference beats
-a vague 300-line one — but an agent adding an entry should periodically check whether the
-section it's touching, or a neighboring one, has drifted from what the code/workflow
-actually does today, and fix or cut it in the same pass rather than only ever appending.
-A skill file that only grows is heading toward the same rewrite dakota needed.
+own problem. An agent adding an entry should periodically check whether the section it's
+touching, or a neighboring one, has drifted from what the code/workflow actually does
+today, and fix or cut it in the same pass rather than only ever appending. A skill file
+that only grows is heading toward the same rewrite dakota needed (`docs/skills/dakota.md`).
 
 **Run the sweep with the `skill-rot-audit` skill** (`.claude/skills/skill-rot-audit/`),
 which carries the procedure: what to sample, the **wrong / unreachable / stale-status**
 classification, and the "mechanism gone but the lesson moved → re-scope, don't delete"
-case. `mise run docs-links` is its mechanical half.
+case. `mise run docs-links` is its mechanical half. Before a docs change that corrects a
+previously documented fact, read `.claude/skills/skill-rot-audit/SKILL.md` § How rot gets in.
 
-### What the first sweep learned about *how* rot gets in (#860)
+Two of its rules apply to every docs or issue edit:
 
-The first deliberate pass touched 48 files. Almost none of the damage was a dead path — a
-link checker finds those. It was **claims that still name a real artifact while saying
-something false about it**, and four mechanisms produced most of them:
-
-- **The fixing commit writes a new section and never re-reads the old one.** #642 rewrote
-  an element header to say "THE EXIT CONDITION IS v262, NOT v261 — this comment used to
-  say…" while `bootc-vm.md` kept the superseded v261. #403 wrote `# NOT
-  state/deploy/<hash>/var` into `bootc-vm.md`, and five weeks later #764 added a recipe to
-  the *same file*, 100 lines away, built on the stale diagram it replaced. When a fix's
-  payload is "the previously documented thing was wrong", the grep for the old value has to
-  cover `docs/`, and the *old* section has to be edited — not a corrected one appended
-  beside it.
-- **Conditional framing outlives its decision.** Whole paragraphs written as "if #84 is
-  re-attempted", "when `containers/image#2235` lands", "not yet wired up". The work ships,
-  the issue closes, and each conditional silently becomes a false statement. Any `#<n>` in
-  a doc whose GitHub state is now CLOSED is the single strongest rot signal in this repo.
-- **The claim written from memory instead of from the file.** `bootc-vm.md` documented
-  `-serial stdio` for `mise run boot-vm`, which has never appeared in that task — it is the
-  textbook QEMU flag, not the one the task uses. `gaming-variant.md` asserted `project.conf`
-  `options:` "only has `arch`" when `x86_64_v3` had been there since the second commit.
-  These are the most dangerous class: they read as verified, sitting in a list of genuinely
-  verified facts. A bullet asserting an inventory ("only", "all N", "nothing else") must
-  cite the command that produced it.
-- **A rename in one file rots citations in files its diff never touches.** #647 renamed one
-  `pam.md` heading and orphaned three citers — `docs/SKILL.md`, `mise/tasks/oo7-prompter-test`,
-  `docs/design/secrets-service.md` — for four weeks, with no signal anywhere. `docs-links`
-  now resolves `<path>.md § <anchor>` citations for exactly this reason.
-
-Two consequences worth carrying: a bare backticked path that belongs to an upstream tree
-(`include/install-extra.yml`, `scripts/build-live-squashfs.sh`) is indistinguishable from a
-first-party one, so **name the owning repo in the sentence**; and rot can be
-*re-executable*, not merely misleading — `secure-boot-uki.md` told a reader to build `.auth`
-files with `cert-to-efi-sig-list` in two places, which is precisely the tool #438 found
-silently emitting empty signature lists. When a fix commit contradicts a design doc,
-updating the doc belongs in that commit.
-
-The #1056 triage (2026-10-02) found two more ways rot gets in, both outside what
-`docs-links` can see:
-
-- **Undated claims about someone else's project.** `signing.md` said "no upstream fix is in
-  flight" while podman-container-tools/container-libs#625 had been open for eight months;
-  `desktop.md` said "no activity since 2026-07-25" about a PR that had new comments in
-  September. Any sentence stating the status of an issue or PR in another repository
-  (open, unmerged, unreleased, no activity, nothing in flight) **links it and says "as of
-  YYYY-MM-DD"**. An undated status reads as current forever; a dated one shows its age.
-- **Open issue bodies are documentation too, and fixing PRs never touch them.** #512 still
-  called #250 open seven weeks after it closed, and #418 still listed as an option the very
-  `publish.yml` change whose comment says "That is the gap #418 closes". When a PR changes a
-  fact, grep the **open** krytis issues for it as well as `docs/`
-  (`gh issue list --state open --search '<term> in:body'`), and edit the bodies that state the
-  old version in the same work session. An inventory table is worse off in an issue than
-  in a doc: #483's carried-patch table was missing six of nine carries (five patched
-  elements and a fork pin), because each was added by a PR whose diff could not show the
-  table. It now lives in `docs/design/carried-patches.md`, where
-  `mise run patch-inventory-check` fails CI when it disagrees with the elements (#1070).
-  Any inventory a PR can make stale belongs in the repo, next to a check that can read it.
+- Any sentence stating the status of an issue or PR in another repository (open, unmerged, unreleased, no activity, nothing in flight) **links it and says "as of YYYY-MM-DD"**. An undated status reads as current forever; a dated one shows its age.
+- When a PR changes a fact, grep the **open** krytis issues for it as well as `docs/` (`gh issue list --state open --search '<term> in:body'`), and edit the bodies that state the old version in the same work session.
 
 ---
 
@@ -197,26 +101,17 @@ Non-compliance = automatic rejection.
 
 **Operator accountability:** The human deploying the agent is responsible for all decisions.
 
-**Verification:** Every PR that changes the image must confirm `mise lint` passed and the image booted. Use `mise boot-test` for automated pass/fail. No WIP PRs. `mise run build` already ends with `mise run lint` plus the image gates `umbriel-config-validate`, `cracklib-dict-check`, `portal-routing-check`, `dbus-activation-check`, `sigpolicy-check`, `swap-audit` and `devel-exceptions-check` (`generate-image-version` → `load-image` → `lint` → `umbriel-config-validate` → `cracklib-dict-check` → `portal-routing-check` → `dbus-activation-check` → `sigpolicy-check` → `swap-audit` → `devel-exceptions-check`) — running `mise run build` satisfies this gate on its own; a separate `mise run lint` afterward is redundant (it re-lints the same image) and running it *before* `mise run build` completes only lints stale content. See `docs/skills/mise.md`'s "Standard build workflow" section. On the laptop, prefer `mise run remote-build`. It runs that same `build --pull` chain on melog over Rex, satisfies this gate the same way, and ships the gated image back for a local `boot-test` (`docs/skills/mise.md` § Building on melog: `mise run remote-build`).
+**Verification:** Every PR that changes the image must confirm `mise lint` passed and the image booted. Use `mise boot-test` for automated pass/fail. No WIP PRs. `mise run build` already ends with `mise run lint` plus the image gates, so running it satisfies this gate on its own (the chain: `docs/skills/mise.md` § Standard build workflow). On the laptop, prefer `mise run remote-build` (`docs/skills/mise.md` § Building on melog: `mise run remote-build`).
 
-**A PR that changes nothing on the image doesn't need `mise run build` or `boot-test`.** Don't run them for it. A PR changes nothing on the image when both hold:
-- `mise run build-changed --dry-run` lists every changed path as `not a BuildStream input`, or the only BuildStream inputs it touches are comment edits whose elements keep their cache key (`mise run bst show --deps none --format '%{name} %{key}' <elements>` prints the same keys on the branch and on `origin/main`).
-- No `Containerfile*` changed.
-
-Verify what the diff does change instead: run `mise run docs-links` for docs, run a changed task, or cite the CI job that covers it. Say in the PR body why the image gates don't apply. The exemption doesn't cover a change to the build or boot pipeline itself (`load-image`, `lint`, the image gates, `generate-disk`, `boot-test`); that change is verified by running the changed task. See `docs/skills/workflow.md` § Skip `mise lint`/`boot-test` When the Diff Can't Touch the Image.
+**A PR that changes nothing on the image doesn't need `mise run build` or `boot-test`.** Don't run them for it. Verify what the diff does change instead, and say in the PR body why the image gates don't apply. How to decide, and the exception for changes to the build or boot pipeline itself: `docs/skills/workflow.md` § Skip `mise lint`/`boot-test` When the Diff Can't Touch the Image. Read it before skipping.
 
 **Sudo and commit signing are not blockers:** a failed `sudo -n true` ("interactive authentication is required") does not mean you can't run `generate-disk`, `boot-test` or other root steps. Run the command in a **pty** and the human enters the FIDO2 PIN and touches the key at the prompt. Commits need less: `env -u SSH_AUTH_SOCK git commit` asks only for a key touch, with no PIN, so run it directly. It needs no pty or visible tab. The human has about 29 s to touch the key (`docs/skills/workflow.md` § `agent refused operation` is a missed touch window, not a broken setup). Never hand these steps to the human, and never fall back to a stale `--reuse-disk` image for that reason. See `docs/skills/mise.md` § Agents can run the sudo steps: use a pty. An agent running inside an Axel thread can't use its own shell for this; `AXEL.md` § Root steps run in a Rex pane, not in the agent's shell has the method.
 
 **Mise task integrity:** All maintenance tasks must be `mise` tasks. No loose shell commands. If a task isn't covered by an existing task, add one alongside your change. Every agent action must be replicable by a human via `mise <task>`. Do not rename existing tasks without explicit human approval.
 
-**Update path gate:** Before opening a PR that adds a new element, confirm one of:
-- (a) The source is `git_repo` with a `track:` glob **and** the element is listed in the `track` matrix in `.github/workflows/track-bst-sources.yml`.
-- (b) The element has a row in `TARGETS` in `mise/tasks/tarball-update` **and** is in the `track-tarball` matrix in `track-bst-sources.yml`; or, for an element no provider fits, a bespoke `<name>-update` mise task exists **and** a corresponding CI job in `track-bst-sources.yml` follows the `track-mise` pattern.
-- (c) The source is `kind: anitya` (buildstream-plugins-community 2.4.0+, already pinned) **and** the element is listed in the `track` matrix, the same as (a). `bst source track` resolves an anitya source from release-monitoring.org, so no task is needed. Prerequisite: `anitya` must be added to the `plugins/buildstream-plugins-community.bst` sources list in `project.conf`; it isn't there as of 2026-10-14. The source has limits (no `base-dir`, tar only, no version-series hold); see `docs/skills/bst.md` § `kind: anitya` tracks release tarballs.
+**Update path gate:** Before opening a PR that adds a new element, confirm it has an update path: (a) a tracked `git_repo`, (b) a `tarball-update` row or a bespoke `<name>-update` task, each with its CI job, or (c) `kind: anitya` in the `track` matrix. The options in full: `docs/skills/bst.md` § Update path gate options. `mise run update-path-check` (run by `checks.yml`) enforces the gate across the whole tree (#1621).
 
 A new top-level element also needs its row in `docs/design/image-inventory.md`: run `mise run image-inventory --write`, then fill in the empty description cell. CI's Static gates (`image-inventory --check`) fail until that's done. #1650 went red on exactly this, because the gate list above didn't mention it.
-
-`bst source track` is a no-op on `kind: tar` and `kind: remote` sources — elements using these source kinds silently fall out of the automated update loop unless option (b) is in place, or the source is converted to (c). The same blind spot applies to a `kind: git_repo` source used with a manual `directory:` to check out what is really a git submodule (`.gitmodules` entry) — use `kind: git_module` for those instead, or `bst source track` will silently stop updating that submodule while the parent element's own ref keeps tracking fine. See `docs/skills/bst.md` § Element update path. `mise run update-path-check` (run by `checks.yml`) enforces the gate across the whole tree, not just on new elements: an element with a network source and none of (a)–(c) fails CI unless the task's `DERIVED` (follows a junction) or `PINNED` (a written decision) table lists it (#1621).
 
 **Agents MUST NOT push directly to `main`.** All changes via PR from a feature branch.
 
@@ -285,10 +180,7 @@ Example: `Fix composefs boot failure` → `fix-composefs-boot-failure`
 
 Worktrees are not automatically deleted — prune manually after merge or abandonment.
 
-**Merge strategy is merge-commit-only**, enforced at the GitHub repo-settings level (`allow_merge_commit: true`, `allow_squash_merge: false`, `allow_rebase_merge: false`) and in ruleset "Main" (`allowed_merge_methods: ["merge"]`, no `required_linear_history`). Switched from squash-only in #697 so that a human can merge a bot-authored PR under signed-commit enforcement — GitHub restricts the squash path to the PR's own author once `required_signatures` is on. This matters for cleanup:
-- Ancestry is real: `git branch -d <branch>`, `git branch --merged main` and `git log --merged` all tell the truth for anything merged since 2026-09-02, because the topic branch's tip is a parent of `main`'s merge commit.
-- **Branches merged *before* 2026-09-02 were squashed and still have no ancestry link** — those refuse `-d` forever. `mise run prune-worktrees` keeps using `-D` for that reason; it gates on the PR state and a tip-vs-PR-head match instead of on git's ancestry check, so nothing is lost by the force.
-- **Stacked PRs** (a PR based on another open PR's branch) **must be linked as a native GitHub stack** with `gh stack link <parent-pr> <child-pr>`. Merging the top PR lands the whole stack at once, with every layer's commit SHAs and signatures intact, even after `main` has moved. GitHub has made either one merge commit for the stack (stacks 1026 and 1200) or one per layer, chained in order (#2170 → #2171), so check that every layer's PR shows *Merged*, not the commit count. If GitHub ever shows "Rebase stack", **never click it**: GitHub's server-side rebase commits are unsigned, and ruleset "Main" would then refuse the stack. Rebase locally with `gh stack rebase` instead. See `docs/skills/workflow.md` § Stacked PRs.
+**Merge strategy is merge-commit-only** (#697), so ancestry checks work for anything merged since 2026-09-02 (`docs/skills/workflow.md` § Merge Strategy Is Merge-Commit-Only). **Stacked PRs** must be linked as a native GitHub stack with `gh stack link`, and never rebased with GitHub's "Rebase stack" button, whose commits are unsigned (`docs/skills/workflow.md` § Stacked PRs).
 
 ---
 

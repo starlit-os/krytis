@@ -197,7 +197,7 @@ incomparable. Compare one element against itself, or read the resolved command w
 | Kind | Use case |
 |------|---------|
 | `git_repo` | Most elements |
-| `git_module` | A dependency vendors its own deps as git submodules (`.gitmodules`). Use this for each submodule path — `git_repo` + a manual `directory:` checks the submodule out but does **not** register it with `bst source track`, so `bst source track` silently stops updating that submodule while the parent ref keeps tracking (the update-path-gate blind spot AGENTS.md calls out for `tar`/`remote` also applies here). See zirconium-hawaii's gamescope element for the fix. |
+| `git_module` | A dependency vendors its own deps as git submodules (`.gitmodules`). Use this for each submodule path — `git_repo` + a manual `directory:` checks the submodule out but does **not** register it with `bst source track`, so `bst source track` silently stops updating that submodule while the parent ref keeps tracking (the update-path-gate blind spot § Update path gate options calls out for `tar`/`remote` also applies here). See zirconium-hawaii's gamescope element for the fix. |
 | `tar` | Release tarballs. Use `base-dir: ""` if tarball has no wrapping dir. |
 | `remote` | Single file download (not extracted). Use `directory:` to place it. |
 | `local` | Files from the repo's `files/` directory |
@@ -1755,6 +1755,17 @@ Every element must have a defined update path. **`bst source track` is a no-op o
 | `kind: tar` / `kind: remote` / `kind: zip` (archive-pinned) | Add a row to `TARGETS` in `mise/tasks/tarball-update` and the name to the `track-tarball` matrix. `bst source track` is a no-op on `zip` too. For a monorepo with per-family release tags and `.zip` assets, use the `github-release-family` provider (`desktop/noto-sans-symbols2.bst`, #1950). Write a bespoke `<name>-update` task only when the element genuinely does not fit a provider — `ghostty-update` (33 Zig deps), `falcond-update`, and `tailscale-update` (two arch-conditional tarballs plus signature verification, § Verify the vendor's own signature in a bespoke update task) are the standing examples |
 | `kind: anitya` (release tarball listed on release-monitoring.org) | Add a matrix entry to the `track` job, the same as `git_repo`. `bst source track` resolves it. `anitya` must be registered in `project.conf` first; see § `kind: anitya` tracks release tarballs |
 
+### Update path gate options
+
+Moved here from `AGENTS.md` § Mandatory Gates (#2047), which keeps a one-line summary.
+
+Before opening a PR that adds a new element, confirm one of:
+- (a) The source is `git_repo` with a `track:` glob **and** the element is listed in the `track` matrix in `.github/workflows/track-bst-sources.yml`.
+- (b) The element has a row in `TARGETS` in `mise/tasks/tarball-update` **and** is in the `track-tarball` matrix in `track-bst-sources.yml`; or, for an element no provider fits, a bespoke `<name>-update` mise task exists **and** a corresponding CI job in `track-bst-sources.yml` follows the `track-mise` pattern.
+- (c) The source is `kind: anitya` (buildstream-plugins-community 2.4.0+, already pinned) **and** the element is listed in the `track` matrix, the same as (a). `bst source track` resolves an anitya source from release-monitoring.org, so no task is needed. Prerequisite: `anitya` must be added to the `plugins/buildstream-plugins-community.bst` sources list in `project.conf`; it isn't there as of 2026-10-14. The source has limits (no `base-dir`, tar only, no version-series hold); see `docs/skills/bst.md` § `kind: anitya` tracks release tarballs.
+
+
+
 ### Verify the vendor's own signature in a bespoke update task
 
 A `ref:` sha256 proves the artifact didn't change after we pinned it. It says nothing about
@@ -2215,7 +2226,7 @@ of the deleted Equibop element and a `mise run` of its deleted task were both re
 bare `desktop/equibop.bst` was not.
 
 Then grep the open issues too (`gh issue list --state open --search '<name> in:body'`).
-AGENTS.md § What the first sweep learned about *how* rot gets in explains why.
+`.claude/skills/skill-rot-audit/SKILL.md` § How rot gets in explains why.
 
 ### `releases/latest` is not "the latest source release"
 

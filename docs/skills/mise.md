@@ -546,7 +546,8 @@ mise run boot-test --image localhost/krytis:gh<issue>    # boot-test locally, wi
 
 `--tag` tags the loaded image by ID while the laptop's lock is still held, so another build
 can't replace `latest` first. Don't wrap `remote-build` in `heavy-lock`: it refuses to build
-under it, because two machines doing that to each other would deadlock (`AXEL.md`).
+under it, because two machines doing that to each other would deadlock
+(`docs/skills/heavy-lock.md` § `remote-build` and the lock).
 The build is shipped by a tag of its own, `localhost/krytis:rb-<sha12>-<laptop>-<pid>-<random>`, unique to the run, which melog sets
 while its lock is still held. So a later build on melog can't replace it before the copy
 (#1930). Here the loaded image is tagged `--image` (default `localhost/krytis:latest`) by ID,
