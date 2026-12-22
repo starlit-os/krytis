@@ -11,6 +11,7 @@ build-depends:
   # systemd-libs' devel split: dbus-1.pc's Requires.private names libsystemd,
   # and pkgconf fails dbus-1 without it (#1833).
   - dev/systemd-libs-devel.bst
+  - dev/prompter-devel.bst
 
 config:
   exclude:

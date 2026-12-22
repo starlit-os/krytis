@@ -35,7 +35,7 @@ mise portal-routing-check     # which portal backend serves each interface under
 mise dbus-activation-check    # no two D-Bus activation files on one bus claim the same Name= (#1858)
 mise sigpolicy-check          # the container signature policy hosts enforce: in force, parses, key present (#418)
 mise swap-audit               # swap is zswap + swapfile, no zram, nothing overriding config/swap.bst (#510)
-mise devel-exceptions-check   # standalone, not in build's chain: dbus-1 and libsystemd headers/.pc/.so in the image, C probes link and run (#1833)
+mise devel-exceptions-check   # build gate for D-Bus, systemd and krytis-prompter pkg-config and C probes
 mise generate-fakecap-manifest --pull # regenerate files/fakecap-manifest.tsv (only when elements change; --pull fetches artifacts the build never downloaded)
 mise chunkify                 # rechunk into composefs-ready component layers
 mise load-image-root          # copy krytis:latest into the ROOT podman store (sudo)
@@ -86,7 +86,7 @@ exhausting input failed (error: write …/containers/storage/overlay-layers/tmp/
 
 `podman image prune -f` clears the dangling layers (freed 33 GB on 2026-09-28, #869), then
 re-run `mise run build --pull --force` — every BST artifact is already cached, so only
-`load-image`/`lint`/`umbriel-config-validate`/`cracklib-dict-check`/`portal-routing-check`/`dbus-activation-check`/`sigpolicy-check`/`swap-audit`
+`load-image`/`lint`/`umbriel-config-validate`/`cracklib-dict-check`/`portal-routing-check`/`dbus-activation-check`/`sigpolicy-check`/`swap-audit`/`devel-exceptions-check`
 actually re-run.
 
 **Check the right filesystem.** On a Fedora-derived host `$HOME` is typically its own
@@ -252,7 +252,7 @@ process whose parent is `systemd --user` is an orphan.
   success. Observed while testing an element swap: `lint` passed while the image still
   contained the elements the branch had removed. Use `mise run build`
   (`generate-image-version` → `load-image` → `lint` → `umbriel-config-validate` →
-  `cracklib-dict-check` → `portal-routing-check` → `dbus-activation-check` → `sigpolicy-check` → `swap-audit`), and confirm
+  `cracklib-dict-check` → `portal-routing-check` → `dbus-activation-check` → `sigpolicy-check` → `swap-audit` → `devel-exceptions-check`), and confirm
   the change by inspecting image *contents* — `podman run --rm localhost/krytis:latest ...`,
   or `/usr/manifest.json` for element-level presence — never by the lint exit code alone.
 - **`localhost/krytis:latest` and `localhost/krytis-input:latest` are shared across

@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
-#MISE description="Check the image's devel exceptions: pkg-config finds dbus-1 and libsystemd, and C probes against them compile, link and run (#1833)"
+#MISE description="Check the image's devel exceptions: compile, link and run D-Bus, systemd and krytis-prompter probes"
 #USAGE flag "--image <tag>" default="localhost/krytis:latest" help="Image to check"
 
 # Why this exists: #1833. oci/krytis/runtime.bst excludes the devel domain for
 # every element, so headers and .pc files reach the host image only through
 # oci/krytis/filesystem.bst: gcc's closure, dev/libdbus-devel.bst and
-# dev/systemd-libs-devel.bst. pkgconf
-# comes from stacks/dev-tools.bst. A junction bump or a compose change can drop
-# any of them without failing the build, and `cargo build` of Axel
-# (libdbus-sys) is what breaks then. This probe runs in the built image:
+# dev/systemd-libs-devel.bst plus the selected files from dev/prompter-devel.bst.
+# pkgconf comes from stacks/dev-tools.bst. A junction bump or a compose change can drop
+# any of them silently and break a native build of Axel
+# (libdbus-sys) or krytis-prompter. Run these checks in the built image:
 #
 #   files   dbus.h, dbus-arch-deps.h, dbus-1.pc, sd-bus.h, libudev.h,
 #           libsystemd.pc, libudev.pc and the libdbus-1.so, libsystemd.so and
@@ -24,8 +24,8 @@
 #           and run and exit 0. Since `pkg-config --exists libsystemd`
 #           succeeds, building against it has to work as well (#2008)
 #
-# Light: one `podman run`, no VM. Standalone, not part of `mise run build`'s
-# gate chain. See docs/skills/bst.md § Shipping one element's devel split.
+# Check the prompter flags, each -l symlink and a headless C probe too.
+# Runs in one podman invocation. See docs/skills/bst.md § Shipping one element's devel split.
 
 set -uo pipefail
 
@@ -125,6 +125,38 @@ if cc "$d/sd.c" -o "$d/sd" $(pkg-config --libs --cflags libsystemd); then
     if "$d/sd"; then ok "probe: libsystemd ran"; else fail "probe: libsystemd exited non-zero"; fi
 else
     fail "probe: libsystemd cc failed"
+fi
+# Use dynamic flags as the Rust pkg-config crate does. Private requirements
+# must resolve even when their libraries do not appear in --libs.
+modules=(gtk4 gtk4-layer-shell-0 gcr-4)
+if pkg-config --exists --print-errors "${modules[@]}" &&
+   gui_flags="$(pkg-config --cflags --libs "${modules[@]}")"; then
+    read -r -a args <<<"$gui_flags"
+    for flag in "${args[@]}"; do
+        [[ "$flag" == -l* ]] || continue
+        so="$L/lib${flag#-l}.so"
+        if [[ ! -L "$so" || ! -e "$so" ]]; then
+            fail "$flag: missing or dangling $so"
+        fi
+    done
+    cat >"$d/gui.c" <<EOF
+#define GCR_API_SUBJECT_TO_CHANGE
+#include <gtk/gtk.h>
+#include <gtk4-layer-shell.h>
+#include <gcr/gcr.h>
+int main(void) {
+    return !(gtk_get_major_version() == 4 &&
+             gtk_layer_get_major_version() >= 1 &&
+             gcr_certificate_get_type() != 0);
+}
+EOF
+    if cc "$d/gui.c" -o "$d/gui" "${args[@]}" && "$d/gui"; then
+        ok "probe: GTK, layer shell and GCR linked and ran headlessly"
+    else
+        fail "probe: krytis-prompter native dependencies"
+    fi
+else
+    fail "pc: ${modules[*]}"
 fi
 rm -rf "$d"
 exit "$status"
