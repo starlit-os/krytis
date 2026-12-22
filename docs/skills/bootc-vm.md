@@ -236,8 +236,17 @@ Related trap in the same area: a unit that prompts for input must not be
 `Type=oneshot` if anything asserts boot health with
 `systemctl is-system-running --wait` (as `mise boot-test` does). A oneshot's
 start job stays pending until `ExecStart` returns, so an unanswered prompt keeps
-the manager in `starting` forever and the assertion *hangs* rather than failing.
+the manager in `starting` forever.
 `Type=exec` completes the start job as soon as the binary has been exec'd.
+
+Any start job that never finishes stalls the wait the same way. `boot-test` bounds
+its `--wait` at 300 s (`SETTLE_WAIT`) and, on timeout, prints `systemctl list-jobs`,
+the failed units and the Plymouth journal, then fails (#2142). Before that bound
+existed, a hang sat at `[4/5] Running health assertions` and held `heavy-lock` until
+someone killed it by hand. The case that prompted it was `plymouth-quit.service`
+failing: `plymouth-quit-wait.service` (`plymouth --wait`, `TimeoutSec=0`) returns
+only when plymouthd exits, so it ran on with getty, `kmsconvt@` and others queued
+behind it (`desktop.md` § Three integration points has the unit ordering).
 
 ## `Failed to send audit message: Invalid argument` is a libaudit rejection, not audit being broken
 
