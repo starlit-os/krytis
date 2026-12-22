@@ -143,9 +143,9 @@ proposal: the third retained ISO leaves the free tier.
 | Public hostname | `iso.ririi.dev` | R2 Custom Domain, proxied, Cloudflare-managed TLS |
 | Cache rule | Hostname = `iso.ririi.dev` → Eligible for cache; Edge TTL "use cache-control header if present, use default Cloudflare caching behavior if not" (API `respect_origin`) | `ririi.dev` zone → Caching → Cache Rules |
 | S3 endpoint | `https://<ACCOUNT_ID>.r2.cloudflarestorage.com` | derived from `R2_ACCOUNT_ID` |
-| `R2_ACCOUNT_ID` | Cloudflare account ID | GitHub Actions repo secret |
-| `R2_ACCESS_KEY_ID` | token's Access Key ID | GitHub Actions repo secret |
-| `R2_SECRET_ACCESS_KEY` | token's Secret Access Key | GitHub Actions repo secret |
+| `R2_ACCOUNT_ID` | Cloudflare account ID | GitHub Actions repo variable |
+| `R2_ACCESS_KEY_ID` | token's Access Key ID | secret of environment `iso-publish` |
+| `R2_SECRET_ACCESS_KEY` | token's Secret Access Key | secret of environment `iso-publish` |
 
 The token is an **Account** API token (not a User token — a user token dies with
 its creator's account membership) with **Object Read & Write** permission scoped
@@ -163,15 +163,18 @@ would pay twice for. Standard is correct here.
 This repo splits credential storage by whether a human ever needs the credential
 locally. Signing keys, Buildbarn tokens and the VPS SSH host live in Proton Pass
 because a developer uses them on their own machine. The R2 credentials have no
-local use case at all — nothing outside `build-iso.yml` ever uploads to this
-bucket — so they follow the `TRACKING_APP_*` precedent (#699/#793) and live as
-plain GitHub Actions repo secrets. The bucket name is not sensitive and is
-hardcoded in the workflow rather than stored as a secret.
+local use case at all (nothing outside `build-iso.yml` ever uploads to this
+bucket), so they live in GitHub Actions. `R2_ACCESS_KEY_ID` and
+`R2_SECRET_ACCESS_KEY` are secrets of environment `iso-publish`, which only `main`
+may use (#2168). `R2_ACCOUNT_ID` is a repository variable, because it only names
+the endpoint. The bucket name is not sensitive and is hardcoded in the workflow.
 
-`rclone` receives them as `RCLONE_CONFIG_R2_*` environment variables scoped to
-the single upload step. No `rclone.conf` is ever written, which matters more
-than usual here: the VPS runner is an always-on persistent box, so a config file
-would outlive the job that needed it.
+The upload runs in its own job, `publish-r2`, on a GitHub-hosted runner. The VPS
+job that builds the ISO never receives the credentials: it hands the ISO and its
+`.sha256` over as an artifact, which `publish-r2` checks, uploads and then
+deletes. `rclone` (pinned in `mise.toml`) receives the credentials as
+`RCLONE_CONFIG_R2_*` environment variables scoped to the single upload step. No
+`rclone.conf` is ever written.
 
 The upload step also sets `RCLONE_CONFIG_R2_NO_CHECK_BUCKET: "true"`. This
 is a direct consequence of the scoping decision above rather than a tuning
@@ -187,8 +190,9 @@ buckets.
 
 1. Create a replacement Account API token (same Object Read & Write scope on
    `krytis-iso`) in the Cloudflare dashboard.
-2. `gh secret set R2_ACCESS_KEY_ID --repo starlit-os/krytis` and likewise
-   `R2_SECRET_ACCESS_KEY`. `R2_ACCOUNT_ID` does not change.
+2. `gh secret set R2_ACCESS_KEY_ID --env iso-publish --repo starlit-os/krytis` and
+   likewise `R2_SECRET_ACCESS_KEY`. `R2_ACCOUNT_ID` (a repository variable) does not
+   change.
 3. Revoke the old token.
 
 There is no in-flight upload to drain — `rclone` runs inside a single

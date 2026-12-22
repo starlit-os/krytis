@@ -728,23 +728,29 @@ invalid dispatch costs seconds rather than ~40 minutes of build before
 failing at the upload step. Keeping the inputs independent also means a
 sealed *test* dispatch does not overwrite the public download.
 
-**Credentials are plain GitHub Actions secrets** (`R2_ACCOUNT_ID`,
-`R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`), not Proton Pass/fnox. Same
-split as `TRACKING_APP_*` (#699/#793): Proton Pass is for credentials a
-human also needs locally (signing keys, Buildbarn tokens, the VPS SSH
-host), and nothing outside this workflow ever uploads to this bucket. They
-reach `rclone` as `RCLONE_CONFIG_R2_*` environment variables scoped to the
-single upload step, so no `rclone.conf` is written — which matters more here
-than on an ephemeral runner, since this box is persistent and a config file
-would outlive the job that needed it.
+**Credentials are GitHub Actions secrets in environment `iso-publish`**
+(`R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`), not Proton Pass/fnox. Proton Pass is
+for credentials a human also needs locally (signing keys, Buildbarn tokens, the VPS SSH
+host), and nothing outside this workflow ever uploads to this bucket. `R2_ACCOUNT_ID`
+is a repository **variable**: it only names the endpoint.
+
+**The upload is its own job, `publish-r2`, on a GitHub-hosted runner** (#2168). The VPS
+job builds the ISO, writes its `.sha256`, and uploads both as the run's artifact.
+`publish-r2` runs only for `sealed && publish_r2`, in `iso-publish`, whose branch policy
+allows only `main`. It downloads the artifact, checks the checksum, uploads with `rclone`
+(a `[tools]` pin, installed by mise-action), verifies the public URL, then deletes the
+artifact. So the R2 credentials never reach the persistent VPS, and a dispatch from another
+branch still builds and keeps its ISO but can't publish. `rclone` still gets the
+credentials as `RCLONE_CONFIG_R2_*` variables scoped to the one upload step, so no
+`rclone.conf` is written. Before the split, the VPS held them through the whole build.
 
 **Repository-scoped means readable from any branch.** `workflow_dispatch` runs the
 copy of `build-iso.yml` on whichever branch is picked, and a push can add a workflow
 that reads secrets, so the R2 token is only as safe as the least-trusted branch push.
 Only an environment secret behind a `main`-only deployment branch policy is gated, which
 is how `PROTON_PASS_PAT` is held (`publish.yml`, `environment: publish`). As of
-2026-12-21, `R2_*` and `BUILDBARN_PULL_TOKEN` are still repository secrets (`gh secret
-list`). The pull token stays one on purpose: PR builds (`build-changed.yml`) and branch
+2026-12-21, `BUILDBARN_PULL_TOKEN` is the only repository secret left (`gh secret
+list`); the R2 keys live in environment `iso-publish`. The pull token stays one on purpose: PR builds (`build-changed.yml`) and branch
 live-ISO builds need it, and it can only read the cache. `TRACKING_APP_PRIVATE_KEY` moved
 to environment `tracking`, which allows only `main`, the same policy as `publish`.
 
@@ -792,9 +798,9 @@ three traps:
   write the environment secret.
 
 An `if: github.ref == 'refs/heads/main'` beside the environment stops accidental
-dispatches only; a branch copy of the workflow can delete it. This job builds and
-uploads, so an environment on it would also limit ISO builds to `main`. Split the
-upload into its own job first if branch builds must stay possible. Moving them: #2168.
+dispatches only; a branch copy of the workflow can delete it. That is why `build-iso.yml`
+puts the R2 credentials in a separate upload job instead: branch ISO builds keep working,
+and only the upload job is limited to `main`.
 
 **A job that calls a reusable workflow can't take `environment:`, and its `permissions:`
 cap the callee's.** `publish.yml`'s `warm` job calls `cache-warm.yml` with

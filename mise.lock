@@ -100,6 +100,16 @@ checksum = "sha256:ce4f6d0a6cfdb3bed6e44c2f9affd85943c76a42e25ad3a259002f31d6fb8
 url = "https://github.com/astral-sh/python-build-standalone/releases/download/20261026/cpython-3.12.16+20261026-x86_64-unknown-linux-gnu-install_only_stripped.tar.gz"
 provenance = "github-attestations"
 
+[[tools.rclone]]
+version = "1.76.1"
+backend = "aqua:rclone/rclone"
+specifiers = ["1.76.1"]
+
+[tools.rclone."platforms.linux-x64"]
+checksum = "sha256:76e009a1d5d9325eeec3f9e0f6140c48f7b06a8cc66cec4d8ce8f1024ffa6c31"
+url = "https://github.com/rclone/rclone/releases/download/v1.76.1/rclone-v1.76.1-linux-amd64.zip"
+url_api = "https://api.github.com/repos/rclone/rclone/releases/assets/857070882"
+
 [[tools.usage]]
 version = "7.7.0"
 backend = "packslip:github.com/jdx/usage"

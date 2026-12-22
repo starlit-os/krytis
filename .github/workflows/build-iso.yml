@@ -30,6 +30,13 @@ name: Build ISO
 # invert the trust model the sealed build exists to establish, so the
 # combination fails the job immediately rather than silently doing
 # something reasonable-looking.
+#
+# The upload runs in its own job, publish-r2, on a GitHub-hosted runner in
+# environment `iso-publish`, which only main may use (#2168). The VPS job
+# never sees the R2 credentials: it builds the ISO and hands it over as an
+# artifact. Before that split, a dispatch from any branch ran this file from
+# that branch with the R2 secrets in reach, and the persistent VPS held them
+# for the whole build.
 
 on:
   workflow_dispatch:
@@ -70,7 +77,7 @@ jobs:
     # No Blacksmith fallback (publish.yml has one; cache-warm.yml dropped its
     # own in #1127). Blacksmith has
     # none of the host packages this job needs (mksquashfs, mtools,
-    # dosfstools, rclone) and provisioning an ephemeral runner for those on every
+    # dosfstools) and provisioning an ephemeral runner for those on every
     # run is wasted work the always-on VPS doesn't have to repeat.
     runs-on: [self-hosted, linux, x64, krytis-vps]
     timeout-minutes: 60
@@ -165,91 +172,34 @@ jobs:
             mise run build-iso --compression "${{ inputs.compression }}"
           fi
 
-      - name: Publish sealed ISO to R2
-        # Credentials arrive as RCLONE_CONFIG_* env vars scoped to this one
-        # step, which is rclone's documented way to define a remote with no
-        # config file — nothing is written to the VPS runner's persistent
-        # disk, so a compromised later job on this always-on box finds no
-        # rclone.conf to read. The remote is named `r2`, hence the
-        # RCLONE_CONFIG_R2_* prefix.
-        if: ${{ inputs.sealed && inputs.publish_r2 }}
-        env:
-          RCLONE_CONFIG_R2_TYPE: s3
-          RCLONE_CONFIG_R2_PROVIDER: Cloudflare
-          RCLONE_CONFIG_R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
-          RCLONE_CONFIG_R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
-          RCLONE_CONFIG_R2_ENDPOINT: https://${{ secrets.R2_ACCOUNT_ID }}.r2.cloudflarestorage.com
-          RCLONE_CONFIG_R2_REGION: auto
-          # Required, not an optimisation. rclone checks a bucket exists
-          # (and would create it) before its first upload, which an
-          # Object-Read-&-Write-scoped token has no permission to do —
-          # bucket-level calls are Admin scope. rclone's own S3 docs say so
-          # under Cloudflare R2: "For R2 tokens with the 'Object Read &
-          # Write' permission, you may also need to add no_check_bucket =
-          # true for object uploads to work correctly." Without it the
-          # upload fails after the ~40-minute build has already run.
-          RCLONE_CONFIG_R2_NO_CHECK_BUCKET: "true"
+      - name: Checksum sealed ISO
+        if: inputs.sealed
         run: |
           ISO=output/krytis-live-sealed.iso
           sha256sum "${ISO}" | awk '{print $1}' > "${ISO}.sha256"
-
-          echo "==> Uploading ${ISO} to r2://krytis-iso/krytis-live-sealed.iso..."
-          rclone copyto "${ISO}" r2:krytis-iso/krytis-live-sealed.iso \
-            --header-upload "Content-Type: application/x-iso9660-image" \
-            --header-upload "Cache-Control: public, max-age=3600, must-revalidate" \
-            --progress
-
-          echo "==> Uploading checksum..."
-          rclone copyto "${ISO}.sha256" r2:krytis-iso/krytis-live-sealed.iso.sha256 \
-            --header-upload "Content-Type: text/plain" \
-            --header-upload "Cache-Control: public, max-age=3600, must-revalidate"
-
-      - name: Verify the public download
-        # Proves the URL users are pointed at serves *this* run's bytes, not
-        # a stale edge-cached copy or a truncated upload. Checking size and
-        # checksum separately is not redundant: a content-length match with
-        # a checksum mismatch means Cloudflare served an equally-sized older
-        # object, which is exactly the failure a size-only check misses.
-        if: ${{ inputs.sealed && inputs.publish_r2 }}
-        run: |
-          LOCAL_SIZE=$(stat -c%s output/krytis-live-sealed.iso)
-          REMOTE_SIZE=$(curl -sI https://iso.ririi.dev/krytis-live-sealed.iso | awk 'BEGIN{IGNORECASE=1} /^content-length:/{print $2}' | tr -d '\r')
-          echo "local=${LOCAL_SIZE} remote=${REMOTE_SIZE}"
-          [ "${LOCAL_SIZE}" = "${REMOTE_SIZE}" ] || { echo "::error::Published object size does not match the built ISO — upload may have been served from stale edge cache or truncated." >&2; exit 1; }
-
-          REMOTE_SHA=$(curl -sL https://iso.ririi.dev/krytis-live-sealed.iso.sha256)
-          LOCAL_SHA=$(cat output/krytis-live-sealed.iso.sha256)
-          [ "${REMOTE_SHA}" = "${LOCAL_SHA}" ] || { echo "::error::Published checksum does not match the built ISO." >&2; exit 1; }
-          echo "==> iso.ririi.dev serves the ISO this run built (size + checksum both match)."
 
       - name: Print disk usage after build
         if: always()
         run: df -h -x fuse || true
 
       - name: Upload ISO artifact
-        # Skipped when this run published to R2: iso.ririi.dev already
-        # serves those exact bytes, so the artifact would be a redundant
-        # 4.5 GB copy of a publicly fetchable file, billed against Actions
-        # storage. Every other path still uploads — the unsealed
-        # build has no other distribution route (#867 keeps it as an
-        # internal-testing artifact deliberately), and a sealed build with
-        # publish_r2=false is a test dispatch that must stay retrievable.
-        #
-        # The `|| failure()` is what makes the skip safe rather than a
-        # data-loss path. Steps default to running only on success, so
-        # without it a failed upload or a failed public-download check
-        # would discard a 4.5 GB ISO that took ~40 minutes to build, and
-        # the next run's `git clean -ffdx` wipes output/ before a retry
-        # could reuse it. With it, a publish failure falls back to the
-        # artifact and the rebuild is avoidable. If the *build* itself
+        # Every run uploads. The unsealed build has no other distribution
+        # route (#867 keeps it as an internal-testing artifact deliberately),
+        # a sealed build with publish_r2=false is a test dispatch that must
+        # stay retrievable, and a publish run hands the ISO to publish-r2
+        # this way. publish-r2 deletes the artifact once iso.ririi.dev
+        # serves the same bytes, so a successful publish keeps no 4.5 GB
+        # copy. A failed publish leaves it for a retry: checkout wipes
+        # output/ at the start of the next run, so without the artifact a
+        # retry would mean another ~40-minute build. If the build itself
         # failed there is no ISO to find, and upload-artifact's default
         # if-no-files-found: warn leaves the real error as the only one
         # reported.
-        if: ${{ !(inputs.sealed && inputs.publish_r2) || failure() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: krytis-live-iso-${{ github.run_id }}
-          path: ${{ inputs.sealed && 'output/krytis-live-sealed.iso' || 'output/krytis-live.iso' }}
+          # The ISO, plus its .sha256 when sealed.
+          path: output/${{ inputs.sealed && 'krytis-live-sealed.iso' || 'krytis-live.iso' }}*
           # 1, not #844's original 7. At 4.5 GB per run this is the
           # difference between an ISO costing a day of Actions storage and
           # a week of it, and nothing here is a durable artifact: every
@@ -259,6 +209,9 @@ jobs:
           # outlive the session belongs on R2, which is what publish_r2
           # exists for.
           retention-days: 1
+          # The ISO is already compressed inside; zipping it again costs
+          # minutes and saves nothing.
+          compression-level: 0
 
       - name: Clean up local images
         # Best-effort, never fails the job (§ "does this decide anything?"
@@ -281,3 +234,109 @@ jobs:
             localhost/krytis:latest localhost/krytis:iso-payload \
             ghcr.io/starlit-os/krytis:latest \
             ghcr.io/starlit-os/krytis:sealed 2>/dev/null || true
+
+  publish-r2:
+    name: Publish sealed ISO to R2
+    needs: build-iso
+    if: ${{ inputs.sealed && inputs.publish_r2 }}
+    # Hosted and ephemeral: the R2 credentials never reach the persistent VPS.
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    # Holds R2_ACCESS_KEY_ID and R2_SECRET_ACCESS_KEY. Its branch policy
+    # allows only main, so a dispatch from another branch builds the ISO and
+    # then fails here (#2168). The deployment record is kept on purpose: it
+    # lists every publish of the public download.
+    environment: iso-publish
+    permissions:
+      contents: read
+      # Delete this run's ISO artifact once iso.ririi.dev serves it.
+      actions: write
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Setup mise
+        uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+        with:
+          # renovate: datasource=github-releases depName=jdx/mise
+          version: 2026.12.14
+          experimental: true
+          install_args: rclone
+
+      - name: Download the ISO
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: krytis-live-iso-${{ github.run_id }}
+          path: output
+
+      - name: Check the ISO against the build job's checksum
+        run: |
+          ISO=output/krytis-live-sealed.iso
+          echo "$(cat "${ISO}.sha256")  ${ISO}" | sha256sum -c -
+
+      - name: Publish sealed ISO to R2
+        # Credentials arrive as RCLONE_CONFIG_* env vars scoped to this one
+        # step, which is rclone's documented way to define a remote with no
+        # config file, so nothing is written to disk. The remote is named
+        # `r2`, hence the RCLONE_CONFIG_R2_* prefix. The account ID is a
+        # variable, not a secret: it only names the endpoint.
+        env:
+          RCLONE_CONFIG_R2_TYPE: s3
+          RCLONE_CONFIG_R2_PROVIDER: Cloudflare
+          RCLONE_CONFIG_R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          RCLONE_CONFIG_R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          RCLONE_CONFIG_R2_ENDPOINT: https://${{ vars.R2_ACCOUNT_ID }}.r2.cloudflarestorage.com
+          RCLONE_CONFIG_R2_REGION: auto
+          # Required, not an optimisation. rclone checks a bucket exists
+          # (and would create it) before its first upload, which an
+          # Object-Read-&-Write-scoped token has no permission to do —
+          # bucket-level calls are Admin scope. rclone's own S3 docs say so
+          # under Cloudflare R2: "For R2 tokens with the 'Object Read &
+          # Write' permission, you may also need to add no_check_bucket =
+          # true for object uploads to work correctly." Without it the
+          # upload fails after the ~40-minute build has already run.
+          RCLONE_CONFIG_R2_NO_CHECK_BUCKET: "true"
+        run: |
+          ISO=output/krytis-live-sealed.iso
+          echo "==> Uploading ${ISO} to r2://krytis-iso/krytis-live-sealed.iso..."
+          rclone copyto "${ISO}" r2:krytis-iso/krytis-live-sealed.iso \
+            --header-upload "Content-Type: application/x-iso9660-image" \
+            --header-upload "Cache-Control: public, max-age=3600, must-revalidate" \
+            --stats-one-line --stats 30s
+
+          echo "==> Uploading checksum..."
+          rclone copyto "${ISO}.sha256" r2:krytis-iso/krytis-live-sealed.iso.sha256 \
+            --header-upload "Content-Type: text/plain" \
+            --header-upload "Cache-Control: public, max-age=3600, must-revalidate"
+
+      - name: Verify the public download
+        # Proves the URL users are pointed at serves *this* run's bytes, not
+        # a stale edge-cached copy or a truncated upload. Checking size and
+        # checksum separately is not redundant: a content-length match with
+        # a checksum mismatch means Cloudflare served an equally-sized older
+        # object, which is exactly the failure a size-only check misses.
+        run: |
+          LOCAL_SIZE=$(stat -c%s output/krytis-live-sealed.iso)
+          REMOTE_SIZE=$(curl -sI https://iso.ririi.dev/krytis-live-sealed.iso | awk 'BEGIN{IGNORECASE=1} /^content-length:/{print $2}' | tr -d '\r')
+          echo "local=${LOCAL_SIZE} remote=${REMOTE_SIZE}"
+          [ "${LOCAL_SIZE}" = "${REMOTE_SIZE}" ] || { echo "::error::Published object size does not match the built ISO — upload may have been served from stale edge cache or truncated." >&2; exit 1; }
+
+          REMOTE_SHA=$(curl -sL https://iso.ririi.dev/krytis-live-sealed.iso.sha256)
+          LOCAL_SHA=$(cat output/krytis-live-sealed.iso.sha256)
+          [ "${REMOTE_SHA}" = "${LOCAL_SHA}" ] || { echo "::error::Published checksum does not match the built ISO." >&2; exit 1; }
+          echo "==> iso.ririi.dev serves the ISO this run built (size + checksum both match)."
+
+      - name: Delete the ISO artifact
+        # iso.ririi.dev now serves these exact bytes, so the artifact is a
+        # redundant 4.5 GB copy. Best effort: retention-days: 1 removes it
+        # anyway.
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+        run: |
+          id=$(gh api "repos/${REPO}/actions/runs/${RUN_ID}/artifacts" \
+            --jq ".artifacts[] | select(.name == \"krytis-live-iso-${RUN_ID}\") | .id")
+          [ -n "${id}" ] && gh api -X DELETE "repos/${REPO}/actions/artifacts/${id}" || true
