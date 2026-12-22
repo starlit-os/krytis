@@ -664,7 +664,36 @@ SSH() { ssh -p "${SSH_PORT}" -o StrictHostKeyChecking=no -o UserKnownHostsFile=/
 # could not distinguish it from a real regression. With that fixed, only
 # `running` passes — and the failed units are printed, because "degraded" alone
 # never tells you which unit died.
-SYS_STATE=$(SSH systemctl is-system-running --wait 2>/dev/null || true)
+#
+# The wait is bounded (#2142). `is-system-running --wait` returns only once the
+# boot transaction drains, and a start job that never finishes keeps it waiting
+# forever: on 2026-12-16 plymouth-quit.service failed, plymouth-quit-wait.service
+# stayed running with getty, kmsconvt and others queued behind it, and the run sat
+# here for 17+ minutes holding heavy-lock. By now SSH has answered, so a healthy
+# guest settles within seconds; 300s leaves room for a loaded host. On timeout,
+# print what the boot is stuck on, then fall through: the state check below reads
+# `starting` and fails the run, and the remaining assertions still report.
+SETTLE_WAIT=300
+SETTLE_RC=0
+SYS_STATE=$(timeout "${SETTLE_WAIT}" ssh -p "${SSH_PORT}" -o StrictHostKeyChecking=no \
+    -o UserKnownHostsFile=/dev/null -o BatchMode=yes -o IdentitiesOnly=yes \
+    -i "${WORKDIR}/id_boottest" root@localhost systemctl is-system-running --wait 2>/dev/null) || SETTLE_RC=$?
+if [ "${SETTLE_RC}" -eq 124 ]; then
+    BOOT_TEST_FAILED=1
+    echo "    FAIL: boot did not settle within ${SETTLE_WAIT}s (is-system-running --wait timed out)" >&2
+    # Each call gets its own bound: a stalled guest can stall these too.
+    timeout 60 ssh -p "${SSH_PORT}" -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null \
+        -o BatchMode=yes -o IdentitiesOnly=yes -i "${WORKDIR}/id_boottest" root@localhost '
+        echo "--- pending jobs ---";      systemctl list-jobs --no-pager
+        echo "--- failed units ---";      systemctl --failed --no-pager --no-legend
+        echo "--- plymouth journal ---";  journalctl -b --no-pager -o short-monotonic \
+            -u plymouth-quit.service -u plymouth-quit-wait.service -u plymouth-start.service | tail -60
+        echo "--- plymouth processes ---"; pgrep -a plymouth' 2>&1 | sed 's/^/      /' >&2 \
+        || echo "      (diagnostics over SSH did not answer within 60s)" >&2
+    SYS_STATE=$(timeout 30 ssh -p "${SSH_PORT}" -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null \
+        -o BatchMode=yes -o IdentitiesOnly=yes -i "${WORKDIR}/id_boottest" root@localhost \
+        systemctl is-system-running 2>/dev/null || true)
+fi
 echo "    system state: ${SYS_STATE:-<no output>}"
 
 # krytis-boot-probe.service is OUR OWN diagnostics unit (see [1b/5] above),
