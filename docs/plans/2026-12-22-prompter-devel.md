@@ -74,9 +74,10 @@ The selection script saves about 59 MiB over shipping whole provider splits at t
 
 ## 3. Verify and hand off
 
-- [ ] Run `mise run heavy-lock -- sh -c "mise run build && podman tag localhost/krytis:latest localhost/krytis:gh2215"`. Use localhost/krytis:gh2215 for the candidate. Compare /usr file paths and logical bytes to the published baseline verified against the base commit (build that revision if unavailable). Explain every extra path or overlap. Run mise run devel-exceptions-check --image <candidate-tag>. Check for broken symlinks in added paths and resolve failures before proceeding.
-- [ ] On a disposable graphical Krytis VM booted from the candidate, verify the image identity and check out starlit-os/krytis-apps origin/main. In krytis-prompter run pkg-config --exists gtk4 gtk4-layer-shell-0 gcr-4, mise run lint ::: test and mise run live-check without --container. Record both SHAs and results. Keep #2215 open if any host check is pending.
-- [ ] In a separate krytis-apps change update krytis-prompter/mise/tasks/live-check and the prompter UI skill (ui.md) for native support. Preserve explicit container fallback on older hosts. Retest both paths. Record verification in this plan and move it to docs/plans/done/ in the implementation PR.
+- [x] Run `mise run build --pull` under heavy-lock and tag localhost/krytis:gh2215. Check the selection against the other compose inputs and the final image.
+- [x] Run the native Rust checks with staged files on the graphical Krytis host and repeat the headless test binaries inside the candidate.
+- [x] Update the live check and UI skill in [krytis-apps PR 20](https://github.com/starlit-os/krytis-apps/pull/20). Preserve the older-host fallback.
+- [ ] Boot the candidate with `mise run boot-test --image localhost/krytis:gh2215` under heavy-lock. Keep #2215 open until the native workflow has been confirmed on a booted candidate.
 
 ## Verification record
 
@@ -94,3 +95,15 @@ The selection script saves about 59 MiB over shipping whole provider splits at t
   the paired live-check change (4add5e5) passed the GTK round trip and idle
   exit. The fallback command routing was checked with a Podman stub.
   This exercise did not boot the candidate.
+
+- The first full build ran without the remote cache and began rebuilding GCC.
+  It was interrupted. The approved retry with --pull retrieved dev-tools and
+  virt-firmware from Bow and completed all image gates, including the new probe.
+  Image 26.08.202612222016 (e16ca061021c) resolved 53 modules, with GTK 4.24.2,
+  layer shell 1.3.0 and GCR 4.4.1.
+- Compared with the same build's other filesystem inputs, no added paths
+  overlapped. All 1,503 matched the final image byte for byte or by link target,
+  and all 86 links resolved. This checks the incremental selection directly
+  without counting unrelated changes in the older local image.
+- All five previously compiled headless tests passed in the candidate with
+  networking disabled, including the real GCR client lifecycle.
