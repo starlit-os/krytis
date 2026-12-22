@@ -186,6 +186,7 @@ element does, its row's text is a review question.
 |---|---|
 | `dev/libdbus-devel.bst` | libdbus's devel split only (headers, `dbus-arch-deps.h`, `dbus-1.pc`, the `libdbus-1.so` symlink), for local builds of `libdbus-sys` (#1833). A filter of fdsdk's `libdbus.bst`. |
 | `dev/systemd-libs-devel.bst` | systemd-libs' devel split only (the sd-* and `libudev.h` headers, `libsystemd.pc`, `libudev.pc`, the `libsystemd.so` and `libudev.so` symlinks): `dbus-1.pc`'s `Requires.private` names `libsystemd`, and pkgconf fails `dbus-1` without it (#1833). A filter of fdsdk's `systemd-libs.bst`. |
+| `dev/prompter-devel.bst` | Headers, pkg-config metadata and linker symlinks for native krytis-prompter builds (#2215). |
 
 #### `oci/os-release.bst`
 
@@ -225,6 +226,42 @@ element does, its row's text is a review question.
 | `desktop/stb.bst` | `desktop/luciole.bst`, `desktop/noctalia-greeter.bst`, `desktop/noctalia.bst`, `desktop/xdg-desktop-portal-umbriel.bst` | stb single-file headers. |
 | `desktop/zig-0.16.bst` | `desktop/falcond.bst` | Zig 0.16 toolchain. Prebuilt. |
 | `desktop/zig.bst` | `desktop/ghostty.bst` | Zig 0.17 toolchain. Prebuilt. |
+| `dev/prompter/brotli.bst` | `dev/prompter-devel.bst` | Isolate the devel split of `freedesktop-sdk.bst:components/brotli.bst` without its runtime closure. |
+| `dev/prompter/cairo.bst` | `dev/prompter-devel.bst` | Isolate the devel split of `gnome-build-meta.bst:sdk/cairo.bst` without its runtime closure. |
+| `dev/prompter/expat.bst` | `dev/prompter-devel.bst` | Isolate the devel split of `freedesktop-sdk.bst:components/expat.bst` without its runtime closure. |
+| `dev/prompter/fontconfig.bst` | `dev/prompter-devel.bst` | Isolate the devel split of `freedesktop-sdk.bst:components/fontconfig.bst` without its runtime closure. |
+| `dev/prompter/freetype.bst` | `dev/prompter-devel.bst` | Isolate the devel split of `freedesktop-sdk.bst:components/freetype.bst` without its runtime closure. |
+| `dev/prompter/fribidi.bst` | `dev/prompter-devel.bst` | Isolate the devel split of `freedesktop-sdk.bst:components/fribidi.bst` without its runtime closure. |
+| `dev/prompter/gcr.bst` | `dev/prompter-devel.bst` | Isolate the devel split of `gnome-build-meta.bst:sdk/gcr.bst` without its runtime closure. |
+| `dev/prompter/gdk-pixbuf.bst` | `dev/prompter-devel.bst` | Isolate the devel split of `gnome-build-meta.bst:sdk/gdk-pixbuf.bst` without its runtime closure. |
+| `dev/prompter/glib.bst` | `dev/prompter-devel.bst` | Isolate the devel split of `gnome-build-meta.bst:sdk/glib.bst` without its runtime closure. |
+| `dev/prompter/graphene.bst` | `dev/prompter-devel.bst` | Isolate the devel split of `gnome-build-meta.bst:sdk/graphene.bst` without its runtime closure. |
+| `dev/prompter/graphite2.bst` | `dev/prompter-devel.bst` | Isolate the devel split of `freedesktop-sdk.bst:components/graphite2.bst` without its runtime closure. |
+| `dev/prompter/gtk.bst` | `dev/prompter-devel.bst` | Isolate the devel split of `gnome-build-meta.bst:sdk/gtk.bst` without its runtime closure. |
+| `dev/prompter/gtk4-layer-shell.bst` | `dev/prompter-devel.bst` | Isolate the devel split of `desktop/gtk4-layer-shell.bst` without its runtime closure. |
+| `dev/prompter/harfbuzz.bst` | `dev/prompter-devel.bst` | Isolate the devel split of `freedesktop-sdk.bst:components/harfbuzz.bst` without its runtime closure. |
+| `dev/prompter/libdatrie.bst` | `dev/prompter-devel.bst` | Isolate the devel split of `freedesktop-sdk.bst:components/libdatrie.bst` without its runtime closure. |
+| `dev/prompter/libeconf.bst` | `dev/prompter-devel.bst` | Isolate the devel split of `freedesktop-sdk.bst:components/libeconf.bst` without its runtime closure. |
+| `dev/prompter/libffi.bst` | `dev/prompter-devel.bst` | Isolate the devel split of `freedesktop-sdk.bst:components/libffi.bst` without its runtime closure. |
+| `dev/prompter/libglycin.bst` | `dev/prompter-devel.bst` | Isolate the devel split of `gnome-build-meta.bst:sdk/libglycin.bst` without its runtime closure. |
+| `dev/prompter/libpng.bst` | `dev/prompter-devel.bst` | Isolate the devel split of `freedesktop-sdk.bst:components/libpng.bst` without its runtime closure. |
+| `dev/prompter/libseccomp.bst` | `dev/prompter-devel.bst` | Isolate the devel split of `freedesktop-sdk.bst:components/libseccomp.bst` without its runtime closure. |
+| `dev/prompter/libthai.bst` | `dev/prompter-devel.bst` | Isolate the devel split of `freedesktop-sdk.bst:components/libthai.bst` without its runtime closure. |
+| `dev/prompter/p11-kit.bst` | `dev/prompter-devel.bst` | Isolate the devel split of `freedesktop-sdk.bst:components/p11-kit.bst` without its runtime closure. |
+| `dev/prompter/pango.bst` | `dev/prompter-devel.bst` | Isolate the devel split of `gnome-build-meta.bst:sdk/pango.bst` without its runtime closure. |
+| `dev/prompter/pcre2.bst` | `dev/prompter-devel.bst` | Isolate the devel split of `freedesktop-sdk.bst:bootstrap/pcre2.bst` without its runtime closure. |
+| `dev/prompter/pixman.bst` | `dev/prompter-devel.bst` | Isolate the devel split of `freedesktop-sdk.bst:components/pixman.bst` without its runtime closure. |
+| `dev/prompter/shared-mime-info.bst` | `dev/prompter-devel.bst` | Isolate the devel split of `freedesktop-sdk.bst:components/shared-mime-info.bst` without its runtime closure. |
+| `dev/prompter/sysprof-minimal.bst` | `dev/prompter-devel.bst` | Isolate the devel split of `gnome-build-meta.bst:sdk/sysprof-minimal.bst` without its runtime closure. |
+| `dev/prompter/util-linux-libs.bst` | `dev/prompter-devel.bst` | Isolate the devel split of `freedesktop-sdk.bst:components/util-linux-libs.bst` without its runtime closure. |
+| `dev/prompter/vulkan-icd-loader.bst` | `dev/prompter-devel.bst` | Isolate the devel split of `freedesktop-sdk.bst:components/vulkan-icd-loader.bst` without its runtime closure. |
+| `dev/prompter/wayland.bst` | `dev/prompter-devel.bst` | Isolate the devel split of `freedesktop-sdk.bst:components/wayland.bst` without its runtime closure. |
+| `dev/prompter/xorg-lib-x11.bst` | `dev/prompter-devel.bst` | Isolate the devel split of `freedesktop-sdk.bst:components/xorg-lib-x11.bst` without its runtime closure. |
+| `dev/prompter/xorg-lib-xau.bst` | `dev/prompter-devel.bst` | Isolate the devel split of `freedesktop-sdk.bst:components/xorg-lib-xau.bst` without its runtime closure. |
+| `dev/prompter/xorg-lib-xcb.bst` | `dev/prompter-devel.bst` | Isolate the devel split of `freedesktop-sdk.bst:components/xorg-lib-xcb.bst` without its runtime closure. |
+| `dev/prompter/xorg-lib-xext.bst` | `dev/prompter-devel.bst` | Isolate the devel split of `freedesktop-sdk.bst:components/xorg-lib-xext.bst` without its runtime closure. |
+| `dev/prompter/xorg-lib-xrender.bst` | `dev/prompter-devel.bst` | Isolate the devel split of `freedesktop-sdk.bst:components/xorg-lib-xrender.bst` without its runtime closure. |
+| `dev/prompter/xorg-proto-xorgproto.bst` | `dev/prompter-devel.bst` | Isolate the devel split of `freedesktop-sdk.bst:components/xorg-proto-xorgproto.bst` without its runtime closure. |
 
 ### Junction replacements
 

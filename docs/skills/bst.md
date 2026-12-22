@@ -800,6 +800,21 @@ its devel split. The current exceptions, and nothing else (`filesystem.bst`'s
 - `dev/systemd-libs-devel.bst` (#1833): systemd-libs' devel split (the sd-* and
   `libudev.h` headers, `libsystemd.pc`, `libudev.pc` and the two `.so` symlinks). Without
   `libsystemd.pc`, `dbus-1` doesn't resolve (see below).
+- `dev/prompter-devel.bst` (#2215) selects headers, pkg-config files and linker
+  symlinks for native krytis-prompter builds. The 36 filters in `dev/prompter/`
+  stage devel files at /input. Their source domains differ. Request only devel,
+  since some providers reject an explicit exclusion of the unknown extra domain.
+  The script limits headers outside /usr/include to the GLib and Graphene config
+  directories. A broad include glob also matches Graphene debug sources.
+  Copy only symlinks for .so files to skip GLib test plugins and Cairo tracing.
+  The checked-out artifact contained 1,503 files and links (11.99 MiB) at
+  924e6f5c, compared with about 71 MiB for whole provider splits.
+
+  On a junction bump, run
+  `pkg-config --static --solution gtk4 gtk4-layer-shell-0 gcr-4` inside the
+  candidate to inventory private dependencies too. Trace missing modules to
+  the provider of each .pc file and refresh the filters and image inventory.
+  GCC already supplies zlib. Use dynamic flags to compile and link the probe.
 
 To add one, write a `kind: filter` over the junction element with `include: [devel]`,
 `include-orphans: false` and **no `runtime-depends`**, and list it in `filesystem.bst`.
@@ -833,7 +848,7 @@ The filter's source is the junction element, so it follows the freedesktop-sdk p
 `update-path-check` needs no entry for it, and no updater is needed. It does need its
 `docs/design/image-inventory.md` row, under `oci/krytis/filesystem.bst`. After a build,
 `mise run devel-exceptions-check --image <tag>` must pass. It checks the files, runs
-`pkg-config` and compiles, links and runs probes against `dbus-1` and `libsystemd`.
+`pkg-config` and compiles, links and runs probes against `dbus-1`, `libsystemd`, GTK 4, gtk4-layer-shell and GCR 4.
 
 A **tool** whose binary is in its element's runtime split, such as pkgconf
 (`components/pkg-config.bst`), belongs in a stack (`stacks/dev-tools.bst`), not in
