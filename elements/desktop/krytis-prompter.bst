@@ -77,7 +77,7 @@ sources:
   - '*rc*'
   - '*alpha*'
   - '*beta*'
-  ref: krytis-prompter-v0.1.1-0-g6559d4c5f548c1714c1eee0cad9d74666e59a55b
+  ref: krytis-prompter-v2026.12.1-0-gbd720f7371b557903d3ff1239dd387e72d5dbc2f
 - kind: cargo2
   url: crates:crates
   cargo-lock: krytis-prompter/Cargo.lock
@@ -240,12 +240,12 @@ sources:
     sha: e0f8226c94dd0b65ba2e8fcd8ff402d380e890f6e5a6488e652a0158e827b9bf
   - kind: registry
     name: gtk4-layer-shell
-    version: 0.8.1
-    sha: 17c28ea0f4676fdaaae7ff2413a24d0d35c8657424f84856c1103c73454c9da4
+    version: 0.9.0
+    sha: cc070e72e5e2cf5deab2adc68b7c8cd759ca99b4f9044a6578c84001cf7f9db0
   - kind: registry
     name: gtk4-layer-shell-sys
-    version: 0.6.1
-    sha: bcf19bb884ef0ef55b9e6b2b369c39b4fcc0c41e3a0c1cbc8c267720338b690b
+    version: 0.7.0
+    sha: 58f38ce9d3abb33f7a37567b713fca1d6a6ed9d7751e96a62b48795a93ca9e38
   - kind: registry
     name: gtk4-macros
     version: 0.11.5
@@ -376,8 +376,8 @@ sources:
     sha: 8d3b1629de253c70a0508c3899572da79ca359fdab27c7920ff00406df418906
   - kind: registry
     name: serde_spanned
-    version: 1.1.2
-    sha: 4e7523beb55eece201a2356bee0bbca0d1ab466c14c07703b2e0ee6d42cb0c2c
+    version: 1.1.3
+    sha: 9c187e0a369471c550af028cba56d4f4fa2a489ad28151ae95a4d340a2a8b782
   - kind: registry
     name: signal-hook-registry
     version: 1.4.8
@@ -404,10 +404,6 @@ sources:
     sha: d78c8dee4c7bf0e14673097256fed6142ce9d3b85a408189d07482442145823b
   - kind: registry
     name: system-deps
-    version: 8.0.0
-    sha: 83779a5c956bcb6ba627a4ecf0a9d7625db47d7537e0892d97f712ac995648a3
-  - kind: registry
-    name: system-deps
     version: 9.0.1
     sha: db551ad38aac61d5e0343e0eeeb0163be3115c4e23b6a025959570ee0c03c67d
   - kind: registry
@@ -424,24 +420,24 @@ sources:
     sha: b52fd3255258d26fac7264ab5a76b53c13367136dc011d3d6ad4f8ed070396a3
   - kind: registry
     name: toml
-    version: 1.1.8+spec-1.1.0
-    sha: 20489e00e4d8741d6be680764cc12e270655e375a20d1011e844a9c3379e678d
+    version: 1.2.3+spec-1.1.0
+    sha: 26b1f26e9485c1fa43ee89fe76e9f3fb9e2e52bb227f8594b4d687496b83d073
   - kind: registry
     name: toml_datetime
-    version: 1.1.2+spec-1.1.0
-    sha: 2b86d767906c6c42421dcba507eb9d203e779497710a47782a224bb871653053
+    version: 1.1.3+spec-1.1.0
+    sha: 173f25c883cd2176a2d8212155638c0a60d484a9d84546d270866f40f56b6e49
   - kind: registry
     name: toml_edit
     version: 0.25.17+spec-1.1.0
     sha: e3641d5bbb5349a79e1020a242d251efbc546ad8048d133958323ce9c40a9c9c
   - kind: registry
     name: toml_parser
-    version: 1.1.5+spec-1.1.0
-    sha: baa693a8032d7e1cada7d0041e96126df243179ff061456783ac7f12bda4744c
+    version: 1.1.7+spec-1.1.0
+    sha: 0bb28d6e049a9766c3bd91a8326e6179f5b132dec87906bb97018ef7a2f3431a
   - kind: registry
     name: toml_writer
-    version: 1.1.3+spec-1.1.0
-    sha: 06bdbd8cfc056b8d2e2e85f29b56a3bdbecb527cef81eb39e3e7b98af4652770
+    version: 1.2.0+spec-1.1.0
+    sha: 009dbb7700f11c55ef83aebbe4c0e9cf1f1ac0844bd8d6f00dc38f302026e13a
   - kind: registry
     name: tracing
     version: 0.1.44
@@ -524,8 +520,8 @@ sources:
     sha: 939f186d9ecebe044315a5cb6d6f78568bbc21152adc954d5a0c2f58bdbc9920
   - kind: registry
     name: zeroize
-    version: 1.9.1
-    sha: e13084392c5e4bc371903e2935a5eaeed24905a7511356b883835e18a78f6879
+    version: 1.9.2
+    sha: 85ccff8a4805aba1eaa4cd4afcd49f7557dd2cf5fd79ffc37f8959466effc5aa
   - kind: registry
     name: zruntime
     version: 0.2.2
