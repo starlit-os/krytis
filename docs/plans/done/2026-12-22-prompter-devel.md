@@ -77,7 +77,7 @@ The selection script saves about 59 MiB over shipping whole provider splits at t
 - [x] Run `mise run build --pull` under heavy-lock and tag localhost/krytis:gh2215. Check the selection against the other compose inputs and the final image.
 - [x] Run the native Rust checks with staged files on the graphical Krytis host and repeat the headless test binaries inside the candidate.
 - [x] Update the live check and UI skill in [krytis-apps PR 20](https://github.com/starlit-os/krytis-apps/pull/20). Preserve the older-host fallback.
-- [ ] Boot the candidate with `mise run boot-test --image localhost/krytis:gh2215` under heavy-lock. Keep #2215 open until the native workflow has been confirmed on a booted candidate.
+- [x] Generate a fresh disk from localhost/krytis:gh2215 under heavy-lock and run the standard boot test on its copy. Keep #2215 open until the native workflow has been confirmed on a booted candidate.
 
 ## Verification record
 
@@ -107,3 +107,10 @@ The selection script saves about 59 MiB over shipping whole provider splits at t
   without counting unrelated changes in the older local image.
 - All five previously compiled headless tests passed in the candidate with
   networking disabled, including the real GCR client lifecycle.
+- The first boot timed out after 300 seconds with flatpak-preinstall.service
+  still running. Plymouth had exited by 8.86 seconds. The initial diagnostics
+  did not capture the Flatpak journal. On a fresh installation of the same
+  image, `mise run boot-test --reuse-disk` passed without changing the timeout
+  or masking any units. Flatpak finished at 54.63 seconds and systemd reported
+  running. The injected diagnostic probe also logged a nonzero exit on the
+  successful run. The reason for the earlier delay remains unknown.
