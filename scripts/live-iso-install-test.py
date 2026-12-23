@@ -357,16 +357,26 @@ def live_desktop(vm, ser):
           "noctalia.css" in out and "#ea9a97" in out.lower(), out.strip()[:200])
     check("Umbriel includes Noctalia's palette in the live session",
           "/etc/xdg/umbriel/config.toml" in out and '"noctalia.toml"' in out)
+    # Noctalia answers only after it has started. Without Bluetooth, as in this VM, that
+    # takes 25 s more: a D-Bus call that BlueZ never answers.
+    ser.sh("for i in $(seq 90); do ls /run/user/900/noctalia-wayland-*.sock 2>/dev/null && break; "
+           "sleep 1; done", timeout=120)
     st, out = ser.sh(as_live("noctalia msg session lock"))
     check("the live session can't be locked", "lock screen disabled" in out, out.strip()[:200])
-    # The window opens with the session, so the theme has to be there before it.
-    st, out = ser.sh(f"stat -c %Y {home}/.config/gtk-4.0/gtk.css; "
-                     "p=$(pgrep -o -u live -f dakota-installer/installer.py) && "
-                     "echo $(($(date +%s) - $(ps -o etimes= -p $p)))")
-    times = [int(x) for x in re.findall(r"^\d+\s*$", out, flags=re.M)]
-    check("the installer window opened after the theme was written",
-          len(times) == 2 and times[0] <= times[1], str(times))
-    vm.screenshot("live-desktop.ppm")
+    # GTK reads the theme once, at start, so a window that opened too early keeps
+    # Adwaita's colours. #232136 is the themed window background.
+    themed = 0
+    for _ in range(12):
+        vm.screenshot("live-desktop.ppm")
+        with open(vm.path("live-desktop.ppm"), "rb") as f:
+            shot = f.read()
+        pixels = shot.split(b"\n", 3)[-1]  # after P6, the size and the depth
+        themed = sum(pixels[i:i + 3] == b"\x23\x21\x36" for i in range(0, len(pixels), 3))
+        if themed > 100000:
+            break
+        time.sleep(5)
+    check("the installer window is open, in Noctalia's colours", themed > 100000,
+          f"{themed} pixels of #232136")
 
 
 def live(vm, ser, encrypt):
