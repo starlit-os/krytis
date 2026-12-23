@@ -39,6 +39,7 @@ from gi.repository import Gio, GLib
 
 import disks
 import origin
+import strength
 
 BUS = 'org.gnome.Installer1'
 OBJ = '/org/gnome/Installer'
@@ -50,6 +51,10 @@ STATE = f'{WORK}/state.json'
 MAPPING = 'root'
 CLEANUP_MARKER = '/etc/dakota-live-cleanup-pending'
 AUTOSTART = '/etc/xdg/autostart/org.projectbluefin.Installer.desktop'
+# The application reads these two to tell the user when the image's Flatpaks
+# are in (ui/installer.py).
+APPS_UNIT = 'dakota-flatpak-preinstall'
+APPS_RESULT = f'{WORK}/apps-result'
 LIVE_FS = '/var'  # writable mount of the live btrfs; /sysroot is read-only
 FS_IOC_ENABLE_VERITY = 0x40806685
 NO_TPM = ("This computer has no TPM 2.0 security chip, or it is turned off "
@@ -370,12 +375,20 @@ def start_flatpak_preinstall():
     # An image whose Flatpak has no preinstall command has nothing to run.
     if quiet('flatpak', 'preinstall', '--help').returncode != 0:
         return
-    r = quiet('systemd-run', '--unit=dakota-flatpak-preinstall', '--no-block',
+    # The unit is collected when it ends, so its outcome is written down for
+    # the application: the last attempt's result is the one that stays.
+    try:
+        os.unlink(APPS_RESULT)
+    except FileNotFoundError:
+        pass
+    record = f"/bin/sh -c 'echo \"$$SERVICE_RESULT\" >{APPS_RESULT}'"
+    r = quiet('systemd-run', f'--unit={APPS_UNIT}', '--no-block',
               '--collect', '--description=Preinstall Flatpaks after the install',
               '-p', 'Type=oneshot', '-p', 'After=network-online.target',
               '-p', 'Wants=network-online.target', '-p', 'Restart=on-failure',
               '-p', 'RestartSec=30', '-p', 'StartLimitIntervalSec=600',
-              '-p', 'StartLimitBurst=3', '/usr/bin/flatpak', 'preinstall', '-y')
+              '-p', 'StartLimitBurst=3', '-p', f'ExecStopPost={record}',
+              '/usr/bin/flatpak', 'preinstall', '-y')
     if r.returncode != 0:
         log(f'flatpak preinstall not started: {(r.stderr or r.stdout).strip()}')
 
@@ -481,6 +494,9 @@ def account_options(options):
     password = str(options.get('password', ''))
     if not password:
         raise Refused('Choose a password for your account.')
+    weak = strength.refusal(password, name)
+    if weak:
+        raise Refused(f'Choose another password for your account. {weak}.')
     real_name = str(options.get('real-name', '')) or name
     if any(c in real_name for c in ':\n'):
         raise Refused('A full name cannot contain ":" or a line break.')
@@ -790,8 +806,10 @@ class Installer:
                 'keymap': str(options.get('keymap', '')),
                 'timezone': str(options.get('timezone', '')),
             }
-            if encrypt and len(settings['passphrase']) < 8:
-                raise Refused('Choose a passphrase of at least 8 characters.')
+            # The image's password policy, as for the account password.
+            weak = strength.refusal(settings['passphrase']) if encrypt else ''
+            if weak:
+                raise Refused(f'Choose another passphrase. {weak}.')
             if settings['tpm2'] and not signed_payload():
                 raise Refused('TPM unlock requires a PCR-signed installed image.')
             if settings['tpm2'] and not has_tpm2():

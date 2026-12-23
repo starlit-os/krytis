@@ -422,6 +422,13 @@ def live(vm, ser, encrypt):
                          f"{CALL}Install {disk} '{ident}' "
                          f"{options(encrypt=True, passphrase=SHORT_SECRET, fido2=False)} 2>&1")
     check("a short passphrase is refused", st != 0 and "8 characters" in out, out.strip()[:160])
+    # homectl would refuse it too, but only once the disk is erased (#2161).
+    st, out = ser.secret("Install with a 4-character account password",
+                         f"{CALL}Install {disk} '{ident}' "
+                         + options(encrypt=False, password=SHORT_SECRET, **{"user-name": "ada"})
+                         + " 2>&1")
+    check("a weak account password is refused", st != 0 and "8 characters" in out,
+          out.strip()[:160])
     st, out = ser.secret("Install, encrypted, with FIDO2 and no security key",
                          f"{CALL}Install {disk} '{ident}' "
                          f"{options(encrypt=True, passphrase=VALID_SECRET, fido2=True)} 2>&1")
@@ -477,6 +484,11 @@ def live(vm, ser, encrypt):
           not re.search(r"raid1|used-|md/used", out) and "lvm" not in out, out.strip()[-300:])
     st, out = ser.sh("homectl list --no-legend")
     check("account ada created", "ada" in out)
+    # What the last page's apps note reads (#2161): the unit while it runs, then its result.
+    st, out = ser.sh("systemctl show dakota-flatpak-preinstall.service -p LoadState --value; "
+                     "cat /run/dakota-installer/apps-result")
+    check("the image's apps are being installed, or their result is recorded",
+          re.search(r"^(loaded|success)\s*$", out, flags=re.M), out.strip()[:200])
     st, out = ser.sh("cat /etc/vconsole.conf; readlink /etc/localtime")
     check("keymap and time zone written", "KEYMAP=de" in out and "Europe/Stockholm" in out)
     st, out = ser.sh(f"cryptsetup isLuks /dev/{disk}2")

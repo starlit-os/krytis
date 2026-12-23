@@ -1,0 +1,40 @@
+name: Live ISO drift
+
+# Weekly look at projectbluefin/dakota for changes to the live installer Krytis
+# ported (#2161). They are copied files with no version, so Renovate can't see
+# them. Opens one issue, or updates the open one. Never changes the tree.
+
+on:
+  schedule:
+    - cron: '41 5 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: krytis-live-iso-drift
+  cancel-in-progress: false
+
+jobs:
+  drift:
+    name: Check Dakota's live installer
+    if: github.repository == 'starlit-os/krytis'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      # Run directly, not through mise: the task is bash, git and gh, all on the
+      # runner. usage_issue is what mise would set for --issue.
+      - name: Open or update the issue
+        run: bash mise/tasks/live-iso-drift
+        env:
+          GH_TOKEN: ${{ github.token }}
+          usage_issue: 'true'

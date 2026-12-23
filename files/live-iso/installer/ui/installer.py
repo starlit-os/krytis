@@ -37,12 +37,14 @@ import subprocess
 import gettext
 import locale
 
-gettext.install('org.gnome.Installer')
+import strength
+
+gettext.install('org.projectbluefin.Installer')
 _ = gettext.gettext  # Krytis (#1941): explicit, for linters
-locale.textdomain('org.gnome.Installer')
+locale.textdomain('org.projectbluefin.Installer')
 
 
-gresource = Gio.Resource.load(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'org.gnome.Installer.gresource'))
+gresource = Gio.Resource.load(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'org.projectbluefin.Installer.gresource'))
 Gio.Resource._register(gresource)
 
 
@@ -59,6 +61,28 @@ def human_readable_size(size):
 BUS = 'org.gnome.Installer1'
 # Long enough to read where the install goes next.
 HAND_OVER_AFTER_SECONDS = 7
+# The transient unit the daemon runs `flatpak preinstall` in, and where its
+# outcome is left once systemd has forgotten the unit (daemon.py).
+APPS_UNIT = 'dakota-flatpak-preinstall.service'
+APPS_RESULT = '/run/dakota-installer/apps-result'
+
+
+def apps_state():
+    """Where the image's Flatpaks are: installing, done, failed or none.
+
+    Asked of systemd and not of the daemon, which stops when the user
+    closes the finished installer while the Flatpaks are still coming in.
+    """
+    r = subprocess.run(['systemctl', 'show', APPS_UNIT, '--property=LoadState', '--value'],
+                       capture_output=True, text=True, check=False)
+    if r.stdout.strip() == 'loaded':
+        return 'installing'
+    try:
+        with open(APPS_RESULT) as f:
+            result = f.read().strip()
+    except OSError:
+        return 'none'
+    return 'done' if result == 'success' else 'failed'
 
 
 def error_text(error):
@@ -143,7 +167,7 @@ class Installer:
             self._on_error(*args)
 
 
-@Gtk.Template(resource_path="/org/gnome/os/proto-installer/erase-disk.ui")
+@Gtk.Template(resource_path="/org/projectbluefin/Installer/erase-disk.ui")
 class EraseDiskAlertDialog(Adw.AlertDialog):
     """Asked before every install, with the disk named: it is about to be erased."""
     __gtype_name__ = "EraseDiskAlertDialog"
@@ -165,7 +189,7 @@ class EraseDiskAlertDialog(Adw.AlertDialog):
         self.choose(parent, None, self.onResponse)
 
 
-@Gtk.Template(resource_path="/org/gnome/os/proto-installer/install-button.ui")
+@Gtk.Template(resource_path="/org/projectbluefin/Installer/install-button.ui")
 class InstallButton(Gtk.Button):
     __gtype_name__ = "InstallButton"
 
@@ -179,7 +203,7 @@ class InstallButton(Gtk.Button):
         self._app = app
         self._selector = selector
 
-@Gtk.Template(resource_path="/org/gnome/os/proto-installer/install-or-live.ui")
+@Gtk.Template(resource_path="/org/projectbluefin/Installer/install-or-live.ui")
 class InstallOrLive(Adw.NavigationPage):
     __gtype_name__ = "InstallOrLive"
 
@@ -198,7 +222,7 @@ class InstallOrLive(Adw.NavigationPage):
         self._on_try = on_try
         self._on_install = on_install
 
-@Gtk.Template(resource_path="/org/gnome/os/proto-installer/disk-selector.ui")
+@Gtk.Template(resource_path="/org/projectbluefin/Installer/disk-selector.ui")
 class DiskSelector(Adw.NavigationPage):
     __gtype_name__ = "DiskSelector"
 
@@ -206,7 +230,7 @@ class DiskSelector(Adw.NavigationPage):
     EncryptionRow = Gtk.Template.Child()
     SecureBootRow = Gtk.Template.Child()
 
-@Gtk.Template(resource_path="/org/gnome/os/proto-installer/status-display.ui")
+@Gtk.Template(resource_path="/org/projectbluefin/Installer/status-display.ui")
 class StatusDisplay(Adw.NavigationPage):
     __gtype_name__ = "StatusDisplay"
 
@@ -219,6 +243,10 @@ class StatusDisplay(Adw.NavigationPage):
     CopyKey = Gtk.Template.Child()
     SecureBootNote = Gtk.Template.Child()
     SecureBootNoteRow = Gtk.Template.Child()
+    AppsNote = Gtk.Template.Child()
+    AppsRow = Gtk.Template.Child()
+    AppsSpinner = Gtk.Template.Child()
+    AppsIcon = Gtk.Template.Child()
     FinishButtons = Gtk.Template.Child()
 
     @Gtk.Template.Callback()
@@ -228,7 +256,7 @@ class StatusDisplay(Adw.NavigationPage):
         except GLib.Error as error:
             self._app.alert(_("The Installer Did Not Answer"), error_text(error))
             return
-        self._app.quit()
+        self._app.close_finished()
 
     @Gtk.Template.Callback()
     def clicked_restart(self, *args):
@@ -253,7 +281,7 @@ class StatusDisplay(Adw.NavigationPage):
         super().__init__()
         self._app = app
 
-@Gtk.Template(resource_path="/org/gnome/os/proto-installer/installer-window.ui")
+@Gtk.Template(resource_path="/org/projectbluefin/Installer/installer-window.ui")
 class InstallerWindow(Adw.ApplicationWindow):
     __gtype_name__ = "InstallerWindow"
 
@@ -261,7 +289,7 @@ class InstallerWindow(Adw.ApplicationWindow):
     ToolbarView = Gtk.Template.Child()
     NavigationView = Gtk.Template.Child()
 
-@Gtk.Template(resource_path="/org/gnome/os/proto-installer/disk-row.ui")
+@Gtk.Template(resource_path="/org/projectbluefin/Installer/disk-row.ui")
 class DiskRow(Adw.ActionRow):
     __gtype_name__ = "DiskRow"
 
@@ -294,7 +322,7 @@ class DiskRow(Adw.ActionRow):
     def describe(self):
         return f"{self._model} ({human_readable_size(self._size)}, {self._name})"
 
-@Gtk.Template(resource_path="/org/gnome/os/proto-installer/warning-icon.ui")
+@Gtk.Template(resource_path="/org/projectbluefin/Installer/warning-icon.ui")
 class WarningIcon(Gtk.Box):
     __gtype_name__ = "WarningIcon"
 
@@ -305,7 +333,7 @@ class WarningIcon(Gtk.Box):
         self.WarningLabel.set_markup(text)
 
 
-@Gtk.Template(resource_path="/org/gnome/os/proto-installer/error-icon.ui")
+@Gtk.Template(resource_path="/org/projectbluefin/Installer/error-icon.ui")
 class ErrorIcon(Gtk.Box):
     __gtype_name__ = "ErrorIcon"
 
@@ -473,8 +501,11 @@ class EncryptionPage(SetupPage):
     def check(self):
         self.pin.set_visible(self.fido2.get_active())
         text = self.passphrase.get_text()
-        if len(text) < 8:
-            problem = _("Choose a passphrase of at least 8 characters.")
+        weak = strength.refusal(text) if text else ''
+        if not text:
+            problem = _("Choose a passphrase.")
+        elif weak:
+            problem = weak + '.'
         elif text != self.confirm.get_text():
             problem = _("The two passphrases are different.")
         elif self.fido2.get_active() and len(self._keys) != 1:
@@ -524,6 +555,8 @@ class AccountPage(SetupPage):
 
     def check(self):
         name = self.user_name.get_text()
+        password = self.password.get_text()
+        weak = strength.refusal(password, name or None) if password else ''
         if not name:
             problem = _("Choose a user name.")
         elif not USER_NAME.fullmatch(name):
@@ -531,9 +564,11 @@ class AccountPage(SetupPage):
                         'lowercase letters, digits, "-" and "_".')
         elif any(c in self.real_name.get_text() for c in ':\n'):
             problem = _('A full name cannot contain ":".')
-        elif not self.password.get_text():
+        elif not password:
             problem = _("Choose a password.")
-        elif self.password.get_text() != self.confirm.get_text():
+        elif weak:
+            problem = weak + '.'
+        elif password != self.confirm.get_text():
             problem = _("The two passwords are different.")
         else:
             problem = ''
@@ -604,9 +639,13 @@ class InstallerApp(Adw.Application):
         self._status_content = None
         self._handed_over = True
         self._done = False
+        self._apps = None           # the last apps_state() shown
+        self._apps_watched = False
+        self._window_closed = False
 
     def _on_finished(self):
         self._done = True
+        self._forget_secrets()
         state, step, fraction, key, mok_queued, warning = self.installer.status()
         page = self._status_content
         page.ProgressBox.set_visible(False)
@@ -627,6 +666,90 @@ class InstallerApp(Adw.Application):
             page.SecureBootNoteRow.set_subtitle(warning)
             page.SecureBootNote.set_visible(True)
         page.FinishButtons.set_visible(True)
+        self._watch_apps()
+
+    def _watch_apps(self):
+        """Say when the image's Flatpaks are being installed, and when they are in.
+
+        Until then there is no browser and no app store, and nothing else
+        tells the user why. The final page says it while it is open. Once it
+        is closed, notifications do.
+        """
+        # Every window that shows the final page, not only the first one.
+        self.win.connect('close-request', self._on_close_request)
+        if self._apps_watched:
+            # Still watching from before. The page is new: say what is known.
+            self._show_apps(self._apps)
+            return
+        self._apps_watched = True
+        if self._update_apps():
+            GLib.timeout_add_seconds(3, self._update_apps)
+
+    def _update_apps(self):
+        state = apps_state()
+        if state != self._apps:
+            self._apps = state
+            if self._window_closed:
+                self._notify_apps(state)
+            else:
+                self._show_apps(state)
+        if state == 'installing':
+            return True
+        if self._window_closed:
+            self.release()
+        return False
+
+    @staticmethod
+    def _apps_text(state):
+        return {
+            'installing': (_("Your Apps Are Being Installed"),
+                           _("Your browser and the app store appear when this finishes. Restarting now is safe.")),
+            'done': (_("Your Apps Are Ready"),
+                     _("Everything Krytis comes with is installed.")),
+            'failed': (_("Some Apps Could Not Be Installed"),
+                       _("Krytis tries again the next time it starts with a network connection.")),
+        }.get(state)
+
+    def _show_apps(self, state):
+        text = self._apps_text(state)
+        if text is None:
+            return
+        page = self._status_content
+        page.AppsRow.set_title(text[0])
+        page.AppsRow.set_subtitle(text[1])
+        page.AppsSpinner.set_visible(state == 'installing')
+        page.AppsIcon.set_from_icon_name(
+            'object-select-symbolic' if state == 'done' else 'dialog-warning-symbolic')
+        page.AppsIcon.set_visible(state != 'installing')
+        page.AppsNote.set_visible(True)
+
+    def _notify_apps(self, state):
+        text = self._apps_text(state)
+        if text is None:
+            return
+        notification = Gio.Notification.new(text[0])
+        notification.set_body(text[1])
+        self.send_notification('apps', notification)
+
+    def _leave_window(self):
+        """The final page is going away while the Flatpaks are still coming
+        in: stay around without a window, and say the rest in notifications."""
+        self.hold()
+        self._window_closed = True
+        self._notify_apps('installing')
+
+    def _on_close_request(self, window):
+        if self._apps == 'installing' and not self._window_closed:
+            self._leave_window()
+        return False
+
+    def close_finished(self):
+        """Close the finished installer ("Keep Using Krytis")."""
+        if self._apps != 'installing':
+            self.quit()
+            return
+        self._leave_window()
+        self.win.destroy()
 
     def _on_error(self, message, can_retry=False):
         if can_retry:
@@ -638,6 +761,7 @@ class InstallerApp(Adw.Application):
             self.alert(_("Installation Could Not Start"), message)
             return
         self._done = True
+        self._forget_secrets()
         page = self._status_content
         page.ProgressBox.set_visible(False)
         page.RecoveryKeyDisplay.set_visible(False)
@@ -673,6 +797,10 @@ class InstallerApp(Adw.Application):
             return
         self._status_content.Progress.set_fraction(fraction)
         self._status_content.StepLabel.set_label(step)
+        # Kept until now: preparing the disk can fail and be tried again, with
+        # the pages still showing what was typed (Dakota 0d1d08d).
+        if self.installer.options and self.installer.status()[0] == 'installing':
+            self._forget_secrets()
         self._maybe_hand_over()
 
     def _maybe_hand_over(self):
@@ -700,7 +828,6 @@ class InstallerApp(Adw.Application):
             self.alert(_("Installation Could Not Start"), error_text(error))
             return
         self.win.Header.remove(self._install_button)
-        self._forget_secrets()
         self._status_content = StatusDisplay(self)
         self.installer.on_progress = self._on_progress
         page = self._status_content
@@ -736,6 +863,12 @@ class InstallerApp(Adw.Application):
         """
         self._row = row
         self.installer.options = {}
+        if getattr(self, '_region_page', None) is not None:
+            # Krytis (#2161): back from a disk that could not be prepared, or
+            # from the first page. The pages keep what was typed.
+            self._encryption_page.refresh()
+            self.win.NavigationView.push(self._region_page)
+            return
         self._region_page = RegionPage(self._after_region)
         self._encryption_page = EncryptionPage(self.installer, self._after_encryption)
         self._account_page = AccountPage(self._after_account)
@@ -807,14 +940,31 @@ class InstallerApp(Adw.Application):
             # initial setup and greeter sessions never show the installer
             self.quit()
             return
+        # The application has one instance. Starting it again, or clicking
+        # one of its notifications, lands here a second time.
+        window = self.get_active_window()
+        if window is not None:
+            window.present()
+            return
         try:
             self.installer = Installer(self._on_finished, self._on_error, self._on_stopped)
             state, step, fraction, key, mok, message = self.installer.status()
         except GLib.Error:
+            if self._window_closed:
+                # "Keep Using Krytis" has dismissed the install, and the
+                # application is only still here to say when the apps are
+                # in. Quitting now would lose that notification.
+                return
             # No install daemon (an installed system), or this user may not
             # use it.
             self.quit()
             return
+        if self._window_closed:
+            # The final page was closed with the apps still coming in, and
+            # is being opened again. From here a window keeps the
+            # application alive.
+            self._window_closed = False
+            self.release()
 
         self.win = InstallerWindow()
         self.win.set_application(self)
@@ -861,5 +1011,9 @@ class InstallerApp(Adw.Application):
 
 if __name__ == '__main__':
     mainloop = GLib.MainLoop()
-    app = InstallerApp(mainloop, application_id="org.gnome.Installer")
+    # A window's application ID on Wayland is the program name, which for a
+    # script is its file name. The desktop matches the window to the desktop
+    # entry by that ID, so it has to be the application's.
+    GLib.set_prgname("org.projectbluefin.Installer")
+    app = InstallerApp(mainloop, application_id="org.projectbluefin.Installer")
     app.run(sys.argv)

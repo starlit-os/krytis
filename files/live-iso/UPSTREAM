@@ -1,0 +1,4 @@
+# The projectbluefin/dakota commit files/live-iso/ and elements/iso/ are in sync
+# with (branch testing). mise run live-iso-drift lists what changed there since;
+# move this line once it is ported or turned down (docs/skills/live-iso.md).
+e7f3fb6edd2594105b399de133c4fbfc047c3f15
