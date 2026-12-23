@@ -642,6 +642,8 @@ class InstallerApp(Adw.Application):
         self._apps = None           # the last apps_state() shown
         self._apps_watched = False
         self._window_closed = False
+        self._region_page = None    # made by after_disk(), then kept
+        self._encryption_page = None
 
     def _on_finished(self):
         self._done = True
@@ -863,7 +865,7 @@ class InstallerApp(Adw.Application):
         """
         self._row = row
         self.installer.options = {}
-        if getattr(self, '_region_page', None) is not None:
+        if self._region_page is not None:
             # Krytis (#2161): back from a disk that could not be prepared, or
             # from the first page. The pages keep what was typed.
             self._encryption_page.refresh()
