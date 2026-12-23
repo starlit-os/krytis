@@ -287,6 +287,13 @@ class VM:
         subprocess.run(cmd, check=True)
         return Serial(self.path("ser.sock"))
 
+    def screenshot(self, name):
+        """The VM's screen as a PPM in the work directory, kept with --keep."""
+        with socket.socket(socket.AF_UNIX) as s:
+            s.connect(self.path("mon.sock"))
+            s.sendall(f"screendump {self.path(name)}\n".encode())
+            time.sleep(2)
+
     def pid(self):
         try:
             return int(open(self.path("qemu.pid")).read())
@@ -326,6 +333,42 @@ def options(**kw):
 
 # ---------------------------------------------------------------- the two boots
 
+def as_live(cmd):
+    """cmd in the live user's session, for the root shell."""
+    script = base64.b64encode(cmd.encode()).decode()
+    return ("systemd-run --quiet --pipe --wait --collect --uid=live "
+            "-E XDG_RUNTIME_DIR=/run/user/900 "
+            "-E DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/900/bus "
+            f"bash -c 'eval \"$(echo {script} | base64 -d)\"' 2>&1")
+
+
+def live_desktop(vm, ser):
+    """The live session looks like a new account's, and can't lock (#2160)."""
+    home = "/var/home/live"
+    out = ""
+    for _ in range(24):  # Noctalia writes the theme once the session is up
+        st, out = ser.sh(f"cat {home}/.config/gtk-4.0/gtk.css {home}/.config/gtk-4.0/noctalia.css "
+                         f"{home}/.config/umbriel/config.toml", show=False)
+        if st == 0 and "[include.optional]" in out:
+            break
+        time.sleep(5)
+    # #ea9a97 is Rose Pine Moon's primary colour (files/noctalia-skel).
+    check("Noctalia wrote Krytis's GTK 4 theme for the live user (#2160)",
+          "noctalia.css" in out and "#ea9a97" in out.lower(), out.strip()[:200])
+    check("Umbriel includes Noctalia's palette in the live session",
+          "/etc/xdg/umbriel/config.toml" in out and '"noctalia.toml"' in out)
+    st, out = ser.sh(as_live("noctalia msg session lock"))
+    check("the live session can't be locked", "lock screen disabled" in out, out.strip()[:200])
+    # The window opens with the session, so the theme has to be there before it.
+    st, out = ser.sh(f"stat -c %Y {home}/.config/gtk-4.0/gtk.css; "
+                     "p=$(pgrep -o -u live -f dakota-installer/installer.py) && "
+                     "echo $(($(date +%s) - $(ps -o etimes= -p $p)))")
+    times = [int(x) for x in re.findall(r"^\d+\s*$", out, flags=re.M)]
+    check("the installer window opened after the theme was written",
+          len(times) == 2 and times[0] <= times[1], str(times))
+    vm.screenshot("live-desktop.ppm")
+
+
 def live(vm, ser, encrypt):
     ser.root_prompt()
     if vm.live_secure_boot:
@@ -341,6 +384,8 @@ def live(vm, ser, encrypt):
     if not check("GetDisks lists the target", st == 0 and m, out.strip()[:200]):
         return False
     disk, ident = m.group(1), m.group(2)
+
+    live_desktop(vm, ser)
 
     # Krytis's db certificate, from the live root (the same image the disk gets),
     # for the installed boot's MokList.

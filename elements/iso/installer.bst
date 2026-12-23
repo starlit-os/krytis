@@ -5,9 +5,10 @@
 #
 # Ported from projectbluefin/dakota elements/iso/installer.bst at 3ca251c
 # (#1940). Krytis changes: runtime-gnu instead of Dakota's
-# core/sandbox-tools.bst for the shell, and Noctalia's first-run marker for
-# the live user. Update path: local sources only, nothing to track; changes
-# upstream are picked up by hand (docs/skills/live-iso.md).
+# core/sandbox-tools.bst for the shell, and the Noctalia and Umbriel settings
+# new accounts get, for the live user (#2160). Update path: local sources
+# only, nothing to track; changes upstream are picked up by hand
+# (docs/skills/live-iso.md).
 kind: manual
 
 build-depends:
@@ -15,11 +16,19 @@ build-depends:
   - freedesktop-sdk.bst:components/findutils.bst
   - freedesktop-sdk.bst:components/grep.bst
   - freedesktop-sdk.bst:components/glib.bst
+  - freedesktop-sdk.bst:components/python3.bst
   - gnome-build-meta.bst:core-deps/dconf.bst
 
 sources:
   - kind: local
     path: files/live-iso/installer
+  # What config/noctalia-skel.bst and config/umbriel-skel.bst put in /etc/skel.
+  - kind: local
+    path: files/noctalia-skel
+    directory: noctalia-skel
+  - kind: local
+    path: files/umbriel
+    directory: umbriel
 
 variables:
   tree: "%{install-root}%{datadir}/dakota-live-installer"
@@ -33,6 +42,7 @@ config:
       mkdir dconf.d
       cp data/dconf-live.ini dconf.d/live
       dconf compile dconf-user dconf.d
+      python3 live-noctalia.py noctalia-skel/settings.toml >noctalia-settings.toml
 
   install-commands:
     - |
@@ -59,10 +69,16 @@ config:
       # live user's app grid too, to open it again after "Try Bluefin".
       install -Dm644 -t "$home/.local/share/applications" data/org.projectbluefin.Installer.desktop
       echo yes >"$home/.config/gnome-initial-setup-done"
-      # Krytis (#1940): Noctalia's "Welcome to Noctalia" dialog stays closed,
-      # as config/noctalia-skel.bst does for new accounts. The live home is
-      # this tree, not /etc/skel, so it needs its own marker.
-      install -Dm644 /dev/null "$home/.local/state/noctalia/.setup-complete"
+      # Krytis (#1940, #2160): the live home is this tree, not /etc/skel, so
+      # what the skel gives new accounts is installed here too: Noctalia's
+      # settings and palette, without the lock screen and idle suspend
+      # (live-noctalia.py), the marker that keeps its "Welcome to Noctalia"
+      # dialog closed, and the Umbriel config its theme is included from.
+      noctalia="$home/.local/state/noctalia"
+      install -Dm644 noctalia-skel/.setup-complete "$noctalia/.setup-complete"
+      install -Dm644 noctalia-settings.toml "$noctalia/settings.toml"
+      install -Dm644 -t "$noctalia/community-palettes" noctalia-skel/community-palettes/*.json
+      install -Dm644 umbriel/skel-config.toml "$home/.config/umbriel/config.toml"
       mkdir -p "$home/.config/systemd/user"
       for unit in oo7-daemon.service oo7-portal.service gnome-keyring-daemon.service \
                   gnome-keyring-daemon.socket dbus-org.freedesktop.secrets.service; do
