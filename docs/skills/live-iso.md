@@ -158,7 +158,8 @@ no `root=LABEL=dakota-live`, no `dakota.live` and no live hook.
   `core/initramfs.bst`'s dracut configuration rebuilt without the NVIDIA and nouveau
   drivers (122.7 MiB against the image's 231.8 MiB on 2026-12-08, most of the difference
   being GSP firmware; the GPU driver loads from the live root after switch-root);
-  Dakota's `live.cpio` hook as a second initrd; and the live command line, with the boot
+  Dakota's `live.cpio` hook, with the image's `systemd-loop@.service` for a start from a
+  DVD drive, as a second initrd; and the live command line, with the boot
   image ID read from the sealed UKI's own signed `.cmdline`. Hook and command line come
   from `build.py`'s `live_hook()` and `live_options()` through
   `files/live-iso/live-uki-parts.py`, so the signed and unsigned live boots can't
@@ -168,7 +169,7 @@ no `root=LABEL=dakota-live`, no `dakota.live` and no live hook.
   kernel has another hash, even with the same version string. The task resolves the
   image to its immutable ID once and uses that for every podman step.
 - **The payload image's code never runs:** it only supplies files (`podman cp`: kernel,
-  zram modules, kargs, `os-release`, the sealed UKI, whose `.uname` gives the kernel
+  zram modules, `systemd-dissect`, kargs, `os-release`, the sealed UKI, whose `.uname` gives the kernel
   version). `ukify`, the EFI stub and `systemd-sbsign` all come from `bst shell
   iso/tools.bst`, built from the checkout, which assembles and signs the UKI with the key
   (Codacy on #1997). `build.py` also refuses a UKI whose signed `.krytis` section names
@@ -461,6 +462,7 @@ fields; their `changed` handlers run. QEMU's `screendump` gives the screenshots.
 `output/krytis-live-seed.iso` in QEMU and boots the result. It's the gate in
 the retirement criteria in `docs/design/live-installer.md`, and the guard for the installer's
 copy of bootc's boot setup (#1934): `--mode plain`, `encrypted` or `both` (the default).
+`--media dvd` attaches the ISO as a SATA DVD drive instead of a disk (§ Known limits).
 For a PCR-signed payload, `--mode tpm` adds three installed boots after the
 initial install and boot. It keeps swtpm state across QEMU processes, verifies
 unattended unlock, adds a hash to db to force passphrase recovery, re-enrolls,
@@ -547,22 +549,21 @@ come from outside it:
 - **The signed live UKI depends on publish.** Without a `seed-live-uki` referrer (an image
   published before #1943, or a local build) the ISO falls back to the unsigned live
   entry, which boots only with Secure Boot off (§ The signed live UKI).
-- **A disc boot may attach the medium twice (not verified on Krytis as of 2026-12-08).**
-  The hybrid GPT is written for 512-byte sectors, so on a 2048-byte optical drive the
-  kernel finds no partitions, and udev's `blkid` builtin pulls in
-  `systemd-loop@<drive>.service` in the initrd, which is how `build.py`'s comment says a
-  disc boot finds its partitions. After switch-root, udev replays the drive's event and
-  can attach a **second** loop device carrying the same filesystems, labels and
-  PARTUUIDs. `root=LABEL=dakota-live`, `live_esp()`'s `/dev/disk/by-partuuid/…` mount and
-  the source list can then resolve to either device, and `release_media()` stops only
-  the unit for the device it was given. Utah's hybrid ISO hit this and lets the unit run
-  only in the initrd, with a `systemd-loop@.service.d/` drop-in holding
-  `ConditionPathExists=|/etc/initrd-release` and
-  `ConditionKernelCommandLine=|!utah.live` (dakota-iso `dd1b2274`,
-  `image-installer/utah/iso/raw/src/usr/lib/systemd/system/systemd-loop@.service.d/50-utah-live.conf`;
-  Krytis's marker would be `dakota.live`). To check: boot the ISO with QEMU
-  `media=cdrom` and run `losetup -l` in the live session. #1945's test should boot the
-  ISO both as a CD-ROM and as a USB disk, as Utah's publish gate does.
+- **A start from a DVD drive needs files the image's initramfs lacks (#1947).** The hybrid
+  GPT is written for 512-byte sectors, so on a 2048-byte optical drive (how VM apps such
+  as GNOME Boxes attach an ISO) the kernel finds no partitions. udev's `99-systemd.rules`
+  then starts `systemd-loop@<drive>.service`, which attaches a loop device that has them.
+  dracut puts that rule in every initramfs, but the unit and `systemd-dissect` only with
+  its `systemd-import` module. Without them the start waits for
+  `/dev/disk/by-label/dakota-live` and ends in the emergency shell, while the same ISO
+  starts from a USB stick. `build.py`'s `live_hook()` copies both from the image into
+  `live.cpio`, so the signed and unsigned live starts have them. A signed live UKI from
+  before that change still fails: publish a new one. `--media dvd` in the install test
+  covers it.
+- **The disc stays attached once after switch-root.** Utah's hybrid ISO got a second loop
+  device there (dakota-iso `dd1b2274`) and needed a `systemd-loop@.service.d/` drop-in.
+  Krytis doesn't (systemd 262, 2026-12-23): one loop device in the live session, and the
+  disc can be ejected after the install. `--media dvd` checks both.
 - **No hand-over to account setup.** Dakota's installer calls `HandOver()` once the data is
   moving, which ends the live session so GDM's initial setup creates the account. Krytis
   has no GDM, and the service creates the account itself (§ The installer service), so

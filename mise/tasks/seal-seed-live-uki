@@ -18,7 +18,8 @@
 #   initrd     iso/live-initramfs.bst: the image's initramfs without the NVIDIA and
 #              nouveau drivers (~129 of ~243 MB), named for its kernel version,
 #              which must equal the image's
-#   initrd     Dakota's live.cpio hook (sprout + zram), from the image's modules
+#   initrd     Dakota's live.cpio hook (sprout + zram), from the image's modules, and
+#              the image's systemd-loop@.service for a start from a disc (#1947)
 #   cmdline    build.py's live_options() for the image's boot image ID, which is
 #              read from the sealed UKI's own signed .cmdline
 # All three come from files/live-iso/build.py's functions (live-uki-parts.py), so
@@ -103,8 +104,13 @@ UNAME=$(python3 scripts/live-uki-id.py section "${WORK}/krytis.efi" .uname | tr 
 podman cp "${CTR}:/usr/lib/os-release" "${WORK}/image-os-release"
 # The certificate the image's systemd-boot trusts, for the --attach check below.
 podman cp "${CTR}:/usr/lib/krytis/secure-boot/krytis-db.cer" "${WORK}/image-db.cer" 2>/dev/null || true
-mkdir -p "${WORK}/root/usr/lib/bootc" "${WORK}/modules/kernel/drivers/block" "${WORK}/modules/kernel/lib"
+mkdir -p "${WORK}/root/usr/lib/bootc" "${WORK}/root/usr/bin" "${WORK}/root/usr/lib/systemd/system" \
+    "${WORK}/modules/kernel/drivers/block" "${WORK}/modules/kernel/lib"
 podman cp "${CTR}:/usr/lib/bootc/kargs.d" "${WORK}/root/usr/lib/bootc/kargs.d"
+# For a start from an optical disc (#1947).
+for f in usr/bin/systemd-dissect usr/lib/systemd/system/systemd-loop@.service; do
+    podman cp "${CTR}:/${f}" "${WORK}/root/${f}"
+done
 podman cp "${CTR}:/usr/lib/modules/${UNAME}/vmlinuz" "${WORK}/vmlinuz"
 podman cp "${CTR}:/usr/lib/modules/${UNAME}/kernel/drivers/block/zram" "${WORK}/modules/kernel/drivers/block/zram"
 for dir in lz4 842; do
@@ -140,7 +146,7 @@ if [[ "$(sha256sum "${WORK}/vmlinuz" | cut -d' ' -f1)" != "$(cat "${KERNEL_SUM}"
 fi
 
 echo "==> [3/5] The live hook and command line (files/live-iso/build.py)..."
-python3 files/live-iso/live-uki-parts.py hook "${WORK}/modules" "${WORK}/live.cpio"
+python3 files/live-iso/live-uki-parts.py hook "${WORK}/modules" "${WORK}/root" "${WORK}/live.cpio"
 python3 files/live-iso/live-uki-parts.py cmdline "${WORK}/root" "${IMAGE_ID}" > "${WORK}/cmdline"
 cat "${WORK}/cmdline"
 printf 'payload_config=%s\nimage_id=%s\nuname=%s\ninitramfs_sha256=%s\n' \
