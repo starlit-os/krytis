@@ -1297,6 +1297,26 @@ there. But one rebuild needed several manual restarts. `cache-warm.yml` now sets
 minutes (self-hosted jobs may run up to 5 days). A hosted runner's 6h limit is one reason
 its Blacksmith fallback was dropped (#1127).
 
+### A slow bow must not hold the runner: `bst-push-guard.py`
+
+`timeout-minutes` can't tell a toolchain rebuild from a stuck upload. On 2026-12-20, run
+50594167278 finished its last build 8 minutes in, then spent the rest of the 24h pushing to
+bow at about 0.4 MB/s. Three PR builds waited about 12h40 behind it, and a publish 21h. bow
+had just moved hosts, so its cache was empty and every artifact had to be sent again, over a
+path that dropped full-size packets. Once that was fixed, run 50783014518 sent 317 artifacts
+and 584 sources in 10 minutes.
+
+cache-warm now runs `bst` through `scripts/bst-push-guard.py --limit-minutes 60`, which stops
+it once push jobs are all that has run for an hour (#2233) and fails the job with an error
+that names the uploads still going. The local cache keeps everything built, so the next warm
+resumes. **When you see that error, check bow and the network path to it, not the build.**
+
+The guard reads bst's log. As of bst 2.8.2 a job's own `START` and `SUCCESS` lines end in its
+`.log` path, but `SKIPPED` and `FAILURE` print a message instead (`SKIPPED Pull`). A pattern
+that expects the path everywhere leaves every skipped pull "running", and the guard then never
+fires. Replay a real run's log after changing it; `mise run bst-push-guard-test` covers both
+forms offline.
+
 ### Reading a cache-warm run: the cache report
 
 cache-warm writes a job summary rendered by `scripts/cache-summary.py`, the same way
@@ -1766,7 +1786,7 @@ The units target **rootless, user-level** Quadlet
 box with `mise buildbarn:install` / `buildbarn:uninstall` with no `sudo`
 required while the design was being verified. The "system-level later" half
 never happened and is not planned: the design *was* verified here (§ First-
-deploy verification), and production then went to **bow on materia**
+deploy verification), and production then went to **bow**
 (§ Deployed remote: bow), not to a system-level service on a krytis runner
 box. `mise/tasks/buildbarn/install` still installs to `$HOME` only. So these
 units are the local dev/test instance, full stop.
@@ -2015,16 +2035,17 @@ certificate` warning appeared on the very first remote-init attempt and
 self-resolved on retry — treat a single transient auth warning at startup
 as noise if subsequent pushes succeed; only worry if it repeats per-element.
 
-## Deployed remote: bow (materia), JWT bearer token instead of mTLS
+## Deployed remote: bow, JWT bearer token instead of mTLS
 
 The design above (mTLS: CA + per-role client certs) was the **local
 dev-test** design, verified against a Buildbarn instance on the dev
 workstation. krytis's own `project.conf` now points at a real deployed
-instance instead — `bst-cache.werewolf-stonecat.ts.net:7981`/`:7982`, on `bow`, managed
-by a separate repo (`materia`, a GitOps Podman orchestration project —
-see `specs/plans/issue-28-bst-cache-krytis.md` and
-`specs/plans/issue-28-krytis-handoff.md` there for the full server-side
-design, deployment, and handoff). **The auth model changed** during that
+instance instead — `bst-cache.werewolf-stonecat.ts.net:7981`/`:7982`, on `bow`.
+Since 2026-12-19 its config lives in `kitten-lily/home-network` (private),
+`cluster/workloads/buildbarn/`. Before that it was in `materia`, whose
+`specs/plans/issue-28-bst-cache-krytis.md` and
+`specs/plans/issue-28-krytis-handoff.md` still hold the original server-side
+design and handoff. "The materia side" below means that original deployment. **The auth model changed** during that
 deployment — not a preference, a hard constraint discovered live:
 
 ### HS256 (mTLS's originally-planned JWT successor) doesn't work — Buildbarn requires an asymmetric algorithm
@@ -2099,20 +2120,20 @@ included here because a connection failure investigated from krytis's
 side (`UNAUTHENTICATED`, `PERMISSION_DENIED`) could plausibly be
 misdiagnosed as a krytis-side problem without this context.
 
-### bow's CAS size and layout live in materia, and its index can outlive its data
+### bow's CAS size and layout live in home-network, and its index can outlive its data
 
-**materia's config is the source of truth for bow:** `kitten-lily/materia`
-`components/buildbarn/config/storage.jsonnet` and `bb-storage.container.gotmpl`.
+**home-network's config is the source of truth for bow** (since 2026-12-19):
+`cluster/workloads/buildbarn/config/storage.jsonnet`. materia's copy is the old host's.
 krytis's `quadlet/buildbarn/` is the local dev/test instance, and its sizes say
 nothing about bow. #1094's first draft read the dev file and called bow's CAS 64 GiB;
 it was 150 GiB.
 
-Since materia#137 the CAS **blocks file** is 600 GiB on bow's root SATA SSD, in
-Buildbarn's recommended 8 old / 24 current / 3 new / 3 spare blocks (~15.8 GiB each,
-which is also the largest blob it can hold). The key-location map (1600 MiB) and the
-persistent state stay on bow's NVMe data volume.
+As of 2026-12-23 the CAS **blocks file** is 200 GiB, in 8 old / 16 current / 3 new /
+3 spare blocks of 6.67 GiB each, which is also the largest blob it can hold. The
+key-location map is 544 MiB. The move started with an empty cache.
 
-Before that, BUG-006 had cut the layout to 2/5/2/1 at 150 GiB. Buildbarn's
+On the old host it was 600 GiB in Buildbarn's recommended 8/24/3/3 (materia#137). Before
+that, BUG-006 had cut the layout to 2/5/2/1 at 150 GiB. Buildbarn's
 `blobstore.proto` warns that too few "old" blocks make the store FIFO instead of
 LRU-like: data is only refreshed into new blocks when it is read from an old one.
 krytis's toolchain is pushed once and never read back from bow, because cache-warm
@@ -2137,7 +2158,8 @@ everything at once. materia's plan for #137 wipes the CAS, AC, FSAC and bb-asset
 index together for that reason.
 
 **Is the key-location map big enough?** Read bb-storage's Prometheus endpoint on
-`:9981` from bow (it is not tunneled):
+`:9981` (it is not tunneled). This is the old host's command; since 2026-12-19 bb-storage
+runs in a cluster pod, so query that pod's port 9981 with the same filter:
 
 ```shell
 sudo podman run --rm --network newt-net docker.io/curlimages/curl -s http://bb-storage:9981/metrics \
@@ -2150,7 +2172,7 @@ on restart, so read them after a full cache-warm. **The metric name depends on t
 bb-storage version.** bow's pinned image exports `buildbarn_blobstore_hashing_key_location_map_*`.
 Upstream renamed it to `buildbarn_lossymap_hash_map_*` on 2026-09-29 (bb-storage
 `677f49d418`), and Buildbarn's current docs use the new name, so a grep for that finds
-nothing on bow and looks like a pass. Measured 2026-10-05 after the 916-artifact repopulate:
+nothing on bow and looks like a pass. Measured on the old host on 2026-10-05 after the 916-artifact repopulate:
 CAS `Inserted` 532,658, `TooManyAttempts` 0, all `too_many` totals 0. [INFERENCE] At
 about 60–70 bytes per record, the 1600 MiB map is about 2% full.
 
@@ -2553,9 +2575,9 @@ session (`{ fnox get BUILDBARN_PUSH_TOKEN; echo; cat probe.py; } | ssh … 'read
 BOW_TOKEN; export BOW_TOKEN; <runner checkout>/.venv/bin/python3 - <cert>'`), which keeps
 the token out of argv. Keep the blobs small (the 2026-10-09 run wrote 264 MiB per
 client). They land in bow's size-bounded CAS and can evict real artifacts
-(§ bow's CAS size and layout live in materia, and its index can outlive its data).
+(§ bow's CAS size and layout live in home-network, and its index can outlive its data).
 
-2026-10-09, single stream of 128 MiB and 4 parallel streams of 32 MiB, in Mbit/s:
+Measured on the old host on 2026-10-09, single stream of 128 MiB and 4 parallel streams of 32 MiB, in Mbit/s:
 
 | Client | Write | Read |
 |---|---|---|
