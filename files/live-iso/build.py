@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Build the seed-and-migrate live ISO from the OCI image.
 
-Ported from projectbluefin/dakota files/live-iso/build.py at 3ca251c
-(#1940); the Krytis changes are marked "Krytis".
+Ported from projectbluefin/dakota files/live-iso/build.py (#1940), in
+sync with the commit in UPSTREAM; the Krytis changes are marked "Krytis".
 
 usage: build.py IMAGE_LAYOUT OUTPUT_DIR [IMAGE_REFERENCE]
 

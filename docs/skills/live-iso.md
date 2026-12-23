@@ -10,7 +10,7 @@ how this one compares with fisherman's, and when fisherman retires:
 
 | Path | What | Upstream |
 |---|---|---|
-| `files/live-iso/` | `build.py` (the whole ISO build), `check-seed.py`, `extract.py`, `fix-layout.py`, `mkcpio.py`, the `initrd/` sprout hook, `installer/` (service, UI, live-session data) | projectbluefin/dakota `files/live-iso/` at `3ca251c` (MIT, `LICENSE.dakota`) |
+| `files/live-iso/` | `build.py` (the whole ISO build), `check-seed.py`, `extract.py`, `fix-layout.py`, `mkcpio.py`, the `initrd/` sprout hook, `installer/` (service, UI, live-session data) | projectbluefin/dakota `files/live-iso/` at the commit in `files/live-iso/UPSTREAM` (MIT, `LICENSE.dakota`) |
 | `elements/iso/installer.bst` | The installer tree `build.py` lays into the seed's `/etc` and `/var`. Ships on the ISO only, never in the image | dakota `elements/iso/installer.bst` |
 | `elements/iso/live-tools.bst` | `files/live-iso/` at `/usr/libexec/dakota-live-iso` | dakota `elements/iso/live-tools.bst` |
 | `elements/iso/tools.bst` | The stack `build.py` runs in: python3, systemd (repart), btrfs-progs, mtools, dosfstools, dconf, bootc (`cfs`), the two above | dakota `elements/iso/tools.bst` |
@@ -25,11 +25,31 @@ entry and the installer, and keeping them makes upstream changes apply cleanly. 
 user-visible strings in `build.py`, the installer's screens and its launcher say Krytis
 (#1942).
 
-To pick up upstream changes, diff a fresh projectbluefin/dakota checkout's
-`files/live-iso/` and `elements/iso/` against `3ca251c`, apply, and move the `3ca251c`
-references here and in the element headers. Dakota's default branch is `testing`, not
-`main`: as of 2026-12-06 `main` doesn't have `files/live-iso/` at all, so diffing against
-`origin/main` shows the whole tree deleted.
+## Syncing with Dakota
+
+`files/live-iso/UPSTREAM` holds the projectbluefin/dakota commit both paths are in sync
+with. `mise run live-iso-drift` lists the commits on Dakota's `testing` that touched
+`files/live-iso/` or `elements/iso/` since then, and `live-iso-drift.yml` runs it every
+Monday and keeps one issue open while there are any (#2161). Go through them commit by
+commit, port or turn down each one, record what was turned down below, and move the commit
+in `UPSTREAM`. Dakota's default branch is `testing`, not `main`: as of 2026-12-06 `main`
+doesn't have `files/live-iso/` at all, so diffing against `origin/main` shows the whole
+tree deleted.
+
+**Turned down in the sync to `e7f3fb6` (2026-12-23, #2161).** A later upstream commit that
+builds on one of these needs the same answer:
+
+| Dakota | Why Krytis doesn't have it |
+|---|---|
+| `6ab1de7` `hold_nvidia_back()` | It keeps an NVIDIA image quiet until the first update moves the machine to the non-NVIDIA one. Krytis has one image, so `configure_target()` never switches |
+| `c8aa37b` hand-over cover, `CreateTransientDisplay`, GDM timed login (`0d1d08d`) | No GDM and no hand-over (§ Known limits) |
+| `c8aa37b` QR code, `0d1d08d` unlock choice and `luksAddKey` | Krytis's LUKS key is the passphrase; there is no recovery key to show (§ The installer service) |
+| `c8aa37b` `icon.py` | Picks one of Bluefin's dinosaurs |
+| `0d1d08d` `rootflags=x-systemd.device-timeout=infinity` | The image's own `50-root-device-timeout.toml` karg has it, inside the signed UKI |
+| `0d1d08d` `polkit-live.rules`, `sudoers-live` | They make the live user root without a prompt. The installer doesn't need it, and the owner decided against it (2026-12-23) |
+| `ac18d90` basic graphics entry | It is a second Type 1 entry with `nomodeset`. The published ISO boots the signed live UKI, whose command line is frozen, so it would only reach unsigned test ISOs |
+| `ac18d90` GNOME lock and power dconf keys | Noctalia locks and suspends, not GNOME (§ The installer screens) |
+| `ac18d90` strength bar | The pages show the policy's reason as text. `strength.py` itself is ported |
 
 ## Why the ISO is built outside BuildStream, from the published image
 
@@ -218,9 +238,15 @@ Krytis changes from #1941:
   Reviewer on #1955). Verified in the VM: `nobody` is refused, and `live` calling from a
   `systemd-run --uid=live` service, outside any session, is let in.
 - **`Install(device, ident, options)` options:** `encrypt` (default true), `passphrase`
-  (at least 8 characters; it is the LUKS key, there is no recovery key), `fido2` (default:
+  (it is the LUKS key, there is no recovery key), `fido2` (default:
   a key is plugged in), `fido2-pin`, `tpm2` (default false), `user-name`, `real-name`,
   `password`, `keymap`, `timezone`. Everything is checked before the disk is touched.
+  The passphrase and the account password have to pass the image's password policy
+  (`strength.py`, libpwquality with `/etc/security/pwquality.conf`: 8 characters, not a
+  dictionary word). `homectl create` applies the same policy, but only after the disk is
+  erased, so before #2161 a weak password cost the user the account page's work and the
+  first boot asked again on the VT. The screens call the same module, so they never pass
+  what the service refuses.
   `GetEncryptionOptions()` returns whether TPM enrollment is available and the security keys
   plugged in, for the encryption page (§ The installer screens).
 - **The account** is created with `homectl create` and krytis-firstboot's settings
@@ -373,6 +399,19 @@ the service checks everything again before it erases anything.
   Reviewer on #1983, whose suggested fix (apply the chosen layout before the passphrase)
   would have broken a non-US passphrase at boot. Making the start-up prompt itself use
   the chosen keymap is #1989 (an ESP credential or signed add-ons; deferred).
+- **A failed start keeps what was typed** (#2161). Preparing the disk can fail and be tried
+  again. The pages and `Install`'s options are dropped only once the service says
+  `installing`, so the user picks a disk again and pages through. Don't clear them when
+  `Install` returns: it returns before the disk is touched.
+- **The apps notice** (#2161). The service starts `flatpak preinstall` as the transient
+  unit `dakota-flatpak-preinstall` when the install is finished, and the last page says the
+  apps are coming. The window asks systemd, not the service, because "Keep Using Krytis"
+  stops the service. Closing the page keeps the process alive without a window
+  (`hold()`) until the unit ends, to send the notification.
+- **The window's Wayland app ID is the program name**, `installer.py` for a script, not the
+  `application_id`. `GLib.set_prgname()` sets it to `org.projectbluefin.Installer`, the
+  desktop entry's name; without a match the window has no icon and notifications have no
+  app.
 - **The disk page's header button** says Continue and is visible only on the disk page;
   the later pages have their own button. On the later pages it would start the flow over.
 - **No Secure Boot switch.** Dakota's switch was about enrolling Dakota's own key. A
@@ -448,7 +487,7 @@ account yet; the socket is in the 0700 work directory, disposable VMs only):
   drives the service with `gdbus` like the screens will (§ The installer service):
   refusals first (a non-admin caller, including a non-admin `Install` with a valid disk
   identity, after which the disk must still have no partitions; a changed disk identity;
-  a short passphrase; FIDO2 with no key), then an install with an account, `keymap=de` and
+  a short passphrase; a weak account password; FIDO2 with no key), then an install with an account, `keymap=de` and
   `timezone=Europe/Stockholm`. It reads Krytis's db certificate from the live root, which
   is the same image the disk gets, and checks that the installer's MOK request
   (the `MokNew` variable, one X.509 signature list) holds exactly that certificate.

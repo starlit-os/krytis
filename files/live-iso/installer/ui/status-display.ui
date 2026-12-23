@@ -87,6 +87,24 @@
               </object>
             </child>
             <child>
+              <object class="AdwPreferencesGroup" id="AppsNote">
+                <property name="visible">False</property>
+                <property name="width-request">460</property>
+                <child>
+                  <object class="AdwActionRow" id="AppsRow">
+                    <child type="prefix">
+                      <object class="AdwSpinner" id="AppsSpinner"/>
+                    </child>
+                    <child type="prefix">
+                      <object class="GtkImage" id="AppsIcon">
+                        <property name="visible">False</property>
+                      </object>
+                    </child>
+                  </object>
+                </child>
+              </object>
+            </child>
+            <child>
               <object class="GtkBox" id="FinishButtons">
                 <property name="visible">False</property>
                 <property name="halign">center</property>

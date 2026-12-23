@@ -1,0 +1,55 @@
+#!/usr/bin/env bash
+#MISE description="List projectbluefin/dakota's changes to the live installer since the commit Krytis last synced (#2161)"
+#USAGE flag "--issue" help="With changes: open an issue listing them, or update the open one (CI: live-iso-drift.yml)"
+
+# files/live-iso/ and elements/iso/ are copies with Krytis's changes in them, so
+# neither Renovate nor `bst source track` can follow them. The synced commit is in
+# files/live-iso/UPSTREAM. Exits 0 with or without changes; anything else is an
+# error, so a failed fetch never reads as "nothing new".
+#
+# Needs network. --issue needs gh with write access to Krytis's issues.
+
+set -euo pipefail
+
+cd "$(git rev-parse --show-toplevel)"
+UPSTREAM=https://github.com/projectbluefin/dakota
+BRANCH=testing
+PATHS=(files/live-iso elements/iso)
+REPO=starlit-os/krytis
+TITLE="Sync live installer with Dakota"
+
+PIN=$(grep -v '^#' files/live-iso/UPSTREAM)
+[[ "$PIN" =~ ^[0-9a-f]{40}$ ]] || { echo "ERROR: files/live-iso/UPSTREAM holds no commit" >&2; exit 1; }
+
+work=$(mktemp -d)
+trap 'rm -rf -- "$work"' EXIT
+# History and trees only: file contents are fetched when a diff asks for them.
+git clone --quiet --bare --filter=blob:none --single-branch --branch "$BRANCH" "$UPSTREAM" "$work/dakota"
+up() { git -C "$work/dakota" "$@"; }
+up merge-base --is-ancestor "$PIN" "$BRANCH" ||
+    { echo "ERROR: $PIN is not on $UPSTREAM $BRANCH" >&2; exit 1; }
+
+commits=$(up log --reverse --format="- [\`%h\`]($UPSTREAM/commit/%H) %cs %s" "$PIN..$BRANCH" -- "${PATHS[@]}")
+if [ -z "$commits" ]; then
+    echo "Up to date with $BRANCH: nothing changed in ${PATHS[*]} since ${PIN:0:7}."
+    exit 0
+fi
+# Upstream's "(#123)" would link to Krytis's own issues, and a bare @name notifies.
+commits=$(sed -E 's|\(#([0-9]+)\)|(dakota#\1)|g; s|(^\|[^`[:alnum:]])@([[:alnum:]])|\1\2|g' <<<"$commits")
+echo "$commits"
+[ "${usage_issue:-false}" = true ] || exit 0
+
+body="projectbluefin/dakota changed \`files/live-iso/\` or \`elements/iso/\` on \`$BRANCH\` since \`${PIN:0:7}\`, the commit Krytis's live installer is in sync with:
+
+$commits
+
+Port or turn down each one, then move the commit in \`files/live-iso/UPSTREAM\` (\`docs/skills/live-iso.md\` § Syncing with Dakota).
+
+\`mise run live-iso-drift\` keeps this list up to date."
+number=$(gh issue list --repo "$REPO" --state open --limit 1000 --json number,title \
+    --jq "map(select(.title == \"$TITLE\")) | .[0].number // empty")
+if [ -n "$number" ]; then
+    gh issue edit "$number" --repo "$REPO" --body "$body"
+else
+    gh issue create --repo "$REPO" --title "$TITLE" --label effort:S --body "$body"
+fi

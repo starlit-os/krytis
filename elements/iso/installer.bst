@@ -3,12 +3,12 @@
 # the ISO only: nothing here is in the image, and the installer removes it
 # after the install (cleanup-paths is its list).
 #
-# Ported from projectbluefin/dakota elements/iso/installer.bst at 3ca251c
-# (#1940). Krytis changes: runtime-gnu instead of Dakota's
+# Ported from projectbluefin/dakota elements/iso/installer.bst (#1940),
+# in sync with the commit in files/live-iso/UPSTREAM. Krytis changes: runtime-gnu instead of Dakota's
 # core/sandbox-tools.bst for the shell, and the Noctalia and Umbriel settings
 # new accounts get, for the live user (#2160). Update path: local sources
-# only, nothing to track; changes upstream are picked up by hand
-# (docs/skills/live-iso.md).
+# only; mise run live-iso-drift reports what changed there
+# (docs/skills/live-iso.md § Syncing with Dakota).
 kind: manual
 
 build-depends:
@@ -38,7 +38,7 @@ config:
   build-commands:
     - |
       glib-compile-resources --sourcedir=ui \
-        --target=org.gnome.Installer.gresource ui/gresources.xml
+        --target=org.projectbluefin.Installer.gresource ui/gresources.xml
       mkdir dconf.d
       cp data/dconf-live.ini dconf.d/live
       dconf compile dconf-user dconf.d
@@ -48,8 +48,8 @@ config:
     - |
       etc="%{tree}/etc" var="%{tree}/var"
       install -Dm755 -t "$var/opt/dakota-installer" daemon.py cleanup.py ui/installer.py
-      install -Dm644 -t "$var/opt/dakota-installer" disks.py origin.py
-      install -Dm644 -t "$var/opt/dakota-installer" org.gnome.Installer.gresource
+      install -Dm644 -t "$var/opt/dakota-installer" disks.py origin.py strength.py
+      install -Dm644 -t "$var/opt/dakota-installer" org.projectbluefin.Installer.gresource
       install -Dm644 -t "$etc/xdg/autostart" data/org.projectbluefin.Installer.desktop
       install -Dm644 -t "$etc/dbus-1/system.d" data/org.gnome.Installer1.conf
       install -Dm644 -t "$etc/systemd/system" data/dakota-installer.service \

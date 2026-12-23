@@ -526,7 +526,8 @@ does not prove the element's patches still apply, above.
 *Source: dakota `097cf10..f7c4e1a`.* Krytis's `files/live-iso/` is forked from dakota
 `3ca251c`, and nothing changed there upstream between `3ca251c` and `097cf10`, so the
 post-fork installer work all lands in this range. No code was ported in this pass, so the
-`3ca251c` base named in `docs/skills/live-iso.md` stays.
+`3ca251c` base stayed until the sync in #2161 (`docs/skills/live-iso.md` § Syncing with
+Dakota).
 
 - **Releasing a disk that held a system before** (`0d1d08d`). → `docs/skills/live-iso.md`
   § The installer service; port tracked in #2165.

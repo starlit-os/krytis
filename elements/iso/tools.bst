@@ -2,8 +2,8 @@
 # as a `bst shell` sandbox to build the seed-and-migrate live ISO from the
 # published, already signed :sealed image (docs/skills/live-iso.md).
 #
-# Ported from projectbluefin/dakota elements/iso/tools.bst at 3ca251c
-# (#1940). Krytis differences:
+# Ported from projectbluefin/dakota elements/iso/tools.bst (#1940),
+# in sync with the commit in files/live-iso/UPSTREAM. Krytis differences:
 # - No iso/live.bst. Dakota can also build the ISO entirely inside
 #   BuildStream from oci/bluefin.bst; Krytis builds it only from the
 #   published image, because the sealed image is signed at publish with
