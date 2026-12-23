@@ -1793,8 +1793,8 @@ bootc constructs the BLS (Boot Loader Specification) entry title from os-release
 
 **Pitfall:** If `VERSION_ID` equals the codename (e.g. `"Krytis"`) and `PRETTY_NAME` already includes that name (e.g. `"StarlitOS Krytis"`), the entry shows `StarlitOS Krytis (Krytis)` — redundant. Without `IMAGE_VERSION`, the BLS conf filename leaks into the title as a third segment.
 
-**Fix pattern** (in `elements/core/os-release.bst`):
-- Set `VERSION_ID` to `%{image-version}` (e.g. `25.08.202606201613`) — a real version number
+**Fix pattern** (`elements/core/os-release.bst` writes the branch; `scripts/oci-assemble.py` stamps the full version into the finished image, #2065):
+- Set `VERSION_ID` to the full image version (e.g. `25.08.202606201613`) — a real version number
 - Set `IMAGE_VERSION` to the same value so bootc has an explicit version field
 - Make `PRETTY_NAME` static (e.g. `"StarlitOS Krytis"`) so the codename is preserved in the human display name independent of `VERSION_ID`
 - Keep the codename in `VERSION` for human-readable context (e.g. `"25.08.202606201613 (Krytis Edition)"`)

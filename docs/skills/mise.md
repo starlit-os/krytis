@@ -238,6 +238,14 @@ process whose parent is `systemd --user` is an orphan.
   `bst` and `validate` tasks declare `depends=["generate-image-version"]` so it's always
   regenerated automatically. `mise bootstrap` also generates it for fresh clones.
   Manual `mise generate-image-version` is only needed if you want to regenerate without building.
+- **The version is stamped at OCI assembly, not in the graph** (#2065). `core/os-release.bst`
+  writes only the branch (`26.08`), which is also what the initrd's `initrd-release` shows.
+  `scripts/oci-assemble.py` turns that into the full `VERSION`/`VERSION_ID` in the finished
+  image's `/usr/lib/os-release` and appends `IMAGE_VERSION` and `KRYTIS_COMMIT`, before
+  `lint`, `seal-uki` or ukify read it. Don't use the version in an element: it moves with
+  every image commit, and in `core/os-release.bst` it rebuilt the initrd and everything above
+  it each time. Consequences: an artifact checked out with `bst` has no version, and the
+  image's version is that of the `load-image` run that assembled it.
 - **The image version is stamped in UTC** (#2153). `generate-image-version` formats the stamp
   commit's committer time with `TZ=UTC git log --date=format-local:%Y%m%d%H%M`. Plain
   `--date=format:` uses the zone recorded in the commit, and a GitHub merge commit records the
@@ -328,7 +336,7 @@ stops on that status before the tag moves. It also writes the new state to a `mk
 before moving the tag, serializes loads into one tag on a per-tag lock in
 `$XDG_RUNTIME_DIR` (shared by every worktree), and puts the tag back if the final rename
 fails and the tag still holds its own image. It runs and hashes one private copy of the
-assembler, so the recorded hash always matches the code that produced the image. `mise run oci-assemble-test` covers each of those failures.
+assembler and of the version stamp, so the recorded hashes always match what produced the image. `mise run oci-assemble-test` covers each of those failures.
 
 Two things this replaces `build-oci` for, and why each matters:
 
@@ -343,7 +351,7 @@ Two things this replaces `build-oci` for, and why each matters:
   hardlinks, which the CAS cannot carry at all.
 - **A reproducible image ID.** The config is written with `created` = 2011-11-11 11:11:11
   (BuildStream's fixed timestamp, which `build-oci` also used) and canonical JSON, so the
-  same artifact always gives the same image ID. `podman import` would not: it stamps the
+  same artifact and version stamp always give the same image ID. `podman import` would not: it stamps the
   current time into the config and podman 6.2.1 has no option to fix it.
 
 `mise run oci-layer-diff <old> <new>` compares two images entry by entry (type, mode,
@@ -353,11 +361,11 @@ atomic load against fixture tars.
 
 ### Skipping the load when the artifact is unchanged
 
-`load-image` records `<bst-full-key> <sha256 of scripts/oci-assemble.py> <podman-image-id>`
-in `.load-image-state` (gitignored) after every successful load. Before the checkout, it
+`load-image` records `<bst-full-key> <sha256 of scripts/oci-assemble.py> <podman-image-id>
+<sha256 of include/image-version.yml>` in `.load-image-state` (gitignored) after every successful load. Before the checkout, it
 recomputes `oci/krytis/image.bst`'s full cache key
-(`bst show --deps none --format '%{full-key}'`) and skips the load if the key and the
-assembler's hash match the recorded ones *and* `podman image inspect
+(`bst show --deps none --format '%{full-key}'`) and skips the load if the key, the
+assembler's hash and the stamp's hash match the recorded ones *and* `podman image inspect
 localhost/krytis-input:latest` still resolves to the recorded image ID. The assembler's
 hash is there because the BuildStream key no longer covers how the layer is assembled: a
 change to `scripts/oci-assemble.py` alone must reload, and it is also in
@@ -372,10 +380,8 @@ inherited by child processes" section below).
 
 This is safe because BST's cache key is a pure function of an element's
 sources and every build dependency's own key — `bst artifact checkout` for a
-given key always extracts byte-identical tar content from CAS. `oci/os-release.bst`
-bakes `%{image-version}`/`%{commit}` into the image, so **any** new commit
-changes the key by design (every load is stamped with the commit that
-produced it) — the skip only fires on a genuinely unchanged working tree.
+given key always extracts byte-identical tar content from CAS. A new image commit
+moves the stamp and so reloads, even when the key is unchanged (#2065).
 
 The task also declares `#MISE sources=[...]`/`outputs=[".load-image-state"]`,
 so `mise load-image` (run directly, not through the `build` task's raw

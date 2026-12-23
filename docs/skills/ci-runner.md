@@ -101,8 +101,8 @@ See #794 for the original cost/sizing rationale and #1145 for the move.
 
 Besides daily and manual runs, pushes to `main` that touch a core junction,
 its patches, overrides, project configuration or BuildStream dependencies trigger
-`cache-warm.yml` (#2059). Keep the path filter narrow. Even a version stamp
-change alone can occupy the shared VPS for about 15 minutes. All three triggers
+`cache-warm.yml` (#2059). Keep the path filter narrow: a warm that rebuilds
+only the image's top elements still occupies the shared VPS for about 10 minutes. All three triggers
 share the same concurrency group, so an active warm finishes while only the
 latest pending run waits. PR builds can still start before the cache is warm (#2060).
 
@@ -1453,10 +1453,7 @@ On `2539677` the whole closure shows 734 `not cached` lines in `bst artifact sho
 Publish's own history agrees: every successful run since 2026-09-06 compiled 0–13
 elements (`Build Queue: processed N`). A change to krytis's own elements can
 invalidate at most krytis's 115 (junction elements never depend on krytis's), so
-hundreds means a junction bump nobody warmed. Keys depend on
-`include/image-version.yml`, so the task regenerates it first exactly as
-`load-image` does — skip that and the check answers for a different key than the
-build uses.
+hundreds means a junction bump nobody warmed.
 
 ---
 
@@ -2376,9 +2373,12 @@ oci/krytis/stack.bst, oci/krytis/manifest.bst, oci/krytis/runtime.bst,
 oci/krytis/filesystem.bst, oci/krytis/image.bst
 ```
 
-All 8 sit downstream of `mise run generate-image-version`'s stamp in
+**Since #2065 the stamp is no longer in the graph**, so these 8 match too, whatever the
+commit. The rest of this section is how it worked before.
+
+All 8 sat downstream of `mise run generate-image-version`'s stamp in
 `include/image-version.yml`. `core/os-release.bst` and `oci/os-release.bst`
-bake it in, and the other six depend on them. Those two runs were at
+baked it in, and the other six depend on them. Those two runs were at
 different stamps. **Since 2026-11-04 the stamp is the last commit that changed
 the image, not HEAD.** It is the newest first-parent commit that touches
 `elements/`, `files/`, `patches/`, `project.conf`, `include/`, a `Containerfile`

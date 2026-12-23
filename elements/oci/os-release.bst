@@ -16,22 +16,12 @@ build-depends:
 variables:
   strip-binaries: ""
 
-environment:
-  IMAGE_VERSION: "%{image-version}"
-  KRYTIS_COMMIT: "%{commit}"
-
 config:
   install-commands:
     - |
       install -Dm0644 %{indep-libdir}/os-release -t %{install-root}%{indep-libdir}
       install -Dm0644 %{indep-libdir}/system-release -t %{install-root}%{indep-libdir}
       install -Dm0644 %{sysconfdir}/issue -t %{install-root}%{sysconfdir}
-
-    - |
-      cat >> "%{install-root}%{indep-libdir}/os-release" <<EOF
-      IMAGE_VERSION="${IMAGE_VERSION}"
-      KRYTIS_COMMIT="${KRYTIS_COMMIT}"
-      EOF
 
     - |
       mkdir -p %{install-root}%{sysconfdir}/

@@ -10,8 +10,9 @@
 #                                            (an artifact tar) and load it
 #
 # The state line is "<image.bst key> <sha256 of scripts/oci-assemble.py>
-# <image ID>": the BuildStream key no longer covers how the layer is assembled,
-# so a change to the assembler alone must force a reload.
+# <image ID> <sha256 of include/image-version.yml>": the BuildStream key covers
+# neither how the layer is assembled nor the version stamped into it (#2065), so
+# a change to either alone must force a reload.
 #
 # `load` is atomic: the image is pulled under a temporary tag, and <tag> and
 # the state file only change after every step has succeeded, including
@@ -21,11 +22,13 @@
 # promoted. A failure leaves the previous <tag>, the previous state and no
 # temporary tag or layout behind. Loads into one tag are serialized on a
 # per-tag lock in $XDG_RUNTIME_DIR.
-# OCI_ASSEMBLE overrides the assembler path (load-image-test uses it).
+# OCI_ASSEMBLE and OCI_STAMP_FILE override the assembler and stamp paths
+# (oci-assemble-test uses them).
 set -euo pipefail
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
 ASSEMBLE="${OCI_ASSEMBLE:-${HERE}/oci-assemble.py}"
+STAMP_FILE="${OCI_STAMP_FILE:-${HERE}/../include/image-version.yml}"
 # Free space the layout needs: the uncompressed layer (6.8 GB as of
 # 2026-12-12) plus headroom. load-image-test lowers it for its fixtures.
 NEED_KB="${OCI_LOAD_NEED_KB:-$((9 * 1024 * 1024))}"
@@ -40,7 +43,8 @@ state)
 fresh)
     tag=$2 state_file=$3 key=$4
     [ -f "$state_file" ] || exit 1
-    read -r prev_key prev_hash prev_id < "$state_file" || exit 1
+    read -r prev_key prev_hash prev_id prev_stamp < "$state_file" || exit 1
+    [ -f "$STAMP_FILE" ] && [ "$prev_stamp" = "$(sha256sum < "$STAMP_FILE" | cut -d' ' -f1)" ] || exit 1
     [ "$prev_key" = "$key" ] && [ "$prev_hash" = "$(assembler_hash)" ] || exit 1
     cur_id=$(podman image inspect "$tag" --format '{{.Id}}' 2>/dev/null) || exit 1
     [ "$cur_id" = "$prev_id" ]
@@ -76,25 +80,28 @@ load)
     layout=$(mktemp -d -p "$tmpbase" krytis-oci-load.XXXXXX)
     tmp_tag="${tag%:*}:load-$$"
     state_tmp=""
-    # Run and hash one private copy, so an edit to the assembler mid-load
-    # can't record a hash for code that didn't produce this image.
+    # Use and hash private copies, so an edit to the assembler or the stamp
+    # mid-load can't record a hash for something that didn't produce this image.
     assembler=$(mktemp -p "$tmpbase" krytis-oci-assemble.XXXXXX)
+    stamp=$(mktemp -p "$tmpbase" krytis-oci-assemble.XXXXXX)
     cleanup() {
         rm -rf -- "$layout"
-        rm -f -- "$assembler"
+        rm -f -- "$assembler" "$stamp"
         [ -z "$state_tmp" ] || rm -f -- "$state_tmp"
         podman untag "$tmp_tag" "$tmp_tag" >/dev/null 2>&1 || true
     }
     trap cleanup EXIT
     cat -- "$ASSEMBLE" > "$assembler"
+    cat -- "$STAMP_FILE" > "$stamp"
+    stamp_sha=$(sha256sum < "$stamp" | cut -d' ' -f1)
     assembler_sha=$(sha256sum "$assembler" | cut -d' ' -f1)
-    "$@" | python3 -I "$assembler" "$layout"
+    "$@" | python3 -I "$assembler" "$layout" "$stamp"
     id=$(podman pull -q "oci:${layout}")
     podman tag "$id" "$tmp_tag"
     # Write the new state before promoting, so a state dir that can't be
     # written fails while <tag> still holds the previous image.
     state_tmp=$(mktemp "${state_file}.XXXXXX")
-    echo "$key $assembler_sha $id" > "$state_tmp"
+    echo "$key $assembler_sha $id $stamp_sha" > "$state_tmp"
     prev_id=$(podman image inspect "$tag" --format '{{.Id}}' 2>/dev/null || true)
     podman tag "$id" "$tag"
     if ! mv -f "$state_tmp" "$state_file"; then
