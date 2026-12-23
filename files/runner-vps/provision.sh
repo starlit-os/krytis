@@ -30,7 +30,7 @@ apt-get update -qq
 #     live/src/build-iso.sh to assemble the FAT ESP image without a loop
 #     mount (unprivileged-container-friendly).
 #   - rclone: uploaded the sealed ISO to Cloudflare R2 (#867) until #2168
-#     moved that upload to build-iso.yml's hosted publish-r2 job, which pins
+#     moved that upload to a hosted publish-r2 job, which pins
 #     its own rclone in mise.toml. No workflow on this box needs it now; it
 #     stays only until the next re-provision drops it.
 #     Unpinned, but not floorless, unlike the rest of this list: the

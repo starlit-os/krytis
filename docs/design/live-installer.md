@@ -132,6 +132,11 @@ meets the criteria below avoids a period with no tested installer.
    are the cases fisherman's `iso-install-test` and `luks-install-test` cover today.
 2. Our kernel carries the btrfs fs-verity fix (#1881, gap 1).
 
+**Both held on 2026-12-23**, with the owner's go: #1881 is closed, and `live-iso-install-test`
+passed plain (42/42) and encrypted (44/44) with the published `:sealed` image
+(`sha256:4beafeed…`, tested in #2228). The public download switches first, then fisherman's
+code goes (#1947).
+
 FIDO2 unlock on hardware (#1946) and TPM aren't retirement criteria: fisherman offers
 neither today, so the new ISO already covers more than it.
 

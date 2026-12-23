@@ -39,10 +39,9 @@ reboot. With Secure Boot on and no key enrolled, shim refuses to start krytis
 
 ## Booting the live ISO with Secure Boot on
 
-The **sealed** ISO (`krytis-live-sealed.iso`, the one https://iso.ririi.dev serves) boots
-with Secure Boot on and the factory keys, through the same chain as an install: shim →
-Krytis-signed systemd-boot → a signed live image (#1822). The unsealed ISO
-(`krytis-live.iso`) isn't signed and needs Secure Boot off.
+The ISO from https://iso.ririi.dev (`krytis-live-sealed.iso`) boots with Secure Boot on and
+the factory keys, through the same chain as an install: shim → Krytis-signed systemd-boot
+→ a signed live image (#1822, #1943).
 
 The first time, the PC doesn't know the Krytis key yet, so you enroll it from the ISO.
 The screens, by their titles as shim 16.1 draws them (checked in a VM, 2026-12-05):
@@ -55,7 +54,7 @@ The screens, by their titles as shim 16.1 draws them (checked in a VM, 2026-12-0
    at step 1.
 3. **`Perform MOK management`**: choose **Enroll key from disk**.
 4. **`Select Key`**, with a warning to make sure the key is genuine (step 5 shows how):
-   the list has one volume, **`ESP`** (the ISO's boot image). Open it and choose
+   the list has one volume, **`DAKOTA`** (the ISO's boot partition). Open it and choose
    **`Enroll Krytis Secure Boot key.cer`**.
 5. **`[Enroll MOK]`**: choose **Continue**. **View key 0** shows the certificate first,
    if you want to check it: subject and issuer `CN=Database Key`, and a SHA-1
@@ -80,10 +79,8 @@ firmware doesn't trust Microsoft's third-party UEFI CA, which signed shim. Some
 Secured-core PCs ship that way. Turn on the firmware option that allows it (often
 "Allow Microsoft 3rd Party UEFI CA"), or turn Secure Boot off.
 
-**Ventoy can't boot the ISO with Secure Boot on.** Ventoy starts the ISO's
-`boot/grub/loopback.cfg`, which loads the kernel directly, not through shim. Write the
-ISO to the stick as an image (`dd`, Fedora Media Writer, balenaEtcher), or turn Secure
-Boot off for Ventoy.
+**Write the ISO to the stick as an image** (`dd`, Fedora Media Writer, balenaEtcher).
+Ventoy and other tools that start an ISO file from their own menu aren't tested.
 
 # Enrolling krytis's own keys (advanced)
 
