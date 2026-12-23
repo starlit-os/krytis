@@ -45,9 +45,8 @@ carry. Other text in Stake is free. **AI policy**: exactly `Yes`, `Partial` or `
 
 | Upstream | Repo | Stake | AI policy | Rules in brief |
 |---|---|---|---|---|
-| vim | `github.com/vim/vim` | Own patch `elements/overrides/vim.bst` (krytis policy, not upstreamable). | Yes | Disclose AI use. An **`Assisted-by: <tool>` trailer is required**. The PR template has "AI involvement is disclosed" / "No AI was used" boxes. No ban. |
 | greetd | `git.sr.ht/~kennylevinsen/greetd`, `github.com/kennylevinsen/greetd` (mirror) | Vuln-remediation patches `elements/desktop/greetd.bst`. | Partial | No project rule. **SourceHut's ToS bans LLM-written or LLM-assisted code, tickets and emails** on the platform. Patches go to `greetd-devel@lists.sr.ht`. |
-| freedesktop-sdk | `gitlab.com/freedesktop-sdk/freedesktop-sdk` | Junction. `elements/overrides/vim.bst` and `elements/overrides/btrfs-progs.bst` mirror its elements. `elements/core/efitools.bst` keeps two of its dropped patches. | No | Nothing in the repo, wiki or the freedesktop.org CoC. Commit subjects are capitalised, imperative, ≤ 50 characters. |
+| freedesktop-sdk | `gitlab.com/freedesktop-sdk/freedesktop-sdk` | Junction. `elements/overrides/btrfs-progs.bst` mirrors one of its elements. `elements/core/efitools.bst` keeps two of its dropped patches. | No | Nothing in the repo, wiki or the freedesktop.org CoC. Commit subjects are capitalised, imperative, ≤ 50 characters. |
 | efitools | `git.kernel.org/pub/scm/linux/kernel/git/jejb/efitools.git` | Patches `elements/core/efitools.bst`. | No | Nothing in the tree. Patches go to `sbsigntools@groups.io`, kernel-style with `Signed-off-by` [INFERENCE]. |
 | btrfs-progs | `git.kernel.org/pub/scm/linux/kernel/git/kdave/btrfs-progs.git`, `github.com/kdave/btrfs-progs` (issues, PRs) | Own patch `elements/overrides/btrfs-progs.bst` (#1302). Bug report kdave/btrfs-progs#1198 (open as of 2026-11-04). Its fix kdave/btrfs-progs#1199 was closed unmerged on 2026-11-02 in favour of the maintainer's kdave/btrfs-progs#1200 (open as of 2026-11-15). | No | Nothing in the tree. Patches go to linux-btrfs@vger.kernel.org or as GitHub PRs, and it cites the kernel's DCO. Its own commits carry `Assisted-by: LLM (<role>)` trailers. The kernel's policy (no agent `Signed-off-by`; it dropped `Assisted-by` on 2026-10-14) is context. |
 | ananicy-cpp | `gitlab.com/ananicy-cpp/ananicy-cpp` | Backport `elements/desktop/ananicy-cpp.bst`. | No | No contributor docs at all. |
@@ -86,8 +85,7 @@ Grouped by what happens to an AI-assisted krytis patch sent as-is:
 - **Refused, whatever the disclosure:** niri, fish-shell, COSMIC, greetd (SourceHut ToS),
   rust-lang/rust (unless pre-arranged), and GNOME modules with a Loupe-style ban. Here a
   patch must be human-written, or it stays a downstream carry.
-- **Accepted with the trailer krytis already writes:** vim (requires `Assisted-by:`).
-  Fedora recommends the same trailer.
+- **Trailer krytis already writes:** Fedora recommends it.
 - **Accepted with disclosure in another form:** Renovate (extent, plus who replies), polkit
   (tool and extent), Pangolin CLI (template field).
   The trailer helps, but the PR body still needs the statement.
@@ -107,19 +105,6 @@ matches krytis's Upstream Gate.
 
 Policy texts and evidence, one subsection per row, in table order. "Checked" lists where
 nothing was found, so an absence is evidenced and not assumed.
-
-### vim
-
-- [CONTRIBUTING.md](https://github.com/vim/vim/blob/master/CONTRIBUTING.md) "Using AI":
-  "When using AI for contributions, please disclose this." AI code must pass
-  `test_codestyle.vim`.
-- [AGENTS.md](https://github.com/vim/vim/blob/master/AGENTS.md): "**`Assisted-by:` is
-  required** when AI was used." It also says `Signed-off-by:` is required, but CONTRIBUTING
-  and the PR template call sign-off "recommended but not required". The commit format is
-  strict: `Problem:` / `Solution:` lines plus `closes:` trailers.
-- Decided in [vim#21318](https://github.com/vim/vim/issues/21318): "Let's use
-  `Assisted-by: <tool>`".
-- As of: CONTRIBUTING.md `632abba51f` (2026-08-23), AGENTS.md `ce7c78578f` (2026-10-14).
 
 ### greetd
 
