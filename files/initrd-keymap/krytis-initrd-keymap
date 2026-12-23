@@ -1,0 +1,35 @@
+#!/usr/bin/bash
+# Write the initrd's /etc/vconsole.conf from the ESP (#1989). See
+# elements/config/initrd-keymap.bst.
+#
+# usage: krytis-initrd-keymap [SOURCE] [TARGET]   (arguments: tests only)
+#
+# SOURCE isn't signed, so anyone who can write to the ESP can change it. Only the
+# five keyboard settings pass, with values that can't be a path or shell syntax.
+# Anything else is dropped, and with nothing left the prompt stays US.
+#
+# Builtins only: the initrd carries few tools.
+set -u
+
+source=${1:-/.extra/global_credentials/krytis.vconsole.cred}
+target=${2:-/etc/vconsole.conf}
+line_re='^(KEYMAP|XKBLAYOUT|XKBMODEL|XKBVARIANT|XKBOPTIONS)=([A-Za-z0-9_.,:()+-]{1,128})$'
+
+out=''
+lines=0
+while IFS= read -r line || [ -n "$line" ]; do
+    lines=$((lines + 1))
+    [ "$lines" -le 16 ] || break
+    if [[ "$line" =~ $line_re ]]; then
+        out+="$line"$'\n'
+    else
+        echo "ignoring line $lines of $source" >&2
+    fi
+done <"$source"
+
+if [ -z "$out" ]; then
+    echo "no keyboard settings in $source; the prompt stays US" >&2
+    exit 0
+fi
+printf '%s' "$out" >"$target"
+echo "start-up prompt: ${out//$'\n'/ }"

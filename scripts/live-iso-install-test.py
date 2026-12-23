@@ -42,7 +42,8 @@ import time
 
 # Throwaway credentials for a disposable VM, made fresh for each run. They only
 # reach the guest through Serial.secret(), which never prints the command.
-PASSPHRASE = secrets.token_urlsafe(18)
+# y and z trade places between US and German keyboards; type_keys() knows no "_".
+PASSPHRASE = "yz" + secrets.token_urlsafe(18).replace("_", "-")
 ACCOUNT_SECRET = secrets.token_urlsafe(18)
 SHORT_SECRET = secrets.token_hex(2)       # 4 characters: under the 8 the service wants
 VALID_SECRET = secrets.token_urlsafe(12)
@@ -230,6 +231,7 @@ class VM:
         self.tpm = None
         self.cert = None
         self.live_secure_boot = False
+        self.prompt_keymap = False
 
     def path(self, name):
         return os.path.join(self.w, name)
@@ -293,6 +295,19 @@ class VM:
             s.connect(self.path("mon.sock"))
             s.sendall(f"screendump {self.path(name)}\n".encode())
             time.sleep(2)
+
+    def type_keys(self, text, german):
+        """Press the keys that give text on a German or US keyboard, then Enter: a real
+        keyboard's way in, through the guest's own layout. Letters, digits and '-'."""
+        moved = {"y": "z", "z": "y", "-": "slash"} if german else {"-": "minus"}
+        with socket.socket(socket.AF_UNIX) as s:
+            s.connect(self.path("mon.sock"))
+            for c in text:
+                key = moved.get(c.lower(), c.lower())
+                s.sendall(f"sendkey {'shift-' if c.isupper() else ''}{key}\n".encode())
+                time.sleep(0.2)
+            s.sendall(b"sendkey ret\n")
+            time.sleep(0.5)
 
     def pid(self):
         try:
@@ -491,6 +506,16 @@ def live(vm, ser, encrypt):
           re.search(r"^(loaded|success)\s*$", out, flags=re.M), out.strip()[:200])
     st, out = ser.sh("cat /etc/vconsole.conf; readlink /etc/localtime")
     check("keymap and time zone written", "KEYMAP=de" in out and "Europe/Stockholm" in out)
+    # #1989: the start-up prompt's layout, on the ESP. An image from before it has a US prompt.
+    st, _ = ser.sh("test -e /usr/lib/systemd/system/krytis-initrd-keymap.service")
+    vm.prompt_keymap = st == 0
+    if vm.prompt_keymap:
+        st, out = ser.sh(f"d=$(mktemp -d); mount -r /dev/{disk}1 $d && "
+                         "cat $d/loader/credentials/krytis.vconsole.cred; umount $d; rmdir $d")
+        check("start-up prompt's keymap on the ESP", "KEYMAP=de" in out and "XKBLAYOUT=de" in out,
+              out.strip()[:200])
+    else:
+        print("  this image has no krytis-initrd-keymap: the start-up prompt is US", flush=True)
     st, out = ser.sh(f"cryptsetup isLuks /dev/{disk}2")
     check("root is LUKS" if encrypt else "root is not LUKS", (st == 0) == encrypt)
     st, out = ser.sh("efibootmgr | grep -i krytis")
@@ -529,9 +554,14 @@ def installed(vm, ser, encrypt):
     if encrypt and not vm.a.tpm:
         ser.wait(r"(?i)passphrase for", 400)
         time.sleep(2)
-        ser.send(PASSPHRASE + "\r")
-        check("LUKS passphrase prompt reached and answered", True)
+        vm.screenshot("prompt.ppm")
+        # On the keyboard, not the serial port, which has no layout (#1989). The passphrase
+        # has a y and a z, so in the wrong layout it doesn't unlock and no root prompt comes.
+        vm.type_keys(PASSPHRASE, german=vm.prompt_keymap)
     ser.root_prompt(400)
+    if encrypt and not vm.a.tpm:
+        check("start-up prompt unlocked from a "
+              f"{'German' if vm.prompt_keymap else 'US'} keyboard", True)
     st, out = ser.sh("systemctl is-system-running --wait", timeout=300)
     st, out = ser.sh("mokutil --sb-state")
     check("Secure Boot enforcing", "SecureBoot enabled" in out, out.strip())

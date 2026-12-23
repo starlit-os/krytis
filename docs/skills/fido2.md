@@ -456,7 +456,8 @@ trick (`mise/tasks/luks-boot-test` uses it) and cannot help on hardware under en
 there: addons could fix the *initrd* keymap cleanly, because a fixed set of
 `vconsole.keymap=` addons can be signed in CI. #531's first-boot fix cannot reach it, since
 that writes `/etc/vconsole.conf` on the installed system, after the sealed initrd was
-frozen. But addons can only fix this FIDO2 case if per-host signing is solved, since a
+frozen. #1989 fixed the prompt's keymap without addons, with a file on the ESP
+(`docs/skills/live-iso.md` § The start-up prompt's keyboard layout). But addons can only fix this FIDO2 case if per-host signing is solved, since a
 per-install UUID cannot be pre-signed.
 
 ### Consequences for the three obvious fixes

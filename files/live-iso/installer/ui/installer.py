@@ -384,9 +384,13 @@ def list_timezones():
 KBD_MODEL_MAP = '/usr/share/systemd/kbd-model-map'
 
 
-def xkb_layout(keymap):
+# Krytis (#1989): the image's unit that gives the disk's start-up prompt its layout.
+PROMPT_KEYMAP_UNIT = '/usr/lib/systemd/system/krytis-initrd-keymap.service'
+
+
+def mapped_layout(keymap):
     """The XKB (layout, variant) for a console keymap, from the table systemd-firstboot
-    and localed use to turn KEYMAP= into XKBLAYOUT=. The keymap itself if it isn't there."""
+    and localed use to turn KEYMAP= into XKBLAYOUT=. None if it isn't there."""
     try:
         with open(KBD_MODEL_MAP) as f:
             for line in f:
@@ -395,7 +399,21 @@ def xkb_layout(keymap):
                     return fields[1], '' if fields[3] == '-' else fields[3]
     except OSError:
         pass
-    return keymap, ''
+    return None
+
+
+def xkb_layout(keymap):
+    """mapped_layout(), or the keymap's own name as the best guess."""
+    return mapped_layout(keymap) or (keymap, '')
+
+
+def prompt_follows(keymap):
+    """Whether the disk's start-up prompt will have this keymap's layout (#1989), or US.
+
+    US for a keymap outside the table: no XKBLAYOUT is written for it, and Plymouth,
+    which draws the prompt, reads nothing else. The same rule as the service's
+    _prompt_keymap(); if they differ, a non-US passphrase can't be typed at start-up."""
+    return os.path.exists(PROMPT_KEYMAP_UNIT) and mapped_layout(keymap) is not None
 
 
 def set_session_layout(layout, variant=''):
@@ -448,11 +466,8 @@ class EncryptionPage(SetupPage):
     def __init__(self, installer, on_continue):
         super().__init__(_("Encryption"), _("Continue"), on_continue)
         self._installer = installer
-        group = self.group(_("Passphrase"), _("You type it when the computer starts, unless a "
-                                              "security key or the security chip unlocks it. "
-                                              "Without it, a lost key means a lost disk.\n\n"
-                                              "The start-up prompt always uses the US keyboard "
-                                              "layout, so this page does too."))
+        group = self._passphrase_group = self.group(_("Passphrase"))
+        self._layout = None
         self.passphrase = Adw.PasswordEntryRow(title=_("Passphrase"))
         self.confirm = Adw.PasswordEntryRow(title=_("Passphrase again"))
         group.add(self.passphrase)
@@ -474,6 +489,20 @@ class EncryptionPage(SetupPage):
             row.connect('changed', lambda *_: self.check())
         self.fido2.connect('notify::active', self._fido2_toggled)
         self.refresh()
+
+    def set_prompt_layout(self, layout, follows):
+        """Krytis (#1989): say which layout the start-up prompt has. A passphrase typed
+        in another one may not be typeable there (Cyrillic, then US), so it's dropped."""
+        if self._layout not in (None, layout):
+            self.passphrase.set_text('')
+            self.confirm.set_text('')
+        self._layout = layout
+        self._passphrase_group.set_description(
+            _("You type it when the computer starts, unless a security key or the security "
+              "chip unlocks it. Without it, a lost key means a lost disk.") + "\n\n" +
+            (_("The start-up prompt uses the keyboard layout you chose, and so does this page.")
+             if follows else
+             _("The start-up prompt uses the US keyboard layout, and so does this page.")))
 
     def _fido2_toggled(self, *_):
         # The row stays sensitive so its refresh button works with no key plugged in;
@@ -859,9 +888,8 @@ class InstallerApp(Adw.Application):
 
         Keyboard first, so the rest is typed in the right layout. The live session
         follows the page: the chosen layout everywhere, as at the installed system's
-        login screen (#1957), except on the Encryption page. The disk's start-up
-        prompt runs in the sealed initrd, whose layout is fixed at US
-        (docs/skills/fido2.md, #545), so the passphrase is typed in US.
+        login screen (#1957) and usually the disk's start-up prompt (#1989). Where that
+        prompt stays US (prompt_follows()), the Encryption page is US too and says so.
         """
         self._row = row
         self.installer.options = {}
@@ -874,13 +902,20 @@ class InstallerApp(Adw.Application):
         self._region_page = RegionPage(self._after_region)
         self._encryption_page = EncryptionPage(self.installer, self._after_encryption)
         self._account_page = AccountPage(self._after_account)
-        self._encryption_page.connect('showing', lambda *_: set_session_layout('us'))
+        self._encryption_page.connect('showing', lambda *_: self._apply_prompt_layout())
         self._account_page.connect('showing', lambda *_: self._apply_chosen_layout())
         self._region_page.connect('showing', lambda *_: self._apply_chosen_layout())
         self.win.NavigationView.push(self._region_page)
 
     def _apply_chosen_layout(self):
         set_session_layout(*xkb_layout(self._region_page.options()['keymap']))
+
+    def _apply_prompt_layout(self):
+        keymap = self._region_page.options()['keymap']
+        follows = prompt_follows(keymap)
+        layout = xkb_layout(keymap) if follows else ('us', '')
+        self._encryption_page.set_prompt_layout(layout, follows)
+        set_session_layout(*layout)
 
     def _after_region(self):
         self._apply_chosen_layout()

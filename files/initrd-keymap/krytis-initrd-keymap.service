@@ -1,0 +1,15 @@
+# The keyboard layout of the disk's start-up prompt, from the ESP (#1989).
+# elements/config/initrd-keymap.bst has the design.
+[Unit]
+Description=Keyboard layout for the start-up prompt
+Documentation=https://github.com/starlit-os/krytis/issues/1989
+DefaultDependencies=no
+ConditionPathExists=/etc/initrd-release
+ConditionPathExists=/.extra/global_credentials/krytis.vconsole.cred
+# Both read /etc/vconsole.conf once, when they start. Plymouth reads nothing else.
+Before=systemd-vconsole-setup.service plymouth-start.service sysinit.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/libexec/krytis-initrd-keymap

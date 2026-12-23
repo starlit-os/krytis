@@ -386,19 +386,21 @@ the service checks everything again before it erases anything.
 - **Keyboard and Time Zone** (first): searchable lists from `localectl list-keymaps` and
   `timedatectl list-timezones`, defaulting to the live session's `vconsole.conf` and
   `/etc/localtime`.
-- **Which layout each secret is typed in.** The disk's start-up prompt runs in the sealed
-  initrd, whose keyboard layout is fixed at US (`docs/skills/fido2.md`, #545); the account
-  password is typed at the greeter in the chosen layout (#1957). So the keyboard page
-  comes first, and the live session's layout follows the page: the chosen one everywhere,
-  US on the Encryption page (which says so). It's switched with
+- **Which layout each secret is typed in.** The account password is typed at the greeter
+  in the chosen layout (#1957), and the passphrase at the disk's start-up prompt in the
+  layout the service put on the ESP (#1989, § The start-up prompt's keyboard layout). So
+  the keyboard page comes first, and the live session's layout follows it. The exception
+  is a keymap missing from `kbd-model-map` (`cz`, `pt`, `neo`): its prompt stays US, so the
+  Encryption page is US too and says so. `prompt_follows()` in the window and
+  `_prompt_keymap()` in the service hold the same rule; change them together. If the
+  prompt's layout changes after a passphrase was typed, the page clears it. It's switched with
   `umbriel config set input.keyboard.layout '<xkb>'` (and `.variant`), an in-memory
   override that needs no root and writes nothing. The list offers console keymaps
   (`localectl list-keymaps`, what the service accepts), so the window maps them to XKB
   with `/usr/share/systemd/kbd-model-map`, the table systemd-firstboot and localed use
   (`de-latin1` → `de`, `uk` → `gb`, `dvorak` → `us` + `dvorak`). Raised by the Codacy AI
   Reviewer on #1983, whose suggested fix (apply the chosen layout before the passphrase)
-  would have broken a non-US passphrase at boot. Making the start-up prompt itself use
-  the chosen keymap is #1989 (an ESP credential or signed add-ons; deferred).
+  would have broken a non-US passphrase at boot, since the prompt was always US then.
 - **A failed start keeps what was typed** (#2161). Preparing the disk can fail and be tried
   again. The pages and `Install`'s options are dropped only once the service says
   `installing`, so the user picks a disk again and pages through. Don't clear them when
@@ -499,7 +501,9 @@ account yet; the socket is in the 0700 work directory, disposable VMs only):
   (through shim, trusted by MOK, sealed), `bootc status` (`bootType: Uki`, the sealed
   image), `bootc upgrade --check` (`No changes in`), `systemctl --failed` empty, the
   account and keymap kept, the live user and installer gone, `/etc` owned by root. The
-  encrypted mode answers the initrd's passphrase prompt on the serial port.
+  encrypted mode answers the initrd's passphrase prompt with QEMU key presses, at the
+  positions a German keyboard has. The passphrase contains `y` and `z`, so a US prompt
+  doesn't unlock (#1989). On an image without `krytis-initrd-keymap` it types US.
 
 Each run works in a new 0700 directory and touches nothing it didn't create; `--keep`, or
 `--work-dir <dir>` (which puts the run in `<dir>/run.XXXXXX`), keeps the serial logs,
@@ -507,6 +511,30 @@ varstores and target disks. The passphrase and account password are generated pe
 and never printed: commands that carry them go through `Serial.secret()`, which logs a
 label instead (CodeQL `py/clear-text-logging-sensitive-data` on #1962). Needs KVM and
 `virt-fw-vars`, no root.
+
+## The start-up prompt's keyboard layout (#1989)
+
+The initrd is sealed in the signed UKI and the same on every machine, so the layout has to
+come from outside it:
+
+1. The service writes the `KEYMAP=` and `XKB*=` lines of the new `/etc/vconsole.conf` to
+   `loader/credentials/krytis.vconsole.cred` on the ESP (`_prompt_keymap()`).
+2. systemd-stub copies `loader/credentials/*.cred` into the initrd, at
+   `/.extra/global_credentials/`.
+3. `krytis-initrd-keymap.service` (`elements/config/initrd-keymap.bst`) turns it into the
+   initrd's `/etc/vconsole.conf` before `systemd-vconsole-setup` and Plymouth start.
+
+- **Not systemd's `vconsole.keymap` credential.** It sets the console only. Plymouth draws
+  the prompt and reads its layout from `/etc/vconsole.conf` alone.
+- **Plain text, checked by the script.** The ESP isn't signed, so anyone who can write to it
+  can change the layout; the script passes only five keys with harmless values
+  (`mise run initrd-keymap-script-test`). An encrypted credential would tie the layout to
+  the TPM: after a cleared TPM the prompt would be US, just when the passphrase is needed.
+- **Set at install time.** Changing the keymap later doesn't change the prompt. To do that,
+  edit the file on the ESP. Deleting it makes the prompt US.
+- Systems installed before this, or with the older ISO, have no such file: US, as before.
+- systemd-stub measures the file into PCR 12. The disk's TPM policy uses PCR 7 and 11, so
+  the layout doesn't affect TPM unlock.
 
 ## Known limits (tracked elsewhere)
 
