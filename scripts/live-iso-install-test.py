@@ -240,7 +240,11 @@ class VM:
         subprocess.run([self.fw_vars, "-i", src or self.template, "-o", self.path("vars.fd"), *edits],
                        check=True, capture_output=True)
 
-    def start(self, name, with_iso):
+    def start(self, name, with_iso, graphical=False):
+        """graphical: the root shell on a USB serial adapter. OVMF makes a serial port or
+        a virtio console one of its own consoles, the system then uses it as one too, and
+        Plymouth shows its prompt as text, which real machines don't."""
+        tty = "ttyUSB0" if graphical else "ttyS0"
         for f in ("ser.sock", "mon.sock", "serial-" + name + ".log", "qemu.pid"):
             if os.path.exists(self.path(f)):
                 os.unlink(self.path(f))
@@ -278,10 +282,11 @@ class VM:
             "-device", "virtio-vga", "-display", "none",
             "-chardev", f"socket,id=ser0,path={self.path('ser.sock')},server=on,wait=off,"
                         f"logfile={self.path('serial-' + name + '.log')}",
-            "-serial", "chardev:ser0",
-            "-smbios", "type=11,value=io.systemd.credential:getty.ttys.serial=ttyS0",
+            *(["-serial", "none", "-device", "qemu-xhci",
+               "-device", "usb-serial,chardev=ser0"] if graphical else ["-serial", "chardev:ser0"]),
+            "-smbios", f"type=11,value=io.systemd.credential:getty.ttys.serial={tty}",
             "-smbios", "type=11,value=io.systemd.credential.binary:"
-                       f"systemd.unit-dropin.serial-getty@ttyS0.service={dropin}",
+                       f"systemd.unit-dropin.serial-getty@{tty}.service={dropin}",
             "-monitor", f"unix:{self.path('mon.sock')},server,nowait",
             "-netdev", "user,id=n0", "-device", "virtio-net-pci,netdev=n0",
             "-daemonize", "-pidfile", self.path("qemu.pid"),
@@ -550,6 +555,31 @@ def live(vm, ser, encrypt):
     return True
 
 
+def graphical_prompt(vm, ser):
+    """Unlock at Plymouth's graphical prompt, whose layout comes from XKBLAYOUT. The
+    text prompt in installed() has the console's, from KEYMAP (#1989)."""
+    # The spinner moves until the prompt is there: the same screen for 9 s is the prompt.
+    time.sleep(20)
+    last, same = b"", 0
+    for _ in range(40):
+        vm.screenshot("prompt-graphical.ppm")
+        with open(vm.path("prompt-graphical.ppm"), "rb") as f:
+            shot = f.read()
+        same = same + 1 if shot == last else 0
+        last = shot
+        if same == 3:
+            break
+        time.sleep(1)
+    check("graphical start-up prompt shown", same == 3, "see prompt-graphical.ppm")
+    vm.type_keys(PASSPHRASE, german=vm.prompt_keymap)
+    ser.root_prompt(200)
+    st, out = ser.sh("cat /sys/class/tty/console/active; findmnt -no SOURCE /sysroot")
+    check("graphical prompt unlocked from a "
+          f"{'German' if vm.prompt_keymap else 'US'} keyboard",
+          not re.search(r"ttyS|hvc", out) and "/dev/mapper/root" in out, out.strip())
+    ser.send("sync; systemctl poweroff\r")
+
+
 def installed(vm, ser, encrypt):
     if encrypt and not vm.a.tpm:
         ser.wait(r"(?i)passphrase for", 400)
@@ -732,6 +762,14 @@ def main():
             vm.wait_off()
             if args.tpm:
                 tpm_cycle(vm)
+            elif args.encrypt:
+                print("==> installed boot with a graphical prompt", flush=True)
+                # The firmware remembers the serial port of the boots before.
+                os.replace(vm.path("vars.fd"), vm.path("vars-installed.fd"))
+                vm.vars("-d", "ConOut", "-d", "ConIn", "-d", "ErrOut",
+                        src=vm.path("vars-installed.fd"))
+                graphical_prompt(vm, vm.start("graphical", False, graphical=True))
+                vm.wait_off()
     except (TimeoutError, OSError, subprocess.CalledProcessError) as error:
         check("test ran to the end", False, str(error)[:400])
     finally:

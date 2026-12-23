@@ -504,6 +504,12 @@ account yet; the socket is in the 0700 work directory, disposable VMs only):
   encrypted mode answers the initrd's passphrase prompt with QEMU key presses, at the
   positions a German keyboard has. The passphrase contains `y` and `z`, so a US prompt
   doesn't unlock (#1989). On an image without `krytis-initrd-keymap` it types US.
+  It does so twice, because Plymouth has two prompts with different sources for the layout.
+  A serial console makes Plymouth show text, which uses the console's keymap (`KEYMAP`).
+  Then a boot without a serial port, with the root shell on a USB serial adapter (OVMF
+  would use a virtio console as its own, and so would the system), shows the
+  graphical prompt real machines have, which uses `XKBLAYOUT`. `prompt-graphical-*.ppm`
+  is its screenshot.
 
 Each run works in a new 0700 directory and touches nothing it didn't create; `--keep`, or
 `--work-dir <dir>` (which puts the run in `<dir>/run.XXXXXX`), keeps the serial logs,
