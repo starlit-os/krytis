@@ -2,9 +2,10 @@
 """The parts of the signed live UKI that come from the live ISO build (#1943).
 
 usage: live-uki-parts.py cmdline ROOT IMAGE_ID   the live kernel command line
-       live-uki-parts.py hook MODULES_DIR OUT     the live.cpio hook (sprout + zram)
+       live-uki-parts.py hook MODULES_DIR ROOT OUT  the live.cpio hook (sprout, zram, disc start)
 
-ROOT is an extracted image root (for /usr/lib/bootc/kargs.d); MODULES_DIR is the
+ROOT is an extracted image root (for /usr/lib/bootc/kargs.d, systemd-dissect and
+systemd-loop@.service); MODULES_DIR is the
 image's /usr/lib/modules/<version>. Both come from build.py's own functions, so the
 signed UKI boots exactly what the unsigned live entry boots.
 """
@@ -23,9 +24,9 @@ def main(argv):
                                            platform.machine())
         print(build.live_options(argv[3], arguments))
         return 0
-    if len(argv) == 4 and argv[1] == "hook":
+    if len(argv) == 5 and argv[1] == "hook":
         with tempfile.TemporaryDirectory() as work:
-            build.live_hook(Path(argv[2]), Path(work), Path(argv[3]))
+            build.live_hook(Path(argv[2]), Path(argv[3]), Path(work), Path(argv[4]))
         return 0
     print(__doc__, file=sys.stderr)
     return 2
