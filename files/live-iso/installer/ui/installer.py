@@ -1,11 +1,36 @@
 #!/usr/bin/env python3
 
+import os
+import time
+
+
+def wait_for_theme(seconds=5):
+    """Krytis (#2160): wait for Noctalia to write the GTK 4 theme.
+
+    GTK reads gtk.css once, when it opens the display, which importing Gtk already
+    does. In a new session this window and Noctalia start together, and in the VM
+    test the window was sometimes first and stayed unthemed. Noctalia writes gtk.css
+    last. Without a theme (another desktop) the window opens after the wait."""
+    config = os.environ.get('XDG_CONFIG_HOME') or os.path.expanduser('~/.config')
+    end = time.monotonic() + seconds
+    while time.monotonic() < end:
+        try:
+            with open(os.path.join(config, 'gtk-4.0/gtk.css')) as f:
+                if 'noctalia.css' in f.read():
+                    return
+        except OSError:
+            pass
+        time.sleep(0.1)
+
+
+if __name__ == '__main__':
+    wait_for_theme()
+
 import gi
 gi.require_version('Gtk', '4.0')
 gi.require_version('Adw', '1')
 from gi.repository import Gtk, Adw, GObject, Gio, GLib
 import sys
-import os
 import re
 import shutil
 import subprocess

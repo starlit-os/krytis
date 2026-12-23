@@ -383,6 +383,27 @@ the service checks everything again before it erases anything.
   has no `OnlyShowIn=GNOME;` any more; `umbriel-session.target` pulls in
   `xdg-desktop-autostart.target`, so the window opens when the live session starts.
 
+**The live user's settings are the skel's, minus the lock screen** (#2160). The live home
+is `iso/installer.bst`'s own tree, not `/etc/skel`, so anything a skel element gives new
+accounts has to be installed there too. It takes the same source files as
+`config/noctalia-skel.bst` and `config/umbriel-skel.bst`:
+
+- **Noctalia's settings and palette.** The installer window follows the theme with no code
+  of its own: Noctalia's `gtk4` template writes `~/.config/gtk-4.0/noctalia.css`, which
+  libadwaita loads through `gtk.css`.
+  GTK reads that file once, at start, and the window starts together with Noctalia, so
+  `wait_for_theme()` holds the window until the file is there (at most 5 s).
+- **Umbriel's `~/.config/umbriel/config.toml`.** Without it Noctalia's `umbriel` template
+  exits 1 on every theme apply (`config/umbriel-skel.bst` has the history).
+
+`live-noctalia.py` edits `settings.toml` when the element is built, because the live user
+has no password: `[lockscreen] enabled = false`, and only the screen-off idle rule. Turning
+off the idle lock alone isn't enough, since `Mod+Alt+L`, the session menu and a suspend
+lock too. An override file in `~/.config/noctalia` wouldn't work, because
+`~/.local/state/noctalia/settings.toml` is read last and wins. The script fails the build
+if anything else in the file would change. `cleanup-paths` lists `/var/home/live` as a
+whole, so nothing new has to be added to it.
+
 **Driving the window in a VM.** QEMU's `sendkey` doesn't reach the window under Umbriel
 (Tab moves no focus), and the test VM has no absolute pointer. AT-SPI does work: the live
 image has `gi`'s `Atspi` (there is no `pyatspi`), and the window's widgets are reachable by
@@ -420,7 +441,10 @@ The first two boots are driven by `scripts/live-iso-install-test.py` over a seri
 shell (`docs/skills/bootc-vm.md` § An interactive root shell on a sealed install with no
 account yet; the socket is in the 0700 work directory, disposable VMs only):
 
-- **live:** Secure Boot off by default. Use `--live-secure-boot` for a signed live UKI. The script
+- **live:** Secure Boot off by default. Use `--live-secure-boot` for a signed live UKI. The
+  script first checks the desktop (#2160: Noctalia's GTK theme and Umbriel palette are
+  there, the session refuses to lock, the window has the theme's colours) and saves a screenshot, `live-desktop-<mode>.ppm`,
+  which `--keep` keeps. It then
   drives the service with `gdbus` like the screens will (§ The installer service):
   refusals first (a non-admin caller, including a non-admin `Install` with a valid disk
   identity, after which the disk must still have no partitions; a changed disk identity;

@@ -73,7 +73,7 @@ cleanup() {
         # Only what scripts/live-iso-install-test.py writes, then the directory.
         rm -f -- "$WORK"/target.raw "$WORK"/vars.fd "$WORK"/vars-live.fd "$WORK"/ser.sock \
             "$WORK"/mon.sock "$WORK"/krytis-db.cer "$WORK"/qemu.pid "$WORK"/serial-*.log
-        rm -f -- "$WORK"/vars-before-drift.fd "$WORK"/swtpm.sock
+        rm -f -- "$WORK"/live-desktop*.ppm "$WORK"/vars-before-drift.fd "$WORK"/swtpm.sock
         rm -rf -- "$WORK/state"
         rmdir -- "$WORK" 2>/dev/null || echo "==> $WORK not empty, left in place"
     fi
@@ -94,9 +94,9 @@ for mode in "${MODES[@]}"; do
     [ "$mode" = encrypted ] && args+=(--encrypt)
     [ "$mode" = tpm ] && args+=(--encrypt --tpm)
     python3 -I scripts/live-iso-install-test.py "${args[@]}" || rc=1
-    # Keep each mode's serial logs apart when the work dir is kept.
-    for f in "$WORK"/serial-live.log "$WORK"/serial-installed.log; do
-        [ -f "$f" ] && mv -- "$f" "${f%.log}-$mode.log"
+    # Keep each mode's serial logs and screenshot apart when the work dir is kept.
+    for f in "$WORK"/serial-live.log "$WORK"/serial-installed.log "$WORK"/live-desktop.ppm; do
+        [ -f "$f" ] && mv -- "$f" "${f%.*}-$mode.${f##*.}"
     done
 done
 [ "$rc" = 0 ] && echo "==> live-iso-install-test PASSED (${MODES[*]})" || echo "==> live-iso-install-test FAILED"
