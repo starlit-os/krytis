@@ -1,0 +1,48 @@
+#!/usr/bin/env bash
+#MISE description="Unit-test what the initrd accepts from the ESP as the start-up prompt's keyboard layout (#1989)"
+
+# Runs files/initrd-keymap/krytis-initrd-keymap on good and hostile input. That Plymouth
+# then uses the layout is what mise run live-iso-install-test --mode encrypted shows.
+
+set -euo pipefail
+
+SCRIPT=files/initrd-keymap/krytis-initrd-keymap
+WORK=$(mktemp -d)
+trap 'rm -rf "$WORK"' EXIT
+FAIL=0
+
+# check <name> <input, printf format> <expected file, printf format; empty = no file>
+check() {
+    local rc=0 got='' want
+    rm -f "$WORK/out"
+    # shellcheck disable=SC2059  # the formats are this file's own
+    printf "$2" >"$WORK/in"
+    # An empty PATH: the script has to work with builtins only.
+    PATH='' /bin/bash "$SCRIPT" "$WORK/in" "$WORK/out" 2>/dev/null >&2 || rc=$?
+    if [ -e "$WORK/out" ]; then got=$(<"$WORK/out"); fi
+    # shellcheck disable=SC2059
+    want=$(printf "$3")
+    if [ "$rc" = 0 ] && [ "$got" = "$want" ]; then
+        echo "PASS  $1"
+    else
+        echo "FAIL  $1: rc=$rc got='$got' want='$want'"
+        FAIL=1
+    fi
+}
+
+check german        'KEYMAP=de\nXKBLAYOUT=de\nXKBMODEL=pc105\nXKBOPTIONS=terminate:ctrl_alt_bksp\n' \
+                    'KEYMAP=de\nXKBLAYOUT=de\nXKBMODEL=pc105\nXKBOPTIONS=terminate:ctrl_alt_bksp'
+check two-layouts   'XKBLAYOUT=bg,us\nXKBVARIANT=,phonetic\n' 'XKBLAYOUT=bg,us\nXKBVARIANT=,phonetic'
+check no-newline    'KEYMAP=fr' 'KEYMAP=fr'
+check other-keys    'FONT=x\nFONT_MAP=y\nKEYMAP_TOGGLE=us\nKEYMAP=de\n' 'KEYMAP=de'
+check path          'KEYMAP=../../sysroot/x\nKEYMAP=/etc/x\n' ''
+# shellcheck disable=SC2016  # literal on purpose
+check shell         'XKBLAYOUT=$(id)\nXKBLAYOUT="de"\nXKBLAYOUT=de us\nXKBLAYOUT=`id`\n' ''
+check crlf          'KEYMAP=de\r\n' ''
+check empty-value   'KEYMAP=\n' ''
+check empty-file    '' ''
+check binary        '\001\377\000KEYMAP=de\n' ''
+check too-long      "KEYMAP=$(printf 'a%.0s' {1..129})\n" ''
+check too-many      "$(printf 'x\\n%.0s' {1..16})KEYMAP=de\n" ''
+
+[ "$FAIL" -eq 0 ] && echo "==> initrd-keymap-script-test passed" || exit 1

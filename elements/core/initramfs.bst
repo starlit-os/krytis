@@ -115,7 +115,10 @@ config:
       # and dracut copies neither extra units nor drop-ins for generator-created units,
       # so naming them here is the only way they reach the initrd — where they have to
       # be, since root is unlocked before switch-root. See #250.
-      printf 'reproducible=yes\nhostonly=no\ncompress=zstd\nadd_dracutmodules+=" ostree bootc plymouth tpm2-tss "\ninstall_items+=" %{libdir}/libtss2-tcti-device.so.0 %{libdir}/libfido2.so.1 %{libdir}/cryptsetup/libcryptsetup-token-systemd-fido2.so %{libdir}/cryptsetup/libcryptsetup-token-systemd-tpm2.so %{indep-libdir}/systemd/system/krytis-fido2-root-unlock.service %{indep-libdir}/systemd/system/systemd-cryptsetup@root.service.d/50-krytis-fido2-root.conf %{libexecdir}/krytis-fido2-root-unlock %{bindir}/systemd-ask-password "\n' \
+      #
+      # krytis-initrd-keymap and its sysinit.target.wants link come from
+      # config/initrd-keymap.bst and set the layout of these prompts (#1989).
+      printf 'reproducible=yes\nhostonly=no\ncompress=zstd\nadd_dracutmodules+=" ostree bootc plymouth tpm2-tss "\ninstall_items+=" %{libdir}/libtss2-tcti-device.so.0 %{libdir}/libfido2.so.1 %{libdir}/cryptsetup/libcryptsetup-token-systemd-fido2.so %{libdir}/cryptsetup/libcryptsetup-token-systemd-tpm2.so %{indep-libdir}/systemd/system/krytis-fido2-root-unlock.service %{indep-libdir}/systemd/system/systemd-cryptsetup@root.service.d/50-krytis-fido2-root.conf %{libexecdir}/krytis-fido2-root-unlock %{bindir}/systemd-ask-password %{indep-libdir}/systemd/system/krytis-initrd-keymap.service %{indep-libdir}/systemd/system/sysinit.target.wants/krytis-initrd-keymap.service %{libexecdir}/krytis-initrd-keymap "\n' \
         | tee "%{install-root}/usr/lib/dracut/dracut.conf.d/30-bootcrew-bootc-container-build.conf" \
              "/usr/lib/dracut/dracut.conf.d/30-bootcrew-bootc-container-build.conf"
 
@@ -215,6 +218,12 @@ config:
         'the wrapper above asks for a security-key PIN with it. Absent, a PIN-requiring
        token can never unlock the root: the prompt fails, and the boot falls back to the
        passphrase. See #1058.'
+      for item in 'libexec/krytis-initrd-keymap' 'sysinit\.target\.wants/krytis-initrd-keymap\.service' 'share/X11/xkb/rules/evdev$'; do
+        assert_lib "$item" "$item" \
+          'Without it the start-up prompt is US on every machine, while the live
+       installer took the passphrase in the chosen layout: the user cannot unlock
+       the disk. See #1989 and config/initrd-keymap.bst.'
+      done
       assert_lib '[Cc]antarell[^/]*\.\(otf\|ttf\)$' 'the Cantarell font' \
         'the spinner theme draws all its text with it, through label-freetype.so.
        Absent, plymouth still starts but every label is blank, so the security-key

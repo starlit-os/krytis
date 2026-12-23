@@ -115,6 +115,8 @@ depends:
   # image stack: core/initramfs.bst build-depends on this stack and names the file in
   # install_items+=, so dracut can only see it if this stack provides it.
   - config/fido2-root-unlock.bst
+  # The initrd reads it from here (#1989).
+  - config/initrd-keymap.bst
   # Deletes the plain-text LUKS passphrase the installer's TPM2 staging leaves on
   # the physical root (#1280). Skipped on machines without the file.
   - config/fisherman-cleanup.bst

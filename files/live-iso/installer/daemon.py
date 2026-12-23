@@ -68,6 +68,13 @@ STOPPED = ('The installer stopped unexpectedly. Restart from the install '
 BLOCKED = ('sleep:shutdown:handle-lid-switch:handle-suspend-key:'
            'handle-hibernate-key')
 
+# Krytis (#1989): the image's unit that gives the start-up prompt its keyboard
+# layout, and the file on the ESP it reads (config/initrd-keymap.bst).
+PROMPT_KEYMAP_UNIT = '/usr/lib/systemd/system/krytis-initrd-keymap.service'
+PROMPT_KEYMAP_FILE = 'loader/credentials/krytis.vconsole.cred'
+PROMPT_KEYMAP_LINE = re.compile(
+    r'(?:KEYMAP|XKBLAYOUT|XKBMODEL|XKBVARIANT|XKBOPTIONS)=[A-Za-z0-9_.,:()+-]{1,128}')
+
 PCR_PIN = '/usr/lib/krytis/secure-boot/tpm2-pcr-public.pem'
 
 
@@ -1144,6 +1151,43 @@ class Installer:
         if r.returncode != 0:
             log(f'systemd-firstboot {" ".join(args)}: {(r.stderr or r.stdout).strip()}')
 
+    def _prompt_keymap(self, esp):
+        """Krytis (#1989): the chosen layout for the disk's start-up prompt.
+
+        The initrd is sealed and the same everywhere, so its layout comes from
+        the ESP. The screens take the passphrase in this layout, so a failure
+        must not go unnoticed: the prompt would then be US.
+
+        Plymouth needs XKBLAYOUT, which systemd-firstboot writes only for a keymap
+        in kbd-model-map. For any other keymap the prompt stays US, and so does
+        the screens' Encryption page (prompt_follows() there).
+        """
+        if not self._settings.get('keymap') or not os.path.exists(PROMPT_KEYMAP_UNIT):
+            return
+        try:
+            with open('/etc/vconsole.conf') as f:
+                lines = [l.strip().replace('"', '') for l in f]
+            lines = [l for l in lines if PROMPT_KEYMAP_LINE.fullmatch(l)]
+            # _apply_locale() only logs a failure; an old layout must not pass for the new.
+            if f'KEYMAP={self._settings["keymap"]}' not in lines:
+                raise RuntimeError('/etc/vconsole.conf has another keymap')
+            if not any(l.startswith('XKBLAYOUT=') for l in lines):
+                log('start-up prompt keymap: no XKB layout for this keymap; it stays US')
+                return
+            run('mount', esp, f'{WORK}/esp')
+            try:
+                path = f'{WORK}/esp/{PROMPT_KEYMAP_FILE}'
+                os.makedirs(os.path.dirname(path), exist_ok=True)
+                with open(path, 'w') as f:
+                    f.write('\n'.join(lines) + '\n')
+                os.sync()
+            finally:
+                quiet('umount', f'{WORK}/esp')
+        except (OSError, RuntimeError) as error:
+            log(f'start-up prompt keymap: {error}')
+            self._warn("The start-up prompt's keyboard layout couldn't be set. "
+                       'Type your passphrase as on a US keyboard.')
+
     def _move(self, esp, root, target, want_sb):
         self._progress('Moving this session to your disk', 0.15)
         before = fs_devices()
@@ -1268,6 +1312,8 @@ class Installer:
         open(CLEANUP_MARKER, 'w').close()
         strip_autologin()
         self._apply_locale()
+        if target != root:
+            self._prompt_keymap(esp)
         if target != root and self._settings['tpm2'] and not secure_boot_enabled():
             partuuid = run('lsblk', '-dno', 'PARTUUID', root).strip()
             open('/etc/dakota-tpm-reseal-pending', 'w').close()
