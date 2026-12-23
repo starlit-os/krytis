@@ -46,7 +46,7 @@ builds on one of these needs the same answer:
 | `c8aa37b` QR code, `0d1d08d` unlock choice and `luksAddKey` | Krytis's LUKS key is the passphrase; there is no recovery key to show (§ The installer service) |
 | `c8aa37b` `icon.py` | Picks one of Bluefin's dinosaurs |
 | `0d1d08d` `rootflags=x-systemd.device-timeout=infinity` | The image's own `50-root-device-timeout.toml` karg has it, inside the signed UKI |
-| `0d1d08d` `polkit-live.rules`, `sudoers-live` | They make the live user root without a prompt. A Security Gate decision for the owner; not taken |
+| `0d1d08d` `polkit-live.rules`, `sudoers-live` | They make the live user root without a prompt. The installer doesn't need it, and the owner decided against it (2026-12-23) |
 | `ac18d90` basic graphics entry | It is a second Type 1 entry with `nomodeset`. The published ISO boots the signed live UKI, whose command line is frozen, so it would only reach unsigned test ISOs |
 | `ac18d90` GNOME lock and power dconf keys | Noctalia locks and suspends, not GNOME (§ The installer screens) |
 | `ac18d90` strength bar | The pages show the policy's reason as text. `strength.py` itself is ported |
