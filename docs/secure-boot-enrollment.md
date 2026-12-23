@@ -54,7 +54,7 @@ The screens, by their titles as shim 16.1 draws them (checked in a VM, 2026-12-0
    at step 1.
 3. **`Perform MOK management`**: choose **Enroll key from disk**.
 4. **`Select Key`**, with a warning to make sure the key is genuine (step 5 shows how):
-   the list has one volume, **`DAKOTA`** (the ISO's boot partition). Open it and choose
+   the list has one volume, **`KRYTIS`** (the ISO's boot partition). Open it and choose
    **`Enroll Krytis Secure Boot key.cer`**.
 5. **`[Enroll MOK]`**: choose **Continue**. **View key 0** shows the certificate first,
    if you want to check it: subject and issuer `CN=Database Key`, and a SHA-1
