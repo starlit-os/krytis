@@ -713,20 +713,15 @@ gives it a new image ID. The workflow used to run exactly that check, as an unse
 
 ### R2 publish (`publish_r2`, issue #867)
 
-`publish_r2: true` uploads the sealed ISO to the `krytis-iso` Cloudflare R2
-bucket, which is what `https://iso.ririi.dev/krytis-live-sealed.iso` serves.
-Design rationale, cost model and the credential inventory live in
-`docs/design/iso-distribution.md`; what follows is only what matters when
-editing this workflow.
+`build-live-iso.yml` with `publish_r2: true` uploads its ISO to the `krytis-iso` Cloudflare
+R2 bucket, which is what `https://iso.ririi.dev/krytis-live-sealed.iso` serves. Until #1947
+that was `build-iso.yml` and fisherman's ISO. Design rationale, cost model and the
+credential inventory live in `docs/design/iso-distribution.md`; what follows is only what
+matters when editing this workflow.
 
-**It is a separate input from `sealed`, and `publish_r2` without `sealed`
-fails the job in its first step — before checkout.** There is no
-unsealed-to-R2 path: the unsealed ISO installs an image whose UKI is not
-signed by the project's Secure Boot keys, and a user cannot tell the two
-apart from the filename. The gate runs ahead of checkout deliberately, so an
-invalid dispatch costs seconds rather than ~40 minutes of build before
-failing at the upload step. Keeping the inputs independent also means a
-sealed *test* dispatch does not overwrite the public download.
+**It is off by default, so a test run doesn't overwrite the public download.** A publish
+run builds with `--live-uki require`: an ISO that needs Secure Boot off fails in the build,
+not after the upload.
 
 **Credentials are GitHub Actions secrets in environment `iso-publish`**
 (`R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`), not Proton Pass/fnox. Proton Pass is
@@ -736,7 +731,7 @@ is a repository **variable**: it only names the endpoint.
 
 **The upload is its own job, `publish-r2`, on a GitHub-hosted runner** (#2168). The VPS
 job builds the ISO, writes its `.sha256`, and uploads both as the run's artifact.
-`publish-r2` runs only for `sealed && publish_r2`, in `iso-publish`, whose branch policy
+`publish-r2` runs only for `publish_r2`, in `iso-publish`, whose branch policy
 allows only `main`. It downloads the artifact, checks the checksum, uploads with `rclone`
 (a `[tools]` pin, installed by mise-action), verifies the public URL, then deletes the
 artifact. So the R2 credentials never reach the persistent VPS, and a dispatch from another
@@ -745,7 +740,7 @@ credentials as `RCLONE_CONFIG_R2_*` variables scoped to the one upload step, so 
 `rclone.conf` is written. Before the split, the VPS held them through the whole build.
 
 **Repository-scoped means readable from any branch.** `workflow_dispatch` runs the
-copy of `build-iso.yml` on whichever branch is picked, and a push can add a workflow
+copy of the workflow on whichever branch is picked, and a push can add a workflow
 that reads secrets, so the R2 token is only as safe as the least-trusted branch push.
 Only an environment secret behind a `main`-only deployment branch policy is gated, which
 is how `PROTON_PASS_PAT` is held (`publish.yml`, `environment: publish`). As of
@@ -798,7 +793,7 @@ three traps:
   write the environment secret.
 
 An `if: github.ref == 'refs/heads/main'` beside the environment stops accidental
-dispatches only; a branch copy of the workflow can delete it. That is why `build-iso.yml`
+dispatches only; a branch copy of the workflow can delete it. That is why `build-live-iso.yml`
 puts the R2 credentials in a separate upload job instead: branch ISO builds keep working,
 and only the upload job is limited to `main`.
 
@@ -838,18 +833,9 @@ present and matching, and so the bytes did land. Seen on run 35999308963 (Contab
 known; the size-plus-checksum check above is what proves the publish, not rclone's
 output. A 501 that does *not* end in `Attempt 2/3 succeeded` is a real failure.
 
-**A successful publish suppresses the artifact upload, and the `failure()`
-clause in that condition is not decoration.** The step carries
-`if: ${{ !(inputs.sealed && inputs.publish_r2) || failure() }}`. Skipping
-is the point — once `iso.ririi.dev` serves those bytes the artifact is a
-redundant 4.5 GB copy billed against Actions storage — but GitHub steps
-run on success by default, so the skip condition alone would *also*
-discard the ISO whenever the upload or the public-download check failed.
-That is the expensive case: ~40 minutes of build, and the next run's
-`git clean -ffdx` wipes `output/` before a retry could reuse it. Every
-other path still uploads: the unsealed build has no other route off the
-runner, and a sealed dispatch with `publish_r2=false` is a test that must
-stay retrievable.
+**A failed publish keeps the artifact.** `publish-r2` deletes it only after the public
+download checks out, so "Re-run failed jobs" can retry the upload without a new build for
+as long as the artifact lasts (one day).
 
 **Do not use DNS resolution or a bare 200 to decide whether
 `iso.ririi.dev` is wired up.** The `ririi.dev` zone carries a wildcard

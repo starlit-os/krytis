@@ -3,41 +3,26 @@
 How the live ISO reaches people who are not GitHub-authenticated members of this
 project, and why each part of that path is the way it is.
 
-Implemented by `.github/workflows/build-iso.yml`'s `publish_r2` path (#867).
+Implemented by `.github/workflows/build-live-iso.yml`'s `publish_r2` path (#867, #1947).
+Until #1947 the download was fisherman's ISO, from `build-iso.yml`. The seed-and-migrate
+ISO took over its name and address, so existing links kept working.
 Operational notes for changing that workflow live in
 `docs/skills/ci-runner.md` § R2 publish (`publish_r2`, issue #867).
 
 ## The problem the GitHub artifact does not solve
 
-`build-iso.yml` has uploaded the ISO as an `actions/upload-artifact` artifact
-since #844. That is adequate for internal testing and useless for distribution:
+The workflow uploads the ISO as an `actions/upload-artifact` artifact. That is
+adequate for internal testing and useless for distribution:
 
-- It expires after **1 day** (`retention-days: 1`, lowered from #844's 7 — see below).
+- It expires after **1 day** (`retention-days: 1`).
 - Downloading it requires a **GitHub account with access to this repository** —
   artifacts are not public even on a public repo without going through the API.
 - The download is a **ZIP wrapper** around the ISO, not the ISO, so it cannot be
   `curl`ed, `dd`ed, or handed to a friend as a URL.
 
-The artifact therefore keeps its original internal-testing purpose on every
-path that still needs it — but **a run that successfully publishes to R2 does
-not upload one**. Once `iso.ririi.dev` serves those exact bytes, the artifact is
-a redundant 4.5 GB copy of a publicly fetchable file, charged against Actions
-storage. Unsealed builds and sealed-but-unpublished test dispatches
-still upload, because neither has another way out of the runner.
-
-The skip is conditioned on the publish having *succeeded* (`if: ${{ !(inputs.sealed && inputs.publish_r2) || failure() }}`),
-which is load-bearing. GitHub steps run on success by default, so a bare
-"skip when publishing" condition would also discard the ISO when the upload or
-the public-download check failed — throwing away ~40 minutes of build that the
-next run's `git clean -ffdx` makes unrecoverable. With the `failure()` clause a
-failed publish falls back to the artifact and the retry can skip the rebuild.
-
-Those remaining uploads retain for **1 day**, not #844's 7. Every one of them is
-now a same-session internal artifact — an unsealed build being tested, a sealed
-dry-run, or a rescue copy from a failed publish — fetched within minutes of the
-run or not at all. At 4.5 GB apiece the difference between a day and a week of
-Actions storage is real, and anything genuinely meant to outlive the session
-belongs on R2, which is what `publish_r2` exists for.
+The artifact is therefore for test runs, and for handing the ISO to the upload job.
+`publish-r2` deletes it once `iso.ririi.dev` serves the same bytes. If the publish
+fails, the artifact stays for a day, so a retry of that job doesn't need a new build.
 
 ## Why Cloudflare R2
 
@@ -63,23 +48,15 @@ zone (already serving `bst-cache.ririi.dev` for bow), gives a stable
 project-controlled hostname that survives a provider change, and puts the object
 behind Cloudflare's CDN instead of only R2's origin.
 
-## Sealed only — never the unsealed build
+## Only a sealed image, and only with a signed live boot
 
-`publish_r2` is a **separate** `workflow_dispatch` input from `sealed`, and
-`publish_r2=true` with `sealed=false` fails the job before any build work
-happens.
+`build-live-iso` installs the published `:sealed` image and fails unless it carries its
+signed UKI, so there is no unsealed ISO to publish by mistake. A publish run also passes
+`--live-uki require`: without the signed live UKI that `publish.yml` attaches, the ISO
+would boot only with Secure Boot off, and the build stops instead.
 
-The unsealed ISO exists so that ISO-assembly changes can be tested without
-involving the signing keys. It installs an image whose UKI is not signed by the
-project's Secure Boot keys. Serving that at a public "download Krytis here" URL
-would invert the trust model the sealed build exists to establish: a user cannot
-tell the two apart from the filename alone, and the unsigned one is the one that
-boots anywhere without complaint.
-
-Keeping the two inputs independent (rather than making `publish_r2` imply
-`sealed`) also means a sealed *test* dispatch does not have to overwrite the
-object the public URL points at — testing the sealed build path and publishing
-are different intentions.
+`publish_r2` is a separate input, off by default, so a test run doesn't replace the
+public download.
 
 ## Latest only — one object, overwritten
 
@@ -97,9 +74,7 @@ No dated archive, no `builds/<date>/` prefix, no retention of the previous ISO.
 overwrite, not an atomic swap. A client mid-download across a very long-lived
 connection — or one re-issuing HTTP Range requests without `If-Range` — during
 the brief window of a publish could in principle mix bytes from two builds.
-Mitigations available to any downloader today: the `.sha256` companion object,
-and the `implantisomd5` checksum embedded in the ISO itself, checkable from the
-boot menu before installing. If this ever bites in practice, the fix is to
+The `.sha256` companion object shows whether a download is intact. If this ever bites in practice, the fix is to
 upload to a content-addressed key (`builds/<sha256>.iso`) and turn
 `krytis-live-sealed.iso` into a 302 redirect via a Bulk Redirect rule or a small
 Worker — deliberately not built in advance for a download URL with no observed
@@ -163,7 +138,7 @@ would pay twice for. Standard is correct here.
 This repo splits credential storage by whether a human ever needs the credential
 locally. Signing keys, Buildbarn tokens and the VPS SSH host live in Proton Pass
 because a developer uses them on their own machine. The R2 credentials have no
-local use case at all (nothing outside `build-iso.yml` ever uploads to this
+local use case at all (nothing outside `build-live-iso.yml` ever uploads to this
 bucket), so they live in GitHub Actions. `R2_ACCESS_KEY_ID` and
 `R2_SECRET_ACCESS_KEY` are secrets of environment `iso-publish`, which only `main`
 may use (#2168). `R2_ACCOUNT_ID` is a repository variable, because it only names
@@ -201,7 +176,7 @@ publish run.
 
 ## Verifying a publish
 
-`build-iso.yml` verifies its own publish in the same run, before the job goes
+`build-live-iso.yml` verifies its own publish in the same run, before the job goes
 green: it compares the published object's `content-length` **and** the published
 `.sha256` against the ISO it just built. Both checks are deliberate — a
 content-length match with a checksum mismatch means Cloudflare served an

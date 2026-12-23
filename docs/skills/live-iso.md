@@ -1,6 +1,6 @@
 # Seed-and-migrate live ISO (`mise run build-live-iso`)
 
-Load when building, changing or debugging Krytis's second ISO: projectbluefin/dakota's
+Load when building, changing or debugging the Krytis ISO, the public download since #1947: projectbluefin/dakota's
 GNOME OS-style live installer, ported in #1940 as part of #1939. Why Krytis has two ISOs,
 how this one compares with fisherman's, and when fisherman retires:
 [`docs/design/live-installer.md`](../design/live-installer.md). Fisherman's ISO
@@ -185,7 +185,7 @@ no `root=LABEL=dakota-live`, no `dakota.live` and no live hook.
 - **How the ISO gets it:** `mise run build-live-iso --live-uki auto` (the default) looks
   the referrer up for the input image's manifest and config digest; a file path uses
   that file; `none`, or no referrer (with a warning), builds the unsigned live entry,
-  which needs Secure Boot off. With a UKI, `build.py` checks that its `.cmdline` names
+  which needs Secure Boot off. `require` fails instead; publish runs use it. With a UKI, `build.py` checks that its `.cmdline` names
   the seed's boot image, lays out shim as `BOOTX64.EFI`, the image's signed
   systemd-boot as `grubx64.efi`, MokManager, and the UKI as `EFI/Linux/krytis-live.efi`,
   which systemd-boot lists by itself. `build.py` refuses a UKI that `sbverify` doesn't

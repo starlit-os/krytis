@@ -45,7 +45,7 @@ cosign = "3.1.7"
 # `mise install`ed but not registered here) is invisible to task scripts; see
 # docs/skills/mise.md § Tool declarations.
 jq = "1.8.2"
-# rclone: uploads the sealed ISO to Cloudflare R2 in build-iso.yml's
+# rclone: uploads the sealed ISO to Cloudflare R2 in build-live-iso.yml's
 # publish-r2 job, on a GitHub-hosted runner (#2168). CI-only; the VPS no
 # longer needs its own rclone package for that.
 rclone = "1.76.1"
