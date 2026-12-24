@@ -5,11 +5,11 @@ sources:
   # cachyos_v3 falls back to archive.cachyos.org once this build is superseded
   # (include/aliases.yml `mirrors:`).
   url: cachyos_v3:linux-cachyos-%{version}-%{pkgrel}-x86_64_v3.pkg.tar.zst
-  ref: ee5e609cc1e9eae61aeeed67e921c22f48ace3f3c482ab4c6244b3d83af5e56d
+  ref: 51b46703359435e98bd5461c12f74953462bef29e5975c8d54f2ed499a2ed7a4
 
 variables:
-  version: "7.3.9"
-  pkgrel: "1"
+  version: "7.4.0"
+  pkgrel: "2"
   strip-binaries: ""
 
 build-depends:
