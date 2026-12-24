@@ -34,7 +34,7 @@ mise cracklib-dict-check      # pwscore must reject a dictionary word in the bui
 mise portal-routing-check     # which portal backend serves each interface under Umbriel (#1027)
 mise dbus-activation-check    # no two D-Bus activation files on one bus claim the same Name= (#1858)
 mise sigpolicy-check          # the container signature policy hosts enforce: in force, parses, key present (#418)
-mise swap-audit               # swap is zswap + swapfile, no zram, nothing overriding config/swap.bst (#510)
+mise swap-audit               # swap is zram0 + swapfile, zswap off, nothing overriding config/swap.bst (#510)
 mise devel-exceptions-check   # build gate for D-Bus, systemd and krytis-prompter pkg-config and C probes
 mise generate-fakecap-manifest --pull # regenerate files/fakecap-manifest.tsv (only when elements change; --pull fetches artifacts the build never downloaded)
 mise chunkify                 # rechunk into composefs-ready component layers

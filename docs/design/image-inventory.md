@@ -74,7 +74,7 @@ element does, its row's text is a review question.
 | `core/uutils-coreutils.bst` | uutils Rust coreutils, installed alongside GNU coreutils rather than replacing it. |
 | `config/logind-lid.bst` | Pins logind's lid-switch policy (#558). |
 | `config/lid-unplug-suspend.bst` | Checks the closed lid policy on AC loss (#1783). |
-| `config/swap.bst` | Swap: zswap set by karg (zstd, 20 % pool, shrinker on) in front of a half-RAM swapfile at `/var/swap`, created on first boot; pins `vm.swappiness`/`vm.page-cluster`; turns hibernation off (#1751). Replaced zram-generator (#510). |
+| `config/swap.bst` | Swap: zram0 (half of RAM, zstd), then a half-RAM swapfile at `/var/swap`, created on first boot, at a lower priority; zswap off by karg; pins `vm.swappiness`/`vm.page-cluster`; turns hibernation off (#1751). See #510. |
 | `config/oomd.bst` | Enables systemd-oomd and arms its memory-pressure kill (#1216) and swap kill (#1752) on each user's `app.slice`. |
 
 #### `stacks/base-system.bst`

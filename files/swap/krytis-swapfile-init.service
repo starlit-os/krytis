@@ -5,7 +5,7 @@
 # sysinit.target. That is an ordering cycle, and systemd would break it by
 # dropping the swap unit (dakota 53952c7).
 [Unit]
-Description=Create the swapfile zswap writes back to
+Description=Create the disk swapfile behind zram0
 Documentation=https://github.com/starlit-os/krytis/issues/510
 DefaultDependencies=no
 RequiresMountsFor=/var

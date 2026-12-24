@@ -175,8 +175,7 @@ depends:
   # distrobox, toolbox and android-udev-rules moved out of gnome-build-meta's own
   # tree into its freedesktop-sdk-extra.bst junction (gnome-build-meta eaa10b21,
   # MR !5085); reached through that nested junction. zram-generator moved with
-  # them and is deliberately not listed: krytis swaps through zswap and a
-  # swapfile (config/swap.bst, #510).
+  # them; it is listed under Memory / OOM protection below.
   - gnome-build-meta.bst:freedesktop-sdk-extra.bst:components/distrobox.bst
   - gnome-build-meta.bst:freedesktop-sdk-extra.bst:components/toolbox.bst
   - gnome-build-meta.bst:gnomeos-deps/ld-config.bst
@@ -193,10 +192,10 @@ depends:
   # check whether systemd v261 (fdsdk 26.08) handles it natively first.
 
   # ── Memory / OOM protection ────────────────────────────────────────
-  # swap: zswap (set by karg, not left to the kernel default) in front of a
-  # half-RAM swapfile at /var/swap, replacing zram-generator (#510). zram with
-  # zswap stacked in front of it filled up and OOM-killed on melog; see
-  # docs/skills/swap-tuning.md.
+  # swap: zram0 (half of RAM), then a half-RAM swapfile at /var/swap at a lower
+  # priority, with zswap off by karg (#510). The generator ships no config;
+  # config/swap.bst does. See docs/skills/swap-tuning.md.
+  - gnome-build-meta.bst:freedesktop-sdk-extra.bst:components/zram-generator.bst
   - config/swap.bst
   # oomd: enables systemd-oomd.service and arms a memory-pressure kill and a swap
   # kill on each user's app.slice, so a runaway app is killed before the kernel

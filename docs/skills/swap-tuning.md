@@ -1,49 +1,49 @@
-# Swap: zswap in front of a swapfile
+# Swap: zram first, then a swapfile
 
-Krytis swaps through **zswap** in front of a **disk swapfile** at `/var/swap/swapfile`,
-half of RAM. There is no zram. `elements/config/swap.bst` ships all of it, and
-`mise run swap-audit` (the last gate of `mise run build`) checks it in every built image.
+Krytis swaps to **zram0** (half of RAM, zstd) and, only once that is full, to a **disk
+swapfile** at `/var/swap/swapfile` (half of RAM). **zswap is off.** #510's plan calls this
+arm `hybrid`. `elements/config/swap.bst` ships all of it, and `mise run swap-audit` checks
+it in every image `mise run build` makes.
 
 | Piece | Where | What it does |
 |---|---|---|
-| zswap | `files/swap/50-zswap.toml` → `/usr/lib/bootc/kargs.d/` | `zswap.enabled=1 compressor=zstd max_pool_percent=20 shrinker_enabled=1` |
+| zswap off | `files/swap/50-zswap.toml` → `/usr/lib/bootc/kargs.d/` | `zswap.enabled=0`; the kernel default is on |
+| zram0 | `files/swap/zram-generator.conf` → `/usr/lib/systemd/`, plus freedesktop-sdk-extra's `components/zram-generator.bst` | `ram / 2`, zstd, priority 100 |
 | sysctls | `files/swap/60-krytis-swap.conf` → `/usr/lib/sysctl.d/` | `vm.swappiness = 100`, `vm.page-cluster = 0` |
 | swapfile creation | `krytis-swapfile-init.service` → `/usr/libexec/krytis-swapfile-init` | first boot: own btrfs subvolume `/var/swap`, `btrfs filesystem mkswapfile` at MemTotal / 2 |
-| swapfile activation | `var-swap-swapfile.swap`, linked from `swap.target.wants/` | `swapon` at boot |
+| swapfile activation | `var-swap-swapfile.swap`, linked from `swap.target.wants/` | `swapon` at boot, priority 10 |
 | hibernation off | `files/swap/50-krytis-no-hibernate.conf` → `/usr/lib/systemd/sleep.conf.d/` | `AllowHibernation=no`, `AllowHybridSleep=no`, `AllowSuspendThenHibernate=no` (#1751) |
-| live check | `mise run boot-test` | zswap `Y`, swapfile active, no `/dev/zram*` in `/proc/swaps`, sysctls, logind `Can*Hibernate*` = `no`, UPower critical action `Sleep` (or `PowerOff`), never a hibernate mode |
+| live check | `mise run boot-test` | zswap `N`, `/dev/zram0` at 100 and the swapfile at 10 in `/proc/swaps`, sysctls, logind `Can*Hibernate*` = `no`, UPower critical action `Sleep` (or `PowerOff`), never a hibernate mode |
 
-## The decision (#510, 2026-11-22)
+## The decisions (#510)
 
-The data is in #510:
+The rules were fixed before any data, in
+`docs/plans/2026-10-13-zram-vs-zswap-evaluation.md`. The data is in #510:
 [step-1 checkpoint](https://github.com/starlit-os/krytis/issues/510#issuecomment-7082952294),
-[decision](https://github.com/starlit-os/krytis/issues/510#issuecomment-7083038858). The
-plan and its fixed decision rules are in `docs/plans/2026-10-13-zram-vs-zswap-evaluation.md`.
+[first decision](https://github.com/starlit-os/krytis/issues/510#issuecomment-7083038858),
+[disk wear](https://github.com/starlit-os/krytis/issues/510#issuecomment-8039121140).
 
-- **What shipped before:** zram0 (`ram / 2`, zstd) from zram-generator, with the kernel's
-  default-on zswap stacked in front of it, and no disk swap.
-- **What broke it:** on 2026-11-21 `melog` (31 GiB RAM) used all 15.6 GiB of swap for about
-  5.5 hours under real work: several 8 GiB QEMU VMs (`boot-test`, `bluefin-pilot`), Steam
-  and a `zig` build. The kernel OOM killer then fired three times. zram's cap is fixed, and
-  nothing sat behind it.
-- **Why not zram alone:** it has the same fixed cap (rule 2: zram was ≥ 80 % full in 168
-  samples).
-- **Why `zswap` over `hybrid`** (zram first, then a swapfile at lower priority): steps 2
-  and 3 of the plan were skipped by the maintainer's call, so the plan's simplicity
-  tie-break decided (`zram` < `zswap` < `hybrid`). Two reasons beyond that:
-  - When a full zram spills, the *newest* evicted pages go to disk, while the cold ones
-    stay in zram. zswap's shrinker writes back its oldest pages first.
-  - zswap is one mechanism to set and check. `hybrid` needs three: zram, the swapfile,
-    and a udev rule turning zswap off.
-- **`adora`** (laptop, 31 GiB RAM) peaked at 24 % of RAM with no OOM kills. Nothing in its
-  data argued for a different arm.
+| Stack | Shipped | Why it went |
+|---|---|---|
+| zswap stacked on zram0, no disk swap | until 2026-11-22, by accident | On 2026-11-21 `melog` (31 GiB RAM) filled all 15.6 GiB under real work (8 GiB QEMU VMs, Steam, a `zig` build), and the kernel OOM killer fired three times. |
+| zram0 alone | never | The same fixed cap with nothing behind it (rule 2: zram was ≥ 80 % full in 168 samples). |
+| zswap in front of the swapfile | from 2026-11-22 | Disk wear (rule 4). From 2026-11-25 to 2026-12-24 `melog` wrote 12.5 GiB per 24 h sampled against a 10 GiB/day cap, 55.4 GiB on the worst day. `adora` wrote 0.07 GiB. |
+| zram0, then the swapfile | current | |
 
-**Open: disk wear (plan rule 4) was not measured before shipping.** On `melog`'s worst day,
-zswap wrote back about 1.77 GiB/h, which went into zram at the time and now goes to the
-NVMe. Plan step 7 samples the zswap image for at least 5 working days. If either machine
-exceeds 10 GiB/day of swap-out, the fallback is `hybrid`: restore zram-generator and add
-the zswap-off rule from CachyOS's `30-zram.rules`, keeping this swapfile at a lower
-priority.
+**Why zswap wore the disk:** its shrinker writes cold pages back while there is still room,
+so the swapfile sees traffic long before memory runs out. zram0 has no writeback here, so
+nothing reaches the disk until zram0 is full.
+
+**What `hybrid` gives up:** once zram0 is full, the *newest* evicted pages go to the
+swapfile, while the cold ones stay in RAM. zswap did it the right way round. If a full
+zram0 turns out to be common, that cost is what to measure.
+
+**Open: `hybrid`'s own disk writes are not measured yet.** Keep the sampler running after
+the switch and compare `summary`'s `of it to disk` with rule 4, not `swap-out to backing dev`:
+`pswpout` also counts pages written to zram0. The sampler records zram0's own writes
+(`zram_wr_sectors`) and `summary` subtracts them. Logs from an older sampler with zram0
+active show `-` there, so **reinstall the sampler** (`mise run swap-eval-sampler:install`)
+on each machine when it boots the new image.
 
 ## zswap stacked on zram
 
@@ -64,10 +64,18 @@ dakota did the same thing from the other direction. Its #1131 meant to replace z
 zswap, but the empty `zram-generator.conf` lost a BuildStream staging race to
 gnome-build-meta's, and dakota images then ran both (fixed in dakota `53952c7`, #1262).
 
-**So never leave swap to a default.** Set zswap by karg, pin the sysctls the decision
-depends on, and keep `swap-audit` failing if a junction bump brings zram-generator back
-(`gnome-build-meta.bst:freedesktop-sdk-extra.bst:components/zram-generator.bst` still
-exists upstream; krytis just doesn't list it).
+**So never leave swap to a default.** `50-zswap.toml` turns zswap off by karg, and
+`swap-audit` fails if that karg goes missing, if another file sets `zswap.*`, or if another
+zram-generator config overrides krytis's. The karg does the job of CachyOS's
+`30-zram.rules`: it holds from boot, before zram0 exists, and leaves one place to check.
+
+## The live ISO masks zram0's swap units
+
+The live session's root is a read-only btrfs seed with a **zram0 device added as its
+writable half** (`files/live-iso/initrd/sprout`). The image's `zram-generator.conf` names
+that same device as swap. So `LIVE_MASKS` in `files/live-iso/build.py` masks
+`systemd-zram-setup@zram0.service` and `dev-zram0.swap`, next to the swapfile units. If
+zram0 is ever renamed in one place, change the other.
 
 ## The kernel compiles in the swap sysctls
 
@@ -108,8 +116,7 @@ sets the two pinned keys.
 - **Free space comes from `stat -f`, not `df`.** uutils `df` rejects `-P` together with
   `--output`. The script skips (exit 0) with less than size + 4 GiB free, and on
   filesystems that can't hold a swapfile (overlayfs under `podman run`, virtiofs). Without
-  the swapfile the machine has no swap device at all, and zswap, which only caches pages
-  on their way to one, does nothing.
+  the swapfile the machine has only zram0, with its fixed cap.
 
 A machine that ran `mise run swap-eval arm zswap` or `hybrid` already has `/var/swap` and
 `/var/swap/swapfile` from the evaluation. The init script sees the file and leaves it alone.
@@ -158,9 +165,9 @@ So `config/swap.bst` ships `50-krytis-no-hibernate.conf` with all three `Allow*=
 
 ## Measuring: `mise run swap-eval`
 
-`swap-eval` (`snapshot`, `sample`, `summary`, `arm`, `pressure`) still works. On the zswap
-image, its sample rows report the arm as **`zswap`**. `shipped` in older logs means the
-pre-#510 stack (zswap on zram). Install the sampler once per machine with
+`swap-eval` (`snapshot`, `sample`, `summary`, `arm`, `pressure`) still works. On the current
+image, its sample rows report the arm as **`hybrid`**. `zswap` rows are from the image
+between 2026-11-22 and that switch, and `shipped` means the pre-#510 stack (zswap on zram). Install the sampler once per machine with
 `mise run swap-eval-sampler:install`, and every login samples on its own
 ([`mise.md`](mise.md) § A task that installs a user unit runs a copy, not the checkout).
 

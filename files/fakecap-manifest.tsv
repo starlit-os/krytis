@@ -123865,6 +123865,7 @@
 /./usr/lib/debug/usr/lib/systemd/system-generators/systemd-tpm2-generator.debug	core-deps/systemd.bst	monthly
 /./usr/lib/debug/usr/lib/systemd/system-generators/systemd-veritysetup-generator.debug	core-deps/systemd-base.bst	monthly
 /./usr/lib/debug/usr/lib/systemd/system-generators/systemd-veritysetup-generator.debug	core-deps/systemd.bst	monthly
+/./usr/lib/debug/usr/lib/systemd/system-generators/zram-generator.debug	components/zram-generator.bst	monthly
 /./usr/lib/debug/usr/lib/systemd/systemd-backlight.debug	core-deps/systemd-base.bst	monthly
 /./usr/lib/debug/usr/lib/systemd/systemd-backlight.debug	core-deps/systemd.bst	monthly
 /./usr/lib/debug/usr/lib/systemd/systemd-battery-check.debug	core-deps/systemd-base.bst	monthly
@@ -156698,6 +156699,7 @@
 /./usr/lib/systemd/system-generators/systemd-tpm2-generator	core-deps/systemd.bst	monthly
 /./usr/lib/systemd/system-generators/systemd-veritysetup-generator	core-deps/systemd-base.bst	monthly
 /./usr/lib/systemd/system-generators/systemd-veritysetup-generator	core-deps/systemd.bst	monthly
+/./usr/lib/systemd/system-generators/zram-generator	components/zram-generator.bst	monthly
 /./usr/lib/systemd/system-preset/70-krytis-oomd.preset	config/oomd.bst	monthly
 /./usr/lib/systemd/system-preset/71-krytis-ananicy-cpp.preset	desktop/ananicy-cpp.bst	monthly
 /./usr/lib/systemd/system-preset/71-krytis-falcond.preset	desktop/falcond.bst	monthly
@@ -157747,6 +157749,7 @@
 /./usr/lib/systemd/system/systemd-vmspawn@.service	core-deps/systemd.bst	monthly
 /./usr/lib/systemd/system/systemd-volatile-root.service	core-deps/systemd-base.bst	monthly
 /./usr/lib/systemd/system/systemd-volatile-root.service	core-deps/systemd.bst	monthly
+/./usr/lib/systemd/system/systemd-zram-setup@.service	components/zram-generator.bst	monthly
 /./usr/lib/systemd/system/tailscaled.service	core/tailscale.bst	monthly
 /./usr/lib/systemd/system/time-set.target	core-deps/systemd-base.bst	monthly
 /./usr/lib/systemd/system/time-set.target	core-deps/systemd.bst	monthly
@@ -158181,6 +158184,7 @@
 /./usr/lib/systemd/user/xdg-permission-store.service	components/_private/xdg-desktop-portal-base.bst	monthly
 /./usr/lib/systemd/user/xdg-permission-store.service	components/xdg-desktop-portal.bst	monthly
 /./usr/lib/systemd/user/xdg-user-dirs.service	components/xdg-user-dirs.bst	monthly
+/./usr/lib/systemd/zram-generator.conf	config/swap.bst	monthly
 /./usr/lib/sysusers.d/README	core-deps/systemd-base.bst	monthly
 /./usr/lib/sysusers.d/README	core-deps/systemd.bst	monthly
 /./usr/lib/sysusers.d/android-udev.conf	components/android-udev-rules.bst	monthly
@@ -218660,6 +218664,7 @@
 /./usr/share/doc/xz/history.txt	bootstrap/xz.bst	monthly
 /./usr/share/doc/xz/lzma-file-format.txt	bootstrap/xz.bst	monthly
 /./usr/share/doc/xz/xz-file-format.txt	bootstrap/xz.bst	monthly
+/./usr/share/doc/zram-generator/zram-generator.conf.example	components/zram-generator.bst	monthly
 /./usr/share/edk2/ovmf/OVMF_CODE.fd	dev/ovmf.bst	monthly
 /./usr/share/edk2/ovmf/OVMF_CODE_4M.secboot.fd	dev/ovmf.bst	monthly
 /./usr/share/edk2/ovmf/OVMF_VARS.fd	dev/ovmf.bst	monthly
@@ -328085,6 +328090,7 @@
 /./usr/share/licenses/freedesktop-sdk-extra/toolbox/src/vendor/tags.cncf.io/container-device-interface/specs-go/LICENSE	components/toolbox.bst	monthly
 /./usr/share/licenses/freedesktop-sdk-extra/toolbox/test/system/libs/bats-assert/LICENSE	components/toolbox.bst	monthly
 /./usr/share/licenses/freedesktop-sdk-extra/toolbox/test/system/libs/bats-support/LICENSE	components/toolbox.bst	monthly
+/./usr/share/licenses/freedesktop-sdk-extra/zram-generator/LICENSE	components/zram-generator.bst	monthly
 /./usr/share/licenses/freedesktop-sdk/aardvark-dns/LICENSE	components/aardvark-dns.bst	monthly
 /./usr/share/licenses/freedesktop-sdk/abseil-cpp/LICENSE	components/abseil-cpp.bst	monthly
 /./usr/share/licenses/freedesktop-sdk/acl/doc/COPYING	bootstrap/acl.bst	monthly

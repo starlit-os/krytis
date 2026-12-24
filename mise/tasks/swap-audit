@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-#MISE description="Assert the built image swaps through zswap and a swapfile, with no zram and nothing overriding the pinned settings (#510)"
+#MISE description="Assert the built image swaps through zram0 and then a swapfile, with zswap off and nothing overriding the pinned settings (#510)"
 #USAGE flag "--image <tag>" default="localhost/krytis:latest" help="Image to check"
 
 # Why this exists: #510. For months krytis ran zswap stacked on zram without
@@ -11,12 +11,12 @@
 # config/swap.bst sets the stack explicitly. This gate fails when anything else
 # in the image undoes that:
 #
-#   zram        a zram-generator binary or config is back (a junction bump, a
-#               new stack entry)
-#   kargs       50-zswap.toml is missing or lost zswap.enabled=1, or another
+#   zram        the zram-generator binary or config/swap.bst's config is missing,
+#               the config lost a pinned value, or another config overrides it
+#   kargs       50-zswap.toml is missing or lost zswap.enabled=0, or another
 #               kargs.d file sets zswap.*
-#   udev        a udev rule writes zswap's enabled parameter (CachyOS's
-#               30-zram.rules turns zswap off)
+#   udev        a udev rule writes zswap's parameters (CachyOS's 30-zram.rules);
+#               the karg is the one place that sets them
 #   sysctl      60-krytis-swap.conf lost a pinned value, or another sysctl.d
 #               file also sets vm.swappiness or vm.page-cluster
 #   sleep       hibernation, hybrid sleep or suspend-then-hibernate is not off,
@@ -24,12 +24,13 @@
 #               would make them reachable, untested)
 #   oomd        app.slice lost ManagedOOMSwap=kill, another drop-in sets it, or an
 #               oomd.conf sets SwapUsedLimit= (#1752: the swap kill was measured
-#               at the default 90 % of this swapfile)
-#   units       the swapfile units or the swap.target.wants link are missing
+#               at the default 90 % of total swap)
+#   units       the swapfile units or the swap.target.wants link are missing, or
+#               the swapfile lost its Priority=10 (it must fill after zram0)
 #   init        krytis-swapfile-init doesn't exit 0 when it can't create a file.
 #               It runs here on the container's overlayfs, where it must skip.
 #
-# The live half (zswap really on, the swapfile really active) is in boot-test.
+# The live half (zswap really off, zram0 and the swapfile really active) is in boot-test.
 # See docs/skills/swap-tuning.md.
 
 set -uo pipefail
@@ -58,25 +59,27 @@ status=0
 fail() { echo "    FAIL: $*" >&2; status=1; }
 ok() { echo "    ok: $*"; }
 
-for f in /usr/lib/systemd/system-generators/zram-generator /usr/lib/systemd/zram-generator.conf \
-         /usr/lib/systemd/zram-generator.conf.d /etc/systemd/zram-generator.conf /etc/systemd/zram-generator.conf.d; do
-    [ -e "$f" ] && fail "zram: $f exists; zram-generator is back in the image"
+Z=/usr/lib/systemd/zram-generator.conf
+[ -x /usr/lib/systemd/system-generators/zram-generator ] || fail "zram: the zram-generator binary is missing"
+for l in "[zram0]" "zram-size = ram / 2" "compression-algorithm = zstd" "swap-priority = 100"; do
+    grep -qxF "$l" "$Z" 2>/dev/null || fail "zram: $Z lacks \"$l\""
 done
-[ "$status" = 0 ] && ok "no zram-generator binary or config"
+for f in "$Z.d" /usr/local/lib/systemd/zram-generator.conf /usr/local/lib/systemd/zram-generator.conf.d \
+         /etc/systemd/zram-generator.conf /etc/systemd/zram-generator.conf.d; do
+    [ -e "$f" ] && fail "zram: $f exists and overrides $Z"
+done
+[ "$status" = 0 ] && ok "zram: zram0 configured only by $Z"
 
 K=/usr/lib/bootc/kargs.d/50-zswap.toml
 if [ ! -f "$K" ]; then
     fail "kargs: $K missing"
 else
-    for a in zswap.enabled=1 zswap.compressor=zstd zswap.max_pool_percent=20 zswap.shrinker_enabled=1; do
-        grep -qF "\"$a\"" "$K" || fail "kargs: $K lacks \"$a\""
-    done
-    # Comments excluded: the toml explains why it has no zpool.
-    grep -v "^[[:space:]]*#" "$K" | grep -q zpool && fail "kargs: $K sets zswap.zpool, which kernel 7.x removed"
+    # Comments excluded: the toml names zswap.enabled=0 in one.
+    grep -v "^[[:space:]]*#" "$K" | grep -qF "\"zswap.enabled=0\"" || fail "kargs: $K lacks \"zswap.enabled=0\""
 fi
 others=$(grep -l "zswap\." /usr/lib/bootc/kargs.d/*.toml 2>/dev/null | grep -vxF "$K")
 [ -n "$others" ] && fail "kargs: other kargs.d files set zswap.*: $others"
-[ -f "$K" ] && [ -z "$others" ] && ok "kargs: zswap set only by $K"
+[ -f "$K" ] && [ -z "$others" ] && ok "kargs: zswap.* set only by $K"
 
 rules=$(grep -l "zswap/parameters" /usr/lib/udev/rules.d/*.rules /etc/udev/rules.d/*.rules 2>/dev/null)
 if [ -n "$rules" ]; then fail "udev: rules write zswap parameters: $rules"; else ok "udev: no rule touches zswap"; fi
@@ -115,6 +118,7 @@ for f in "$U/krytis-swapfile-init.service" "$U/var-swap-swapfile.swap"; do
 done
 [ "$(readlink -f "$U/swap.target.wants/var-swap-swapfile.swap")" = "$U/var-swap-swapfile.swap" ] \
     || fail "units: swap.target.wants/var-swap-swapfile.swap does not resolve to the unit"
+grep -qx "Priority=10" "$U/var-swap-swapfile.swap" 2>/dev/null || fail "units: var-swap-swapfile.swap lacks Priority=10, so it would not fill after zram0"
 [ -x /usr/libexec/krytis-swapfile-init ] || fail "units: /usr/libexec/krytis-swapfile-init missing or not executable"
 grep -qx "What=/var/swap/swapfile" "$U/var-swap-swapfile.swap" 2>/dev/null && ok "units: swapfile units wired into swap.target"
 

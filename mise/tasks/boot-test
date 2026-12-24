@@ -922,16 +922,16 @@ case "${ROOT_MNT}" in
     *) echo "    root is ${ROOT_MNT%% *}, no compression expected" ;;
 esac
 
-# Swap must be zswap in front of the swapfile, with no zram (#510,
+# Swap must be zram0 first, then the swapfile, with zswap off (#510,
 # config/swap.bst). swap-audit checks the files in the image; only a boot shows
-# the kargs reached the kernel and the swapfile was created and activated.
-# Checked only when the booted image ships the toml, so --reuse-disk of an older
+# the karg reached the kernel, and that both devices are active in that order.
+# Checked only when the booted image ships this stack's karg, so --reuse-disk of an older
 # disk still passes.
-SWAP_STATE=$(SSH 'test -e /usr/lib/bootc/kargs.d/50-zswap.toml || exit 0
+SWAP_STATE=$(SSH 'grep -qs "^ *\"zswap.enabled=0\"" /usr/lib/bootc/kargs.d/50-zswap.toml || exit 0
     echo "zswap=$(cat /sys/module/zswap/parameters/enabled)"
     echo "init=$(systemctl show -P Result krytis-swapfile-init.service)"
     echo "unit=$(systemctl is-active var-swap-swapfile.swap)"
-    echo "swaps=$(awk "NR > 1 { printf \"%s \", \$1 }" /proc/swaps)"
+    echo "swaps=$(awk "NR > 1 { printf \"%s:%s \", \$1, \$5 }" /proc/swaps)"
     echo "swappiness=$(cat /proc/sys/vm/swappiness) page_cluster=$(cat /proc/sys/vm/page-cluster)"
     echo "init_log=$(journalctl -b -q -u krytis-swapfile-init -o cat | tail -1)"
     if test -e /usr/lib/systemd/sleep.conf.d/50-krytis-no-hibernate.conf; then
@@ -942,11 +942,11 @@ SWAP_STATE=$(SSH 'test -e /usr/lib/bootc/kargs.d/50-zswap.toml || exit 0
     fi' 2>/dev/null || true)
 if [ -n "${SWAP_STATE}" ]; then
     SWAP_BAD=""
-    grep -qx 'zswap=Y' <<<"${SWAP_STATE}" || SWAP_BAD+=" zswap-off"
+    grep -qx 'zswap=N' <<<"${SWAP_STATE}" || SWAP_BAD+=" zswap-on"
     grep -qx 'init=success' <<<"${SWAP_STATE}" || SWAP_BAD+=" init-failed"
     grep -qx 'unit=active' <<<"${SWAP_STATE}" || SWAP_BAD+=" swapfile-inactive"
-    grep -q '^swaps=.*/var/swap/swapfile' <<<"${SWAP_STATE}" || SWAP_BAD+=" swapfile-not-in-proc-swaps"
-    grep -q '^swaps=.*/dev/zram' <<<"${SWAP_STATE}" && SWAP_BAD+=" zram-active"
+    grep -q '^swaps=.*/var/swap/swapfile:10 ' <<<"${SWAP_STATE}" || SWAP_BAD+=" swapfile-not-in-proc-swaps"
+    grep -q '^swaps=.*/dev/zram0:100 ' <<<"${SWAP_STATE}" || SWAP_BAD+=" zram0-not-in-proc-swaps"
     grep -qx 'swappiness=100 page_cluster=0' <<<"${SWAP_STATE}" || SWAP_BAD+=" sysctls"
     # Hibernation off (#1751): logind must say "no" (not "yes", and not "na", which
     # would mean the drop-in isn't what decided it). UPower 1.91's Auto calls
@@ -958,9 +958,9 @@ if [ -n "${SWAP_STATE}" ]; then
         grep -qxE 'upower_critical="(Sleep|PowerOff)"' <<<"${SWAP_STATE}" || SWAP_BAD+=" upower-would-hibernate"
     fi
     if [ -z "${SWAP_BAD}" ]; then
-        echo "    swap is zswap in front of /var/swap/swapfile, no zram; hibernation off"
+        echo "    swap is zram0, then /var/swap/swapfile, zswap off; hibernation off"
     else
-        echo "    FAIL: swap stack is not zswap + swapfile (#510):${SWAP_BAD}" >&2
+        echo "    FAIL: swap stack is not zram0 + swapfile (#510):${SWAP_BAD}" >&2
         printf '      %s\n' "${SWAP_STATE}" >&2
         FAILED=1
     fi
