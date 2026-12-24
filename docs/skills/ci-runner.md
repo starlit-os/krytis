@@ -672,6 +672,14 @@ step completing clean and "Provisioning complete" on stdout. `xorriso` and
 through the iso-tools container `build-iso` builds itself, so the host
 never needs them (see the issue's own "not needed on the host" note).
 
+### `build-live-iso.yml` needs `skopeo` on the box (#1947)
+
+Its first run died in the build step with `skopeo: command not found`: `provision.sh` never
+installed it, and the build had only run on a developer machine until then. `provision.sh` now
+lists it, and the workflow installs it when it's missing, so the box needs no re-provisioning.
+Before the first `publish_r2: true` run of a changed ISO workflow, dispatch it from the branch
+without `publish_r2`: that builds on the same box and publishes nothing.
+
 ### `podman run --privileged` preflight
 
 The `podman run --privileged` OCI-layout conversion inside `_ns_build_squashfs`
