@@ -77,7 +77,7 @@ sources:
   - '*rc*'
   - '*alpha*'
   - '*beta*'
-  ref: krytis-prompter-v2026.12.1-0-gbd720f7371b557903d3ff1239dd387e72d5dbc2f
+  ref: krytis-prompter-v2026.12.2-0-ge209a258574e98ce2120398b3e27626816a052a1
 - kind: cargo2
   url: crates:crates
   cargo-lock: krytis-prompter/Cargo.lock
@@ -488,8 +488,16 @@ sources:
     sha: 3b1f9c3798725016c6ee5f2f57869ec0831e8bbc0ab0310a86e787e97f41389e
   - kind: registry
     name: windows-link
+    version: 0.101.0
+    sha: f4e57b2aae53a240c62b65069a63eaf8d5fa747f5d0d8e670c5210a98847bce4
+  - kind: registry
+    name: windows-link
     version: 0.2.1
     sha: f0805222e57f7521d6a62e36fa9163bc891acd422f971defe97d64e70d0a4fe5
+  - kind: registry
+    name: windows-sys
+    version: 0.101.0
+    sha: eed2df9f5f458664c87437f6758f0d93085b06433bf66b2b84c23c19f3d2012c
   - kind: registry
     name: windows-sys
     version: 0.61.2
@@ -504,25 +512,33 @@ sources:
     sha: e450f9b2ed1dff33c94c12589a87338689467b9c4f5d8a5710bd09a847d2c8a7
   - kind: registry
     name: zbus
-    version: 6.2.1
-    sha: 0ddb2961d9587ef9f24ad14cde1c3bc4c5edc9f1525932a8cffdd5bd98886eb9
+    version: 6.8.0
+    sha: 9aefdaeb64fd23280fd64bb0a13426ee68489806517c05b2702156b0c7199882
   - kind: registry
     name: zbus_macros
-    version: 6.2.1
-    sha: 083b38add47c340fc12ec560124fb1d9c23acb584f7021099f85ec6587a03c54
+    version: 6.8.0
+    sha: 1dfa059ddc1df07102fa4990cce0fa04b784ed11da0633e4ef77b0fdf088b9e8
   - kind: registry
     name: zbus_utils
-    version: 6.1.0
-    sha: af55e52da295311b368c45bcae221f020e28e97a2420360170ce389218e76ec7
+    version: 6.2.0
+    sha: 7b180774785a9d3ae6695dbf0d0baac91eb4facef62f7be0007d3e3965d86fc6
   - kind: registry
     name: zcheapstr
-    version: 1.2.0
-    sha: 939f186d9ecebe044315a5cb6d6f78568bbc21152adc954d5a0c2f58bdbc9920
+    version: 1.4.0
+    sha: 2da34e7164b75d803c3197b86e6cf61b874106fbd472c5082575a8bc5fbd0907
   - kind: registry
     name: zeroize
     version: 1.9.2
     sha: 85ccff8a4805aba1eaa4cd4afcd49f7557dd2cf5fd79ffc37f8959466effc5aa
   - kind: registry
+    name: zocket
+    version: 0.2.1
+    sha: 5c1011bb7a399425406a26c6f596feccb54832e0aa26faec7281561a5c514cc1
+  - kind: registry
+    name: zoter
+    version: 0.3.0
+    sha: f443372a23cd604c033c0ada0ac496fab76f72d77bc994ab6a25b71a293bb71b
+  - kind: registry
     name: zruntime
-    version: 0.2.2
-    sha: 23ef5ed7d628cdf0af82f93dfe03330a8e37383bf7422a1d3d6eb72326680be5
+    version: 0.2.5
+    sha: 48c0667dd8e1db295f4b839a567215743351653ab1668026f47bf8ebc848eb23
