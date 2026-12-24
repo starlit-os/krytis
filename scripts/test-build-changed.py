@@ -2,6 +2,7 @@
 
 import os
 import runpy
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
@@ -119,9 +120,63 @@ class WarmWait(unittest.TestCase):
 
         with patch.dict(wait.__globals__, {
             "last_change": refs.get, "git": git,
+            "newest_on_main": lambda ref: ref,
             "runs": lambda: [self.run_info("bump", "success")],
         }), self.assertRaisesRegex(SystemExit, "superseded"):
             wait("base")
+
+    def test_stacked_pr_waits_for_mains_last_input_change(self):
+        """A stacked PR's base is a synthetic merge of the lower PRs into main (#2256)."""
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, {
+            "PR_NUMBER": "", "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_SYSTEM": os.devnull,
+            **{f"GIT_{who}_{what}": "test@example.invalid"
+               for who in ("AUTHOR", "COMMITTER") for what in ("NAME", "EMAIL")},
+        }):
+            def git(*args):
+                return subprocess.check_output(["git", "-C", tmp, *args], text=True).strip()
+
+            def commit(name, text):
+                (Path(tmp) / name).write_text(text)
+                git("add", name)
+                git("commit", "-qm", text)
+                return git("rev-parse", "HEAD")
+
+            def synthetic(name, onto, head):
+                git("switch", "-qc", name, onto)
+                git("merge", "-q", "--no-ff", "-m", name, head)
+                return git("rev-parse", "HEAD")
+
+            git("init", "-qb", "main")
+            git("remote", "add", "origin", tmp)
+            commit("README", "root")
+            warmed = commit("project.conf", "main input")
+            commit("README", "unrelated")
+            git("switch", "-qc", "lower")
+            commit("project.conf", "lower input")
+            git("switch", "-qc", "middle")
+            commit("other", "middle")
+            one = synthetic("base-one", "main", "lower")
+            two = synthetic("base-two", one, "middle")
+            git("update-ref", "refs/remotes/origin/main", "main")
+
+            previous = os.getcwd()
+            self.addCleanup(os.chdir, previous)
+            os.chdir(tmp)
+            runs = {"runs": lambda: [self.run_info(warmed, "success")]}
+            with patch.dict(wait.__globals__, runs):
+                for base in (one, two):
+                    with self.subTest(base=base), patch("builtins.print") as output:
+                        wait(base)
+                        self.assertIn("merge the lower PR first", str(output.mock_calls))
+                with patch("builtins.print") as output:
+                    wait("origin/main")
+                    self.assertNotIn("lower PR", str(output.mock_calls))
+                # The lower PR lands while the upper one waits.
+                git("switch", "-q", "main")
+                git("merge", "-q", "--no-ff", "-m", "land lower", "lower")
+                with patch("builtins.print"), self.assertRaisesRegex(SystemExit, "superseded"):
+                    wait(one)
+            os.chdir(previous)
 
     def test_superseded_head_cannot_queue(self):
         with patch.dict(os.environ, {"PR_NUMBER": "42", "PR_HEAD": "old"}), \

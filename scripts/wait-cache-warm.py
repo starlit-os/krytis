@@ -34,6 +34,20 @@ def last_change(ref):
     return git("log", "-1", "--first-parent", "--format=%H", ref, "--", *INPUTS)
 
 
+def newest_on_main(base):
+    """First commit of main in base's first-parent history.
+
+    That is base itself, except on a stacked PR. There GitHub merges the lower
+    PRs into main and uses the result as the base. It's never on main, so main
+    never has the input changes the lower PRs make (#2256).
+    """
+    main = set(git("rev-list", "--first-parent", "origin/main").splitlines())
+    for commit in git("rev-list", "--first-parent", base).splitlines():
+        if commit in main:
+            return commit
+    sys.exit("Cannot find a commit of main in the base's history")
+
+
 def runs():
     data = subprocess.check_output([
         GH, "api", "repos/{owner}/{repo}/actions/workflows/cache-warm.yml/runs?branch=main&per_page=100",
@@ -52,9 +66,15 @@ def check_head():
 
 
 def wait(base, timeout=285 * 60):
-    change = last_change(base)
+    on_main = newest_on_main(base)
+    change = last_change(on_main)
     if not change:
         sys.exit("Cannot identify the last cache-warm input change")
+    # No warm can cover a lower PR's inputs before it merges. build-changed's
+    # --max-builds rejects the build if they leave too much to compile.
+    if last_change(base) != change:
+        print("::warning::A lower PR in this stack changes cache-warm inputs. If this PR's "
+              "build has too many elements to compile, merge the lower PR first.", flush=True)
     print(f"Waiting for cache-warm covering {change}", flush=True)
     start = time.monotonic()
     inactive_since = None
