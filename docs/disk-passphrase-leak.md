@@ -19,25 +19,25 @@ partition taken since the install has it too.
 ## Check
 
 ```shell
-journalctl -b -1 -u krytis-fisherman-cleanup.service; journalctl -b -u krytis-fisherman-cleanup.service
-```
-
-`Removed a plain-text copy of the disk passphrase` means your machine was affected and
-the file is now gone. `skipped, unmet condition check` on the first boot of the updated
-image means it never had the file.
-
-To check directly at any time:
-
-```shell
 sudo test -e /sysroot/etc/fisherman/tpm2-enroll.key && echo "still present" || echo "not present"
 ```
 
 ## Fix
 
-The image deletes the file on the first boot after the update, through
-`krytis-fisherman-cleanup.service`. Deleting it is not enough on its own: btrfs keeps the
-old blocks until they are reused, and snapshots or backups keep their copy. **Change the
-passphrase** so every copy is worthless:
+If the file is still present, delete it. The root partition is mounted read-only, so this
+makes it writable for that one command only:
+
+```shell
+sudo unshare --mount sh -c 'mount -o remount,bind,rw /sysroot && rm /sysroot/etc/fisherman/tpm2-enroll.key'
+```
+
+Images from October 2026 until fisherman was retired (#1947) deleted it at boot, through
+`krytis-fisherman-cleanup.service`, so "not present" doesn't prove your machine never had it.
+If you installed with the TPM switch on, change the passphrase in any case.
+
+Deleting the file is not enough on its own: btrfs keeps the old blocks until they are
+reused, and snapshots or backups keep their copy. **Change the passphrase** so every copy is
+worthless:
 
 ```shell
 lsblk -o NAME,FSTYPE,MOUNTPOINTS          # the crypto_LUKS partition, usually nvme0n1p2 or sda2

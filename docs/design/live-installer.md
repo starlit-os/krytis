@@ -22,7 +22,7 @@ carried the payload as a read-only OCI layout with a `media-input.json` receipt
 fisherman runs `bootc install to-filesystem` from that layout. Krytis glue:
 the live session's configuration (with the TPM hidden, #1276), the shim chain and MOK after
 install (#1822), the `fisherman-cleanup.bst` units (plain-text LUKS passphrase #1280, ~11 GB
-scratch #1282) and its ISO tasks. The user restarts into the installed system.
+scratch #1282; removed with the rest in #1947) and its ISO tasks. The user restarts into the installed system.
 
 **Dakota's seed-and-migrate (projectbluefin/dakota `files/live-iso/`, `elements/iso/`).**
 The ISO is a `systemd-repart --el-torito` hybrid image: an ESP (≤ 256 MiB, the El Torito

@@ -70,7 +70,6 @@ element does, its row's text is a review question.
 | `config/polkit-agent-sandbox.bst` | Drop-in that lets pam_u2f reach the token from inside polkit's sandboxed PAM helper (#871). |
 | `config/fido2-root-unlock.bst` | Makes the root volume try FIDO2 unlock. In base-initramfs because the initramfs reads it from there. |
 | `config/initrd-keymap.bst` | Gives the disk's start-up prompt the keyboard layout the live installer stored on the ESP; without it that prompt is US (#1989). In base-initramfs because the initramfs reads it from there. |
-| `config/fisherman-cleanup.bst` | Deletes what the ISO installer leaves on the physical root: a plain-text copy of the disk passphrase (#1280) and ~11G of install scratch (#1282). |
 | `config/esp-automount.bst` | Generator that automounts the ESP on a LUKS root, which systemd-gpt-auto-generator skips, so `systemd-boot-update.service` can update the boot loader (#1328). |
 | `core/uutils-coreutils.bst` | uutils Rust coreutils, installed alongside GNU coreutils rather than replacing it. |
 | `config/logind-lid.bst` | Pins logind's lid-switch policy (#558). |

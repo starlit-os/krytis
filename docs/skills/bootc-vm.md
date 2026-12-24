@@ -486,21 +486,21 @@ Run it in a unit with `PrivateMounts=yes` and the writable view exists only in t
 unit's mount namespace, discarded when the unit exits; the system's `/sysroot` stays `ro`
 throughout. Measured on a composefs install 2026-10-15 (#1280): plain remount → EBUSY;
 `remount,bind,rw` → files deleted, global `/sysroot` still `ro`, system `running`.
-`files/fisherman-cleanup/` is the shipped example.
+The shipped example was `config/fisherman-cleanup.bst`, removed with fisherman (#1947).
 
 The physical root has **no `/etc` or `/usr` of its own**, and nothing but `boot`,
 `composefs`, `ostree`, `state` and `var` at its top level. Anything else was left by a
 tool that mistook it for the deployment or forgot to clean up. Known cases, both from
 fisherman: its first-boot TPM2 staging under `/sysroot/etc` and `/sysroot/usr` (#1276,
 #1280), and `/sysroot/.fisherman-scratch`, ~11G on every live-ISO install, because it
-deletes the scratch path only after unmounting the target (#1282). `boot-test` fails if
-either survives first boot.
+deletes the scratch path only after unmounting the target (#1282). The image deleted both at
+boot until #1947; the seed-and-migrate ISO leaves neither.
 
 **A long cleanup unit must not block boot.** A `WantedBy=multi-user.target` unit gets an
 implicit `After=` from the target, so a oneshot deleting ~161k files would hold up
 `multi-user.target`. Set `DefaultDependencies=no` on the unit to drop that, then
 `After=multi-user.target` plus `Conflicts=`/`Before=shutdown.target`
-(`krytis-fisherman-scratch-cleanup.service`). It still counts as a boot job, so
+(as `krytis-fisherman-scratch-cleanup.service` did until #1947). It still counts as a boot job, so
 `systemctl is-system-running --wait` waits for it.
 
 ## Btrfs root compression: `rootflags=compress=zstd:1` in `kargs.d` (#1719)

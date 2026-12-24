@@ -156710,7 +156710,6 @@
 /./usr/lib/systemd/system-preset/72-krytis-flatpak-preinstall.preset	config/flatpak-preinstall.bst	monthly
 /./usr/lib/systemd/system-preset/72-krytis-greeter-config-seed.preset	config/greeter-config-seed.bst	monthly
 /./usr/lib/systemd/system-preset/73-krytis-bazaar-host-etc.preset	config/bazaar-config.bst	monthly
-/./usr/lib/systemd/system-preset/74-krytis-fisherman-cleanup.preset	config/fisherman-cleanup.bst	monthly
 /./usr/lib/systemd/system-preset/80-kmscon.preset	config/kmscon.bst	monthly
 /./usr/lib/systemd/system-preset/80-tailscale.preset	core/tailscale.bst	monthly
 /./usr/lib/systemd/system-preset/90-systemd.preset	core-deps/systemd-base.bst	monthly
@@ -156939,8 +156938,6 @@
 /./usr/lib/systemd/system/kmsconvt@.service	desktop/kmscon.bst	monthly
 /./usr/lib/systemd/system/krytis-fido2-root-unlock.service	config/fido2-root-unlock.bst	monthly
 /./usr/lib/systemd/system/krytis-firstboot.service	config/systemd-firstboot.bst	monthly
-/./usr/lib/systemd/system/krytis-fisherman-cleanup.service	config/fisherman-cleanup.bst	monthly
-/./usr/lib/systemd/system/krytis-fisherman-scratch-cleanup.service	config/fisherman-cleanup.bst	monthly
 /./usr/lib/systemd/system/krytis-greeter-fallback.service	config/greetd-config.bst	monthly
 /./usr/lib/systemd/system/krytis-subuid-provision.service	config/subuid-provision.bst	monthly
 /./usr/lib/systemd/system/krytis-swapfile-init.service	config/swap.bst	monthly
@@ -168984,8 +168981,6 @@
 /./usr/libexec/krytis/battery-power-profile-hook.sh	config/battery-power-profile-hook.bst	monthly
 /./usr/libexec/krytis/bazaar-host-etc.sh	config/bazaar-config.bst	monthly
 /./usr/libexec/krytis/firstboot-wizard.sh	config/systemd-firstboot.bst	monthly
-/./usr/libexec/krytis/fisherman-cleanup.sh	config/fisherman-cleanup.bst	monthly
-/./usr/libexec/krytis/fisherman-scratch-cleanup.sh	config/fisherman-cleanup.bst	monthly
 /./usr/libexec/krytis/flatpak-cursor-path.sh	config/flatpak-preinstall.bst	monthly
 /./usr/libexec/krytis/flatpak-preinstall.sh	config/flatpak-preinstall.bst	monthly
 /./usr/libexec/krytis/greeter-config-seed.sh	config/greeter-config-seed.bst	monthly
