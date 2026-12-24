@@ -1016,7 +1016,7 @@ class Installer:
 
         The PIN, if the key has one, goes to systemd-cryptenroll as the
         cryptenroll.fido2-pin credential, never on the command line
-        (docs/plans/2026-08-06-fido2-installer-enrollment.md). The initrd's
+        (docs/plans/done/2026-08-06-fido2-installer-enrollment.md). The initrd's
         krytis-fido2-root-unlock tries the token before the passphrase.
         """
         pin = self._settings['fido2-pin']
