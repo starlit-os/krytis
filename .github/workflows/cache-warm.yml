@@ -80,7 +80,8 @@ jobs:
     # 24h (#1077). With --deps all a junction bump rebuilds the toolchain
     # here: run 37003574522's first attempt hit the old 360 after 123
     # elements (gcc-stage2 61 min, bootstrap/gcc 70 min) without reaching
-    # llvm or rust. Self-hosted jobs may run up to 5 days.
+    # llvm or rust. Self-hosted jobs may run up to 5 days. The Build image
+    # step limits upload-only time separately (#2233).
     timeout-minutes: 1440
     steps:
       - name: Check caller revision
@@ -333,7 +334,11 @@ jobs:
           # Teed for the cache report below; pipefail so bst's own exit code,
           # not tee's, decides the step (this step's shell is `bash -e` only).
           set -o pipefail
-          uv run bst -o x86_64_v3 true --no-interactive build --deps all --retry-failed oci/krytis/image.bst 2>&1 \
+          # The guard stops bst when nothing but uploads has run for an hour, so
+          # a slow bow can't hold the runner until the 24h timeout (#2233).
+          # Refilling an empty bow took 10 min over a healthy link.
+          uv run python3 scripts/bst-push-guard.py --limit-minutes 60 -- \
+            bst -o x86_64_v3 true --no-interactive build --deps all --retry-failed oci/krytis/image.bst 2>&1 \
             | tee "${RUNNER_TEMP}/bst-build.log"
 
       # The build's pushes can't heal an evicted strong-key index entry: bst

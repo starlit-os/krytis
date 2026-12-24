@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+#MISE description="Test the cache-warm upload limit offline"
+set -eu
+cd "$(git rev-parse --show-toplevel)"
+exec uv run --quiet python3 scripts/test_bst_push_guard.py
