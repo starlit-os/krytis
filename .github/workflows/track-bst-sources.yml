@@ -936,10 +936,6 @@ jobs:
             branch: auto/track-i2c-tools
             title: "chore(deps): update i2c-tools"
           - group: manual-merge
-            element: overrides/vim.bst
-            branch: auto/track-vim
-            title: "chore(deps): update vim"
-          - group: manual-merge
             element: desktop/scx-scheds.bst
             branch: auto/track-scx-scheds
             title: "chore(deps): update scx-scheds"
