@@ -1,0 +1,198 @@
+Register the BlueZ pairing agent when BlueZ appears on the bus (krytis #2231).
+
+noctalia called org.bluez RegisterAgent synchronously while it started. BlueZ is
+D-Bus activated, but systemd skips bluetooth.service on a machine without an
+adapter, so the call waited out the bus's 25 s activation timeout and the bar
+appeared 25 s after login.
+
+The agent now registers asynchronously, and only once org.bluez has an owner on
+the bus. It registers again when BlueZ restarts.
+
+Verbatim from noctalia-dev/noctalia#5685 (dc6900b37) by Jaakko Sirén (Jaakkonen),
+which its author closed unmerged on 2026-12-07. Upstream issue:
+noctalia-dev/noctalia#5321.
+
+diff --git a/meson.build b/meson.build
+index f2f08930cb..9c5f7af95c 100644
+--- a/meson.build
++++ b/meson.build
+@@ -1583,6 +1583,23 @@ if build_tests
+     )
+   endif
+ 
++  bluetooth_agent_late_start_exe = executable('bluetooth_agent_late_start_test',
++    sources: files('tests/bluetooth_agent_late_start_test.cpp'),
++    dependencies: noctalia_core_dep,
++    override_options: ['b_ndebug=false'],
++  )
++  if dbus_run_session.found()
++    test('bluetooth_agent_late_start',
++      dbus_run_session,
++      args: [
++        '--', 'sh', '-c',
++        'export DBUS_SYSTEM_BUS_ADDRESS="$DBUS_SESSION_BUS_ADDRESS"; exec "$1"',
++        'sh', bluetooth_agent_late_start_exe.full_path(),
++      ],
++      depends: bluetooth_agent_late_start_exe,
++    )
++  endif
++
+   bluetooth_connect_pass_integration_exe = executable('bluetooth_connect_pass_integration_test',
+     sources: files('tests/bluetooth_connect_pass_integration_test.cpp'),
+     dependencies: noctalia_core_dep,
+diff --git a/src/dbus/bluetooth/bluetooth_agent.cpp b/src/dbus/bluetooth/bluetooth_agent.cpp
+index 3c046c1aa1..c6c6056557 100644
+--- a/src/dbus/bluetooth/bluetooth_agent.cpp
++++ b/src/dbus/bluetooth/bluetooth_agent.cpp
+@@ -30,6 +30,8 @@ namespace {
+ struct BluetoothAgent::Impl {
+   SystemBus& bus;
+   std::unique_ptr<sdbus::IObject> object;
++  std::unique_ptr<sdbus::IProxy> ownerWatch;
++  std::unique_ptr<sdbus::IProxy> agentManager;
+   BluetoothAgent::RequestCallback requestCallback;
+ 
+   BluetoothPairingRequest pending;
+@@ -223,15 +225,58 @@ BluetoothAgent::BluetoothAgent(SystemBus& bus) : m_impl(std::make_unique<Impl>(b
+       )
+       .forInterface(kAgentInterface);
+ 
+-  try {
+-    auto agentManager = sdbus::createProxy(bus.connection(), kBluezBusName, kBluezRoot);
+-    agentManager->callMethod("RegisterAgent")
+-        .onInterface(kAgentManagerInterface)
+-        .withArguments(kAgentObjectPath, std::string(kCapability));
+-    agentManager->callMethod("RequestDefaultAgent").onInterface(kAgentManagerInterface).withArguments(kAgentObjectPath);
+-    kLog.info("registered BlueZ agent at {}", std::string(kAgentObjectPath));
+-  } catch (const sdbus::Error& e) {
+-    kLog.warn("BlueZ agent registration failed: {}", e.what());
++  m_impl->agentManager = sdbus::createProxy(bus.connection(), kBluezBusName, kBluezRoot);
++  auto registerAgent = [this]() {
++    try {
++      m_impl->agentManager->callMethodAsync("RegisterAgent")
++          .onInterface(kAgentManagerInterface)
++          .withArguments(kAgentObjectPath, std::string(kCapability))
++          .uponReplyInvoke([this](
++                               std::optional<sdbus::Error> error // NOLINT(performance-unnecessary-value-param)
++                           ) {
++            if (error) {
++              kLog.warn("BlueZ agent registration failed: {}", error->what());
++              return;
++            }
++            try {
++              m_impl->agentManager->callMethodAsync("RequestDefaultAgent")
++                  .onInterface(kAgentManagerInterface)
++                  .withArguments(kAgentObjectPath)
++                  .uponReplyInvoke(
++                      [](
++                          std::optional<sdbus::Error> defaultError // NOLINT(performance-unnecessary-value-param)
++                      ) {
++                        if (defaultError) {
++                          kLog.warn("BlueZ default agent request failed: {}", defaultError->what());
++                        } else {
++                          kLog.info("registered BlueZ agent at {}", std::string(kAgentObjectPath));
++                        }
++                      }
++                  );
++            } catch (const sdbus::Error& dispatchError) {
++              kLog.warn("BlueZ default agent dispatch failed: {}", dispatchError.what());
++            }
++          });
++    } catch (const sdbus::Error& error) {
++      kLog.warn("BlueZ agent registration dispatch failed: {}", error.what());
++    }
++  };
++  m_impl->ownerWatch = sdbus::createProxy(
++      bus.connection(), sdbus::ServiceName{"org.freedesktop.DBus"}, sdbus::ObjectPath{"/org/freedesktop/DBus"}
++  );
++  m_impl->ownerWatch->uponSignal("NameOwnerChanged")
++      .onInterface("org.freedesktop.DBus")
++      .call([this, registerAgent](const std::string& name, const std::string&, const std::string& owner) {
++        if (name != "org.bluez") {
++          return;
++        }
++        m_impl->cancelPending();
++        if (!owner.empty()) {
++          registerAgent();
++        }
++      });
++  if (bus.nameHasOwner("org.bluez")) {
++    registerAgent();
+   }
+ }
+ 
+@@ -241,6 +286,9 @@ BluetoothAgent::~BluetoothAgent() {
+   }
+   m_impl->cancelPending();
+   try {
++    if (!m_impl->bus.nameHasOwner("org.bluez")) {
++      return;
++    }
+     auto agentManager = sdbus::createProxy(m_impl->bus.connection(), kBluezBusName, kBluezRoot);
+     agentManager->callMethod("UnregisterAgent").onInterface(kAgentManagerInterface).withArguments(kAgentObjectPath);
+   } catch (const sdbus::Error& e) {
+diff --git a/tests/bluetooth_agent_late_start_test.cpp b/tests/bluetooth_agent_late_start_test.cpp
+new file mode 100644
+index 0000000000..19d0bf67f0
+--- /dev/null
++++ b/tests/bluetooth_agent_late_start_test.cpp
+@@ -0,0 +1,59 @@
++#include "dbus/bluetooth/bluetooth_agent.h"
++#include "dbus/system_bus.h"
++#include "tests/test_check.h"
++
++#include <atomic>
++#include <chrono>
++#include <functional>
++#include <sdbus-c++/sdbus-c++.h>
++#include <string>
++#include <thread>
++
++using namespace std::chrono_literals;
++
++int main() {
++  SystemBus client;
++  BluetoothAgent bluetooth(client);
++  client.processPendingEvents();
++  TEST_CHECK(!client.nameHasOwner("org.bluez"));
++
++  auto wait = [&](const std::function<bool()>& ready) {
++    const auto deadline = std::chrono::steady_clock::now() + 5s;
++    while (!ready() && std::chrono::steady_clock::now() < deadline) {
++      client.processPendingEvents();
++      std::this_thread::sleep_for(1ms);
++    }
++    TEST_CHECK(ready());
++  };
++
++  // BlueZ appears after the agent was constructed.
++  auto server = sdbus::createSystemBusConnection();
++  std::atomic<int> registrations{0};
++  std::atomic<int> defaultRequests{0};
++  auto bluez = sdbus::createObject(*server, sdbus::ObjectPath{"/org/bluez"});
++  bluez
++      ->addVTable(
++          sdbus::registerMethod("RegisterAgent").implementedAs([&](const sdbus::ObjectPath&, const std::string&) {
++            ++registrations;
++          }),
++          sdbus::registerMethod("RequestDefaultAgent").implementedAs([&](const sdbus::ObjectPath&) {
++            ++defaultRequests;
++          }),
++          sdbus::registerMethod("UnregisterAgent").implementedAs([](const sdbus::ObjectPath&) {})
++      )
++      .forInterface("org.bluez.AgentManager1");
++  server->enterEventLoopAsync();
++  server->requestName(sdbus::ServiceName{"org.bluez"});
++  wait([&] { return defaultRequests.load() == 1; });
++  TEST_CHECK(registrations.load() == 1);
++
++  // A BlueZ restart registers the agent again.
++  server->releaseName(sdbus::ServiceName{"org.bluez"});
++  server->requestName(sdbus::ServiceName{"org.bluez"});
++  wait([&] { return defaultRequests.load() == 2; });
++  TEST_CHECK(registrations.load() == 2);
++
++  server->releaseName(sdbus::ServiceName{"org.bluez"});
++  server->leaveEventLoop();
++  return 0;
++}

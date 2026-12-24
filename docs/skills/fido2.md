@@ -450,15 +450,12 @@ installing machine would need a signing key, which conflicts with #371's decisio
 installer ships unsigned and keys live in CI. SMBIOS `kernel-cmdline-extra` is a VM-only
 trick (`mise/tasks/luks-boot-test` uses it) and cannot help on hardware under enforcement.
 
-**Tracked in #545**, which watches
-[travier#13](https://github.com/travier/fedora-atomic-desktops-sealed/issues/13) and
-[bootc#1780](https://github.com/bootc-dev/bootc/pull/1780). Note the asymmetry recorded
-there: addons could fix the *initrd* keymap cleanly, because a fixed set of
-`vconsole.keymap=` addons can be signed in CI. #531's first-boot fix cannot reach it, since
-that writes `/etc/vconsole.conf` on the installed system, after the sealed initrd was
-frozen. #1989 fixed the prompt's keymap without addons, with a file on the ESP
-(`docs/skills/live-iso.md` § The start-up prompt's keyboard layout). But addons can only fix this FIDO2 case if per-host signing is solved, since a
-per-install UUID cannot be pre-signed.
+**bootc's addon support doesn't provide this (#545, closed 2026-12-24).** `bootc uki-addon`
+(since v1.17.3) installs only addons that the booted image ships, so an addon is the same on
+every machine, and a per-install UUID can't be pre-signed. The FIDO2 unlock service below
+stays. Addons could carry a fixed set of `vconsole.keymap=` values signed in CI, but #1989
+fixed the prompt's keymap without them, with a file on the ESP (`docs/skills/live-iso.md`
+§ The start-up prompt's keyboard layout).
 
 ### Consequences for the three obvious fixes
 

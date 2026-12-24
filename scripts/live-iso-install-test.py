@@ -409,10 +409,17 @@ def live_desktop(vm, ser):
           "noctalia.css" in out and "#ea9a97" in out.lower(), out.strip()[:200])
     check("Umbriel includes Noctalia's palette in the live session",
           "/etc/xdg/umbriel/config.toml" in out and '"noctalia.toml"' in out)
-    # Noctalia answers only after it has started. Without Bluetooth, as in this VM, that
-    # takes 25 s more: a D-Bus call that BlueZ never answers.
+    # Noctalia answers only after it has started. This VM has no Bluetooth, where a
+    # synchronous BlueZ call used to hold that up for 25 s (#2231).
     ser.sh("for i in $(seq 90); do ls /run/user/900/noctalia-wayland-*.sock 2>/dev/null && break; "
            "sleep 1; done", timeout=120)
+    # From the process's start to its IPC socket, which it opens once it's ready.
+    st, out = ser.sh("sock=$(stat -c %Y /run/user/900/noctalia-wayland-*.sock) && "
+                     "age=$(ps -o etimes= -p $(pgrep -o -x noctalia)) && "
+                     "echo started-in=$((sock - $(date +%s) + age))")
+    took = re.search(r"started-in=(-?\d+)", out)
+    check("Noctalia starts without waiting for Bluetooth (#2231)",
+          took and int(took.group(1)) < 20, out.strip()[-200:])
     st, out = ser.sh(as_live("noctalia msg session lock"))
     check("the live session can't be locked", "lock screen disabled" in out, out.strip()[:200])
     # GTK reads the theme once, at start, so a window that opened too early keeps

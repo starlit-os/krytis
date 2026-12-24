@@ -68,7 +68,7 @@ getting to the hardware is a blocker, not effort.
 - **`tracking` is for umbrellas only.** A `Track <thing> upstream` issue that ends in a
   krytis action (drop a workaround, bump a pin, delete an override) is not tracking: size
   that action and keep the existing `upstream` label for the wait. #483, #479 and #641 are
-  tracking; #545 and #1041 are not.
+  tracking; #1041 is not.
 - **Split a cheap piece out of a large issue** as a sub-issue (§ Link native sub-issues)
   so it shows up in an XS/S query. #1074 and #1075 came out of #1034 and #1035 this way and
   shipped while their parents stayed blocked.
