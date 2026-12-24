@@ -25,7 +25,7 @@ the record of what had to be added and where it came from:
 | `ostree` | BST artifact checkout backend | transitively via `core/bootc.bst`. `ostree-minimal` is deliberately *not* in `dev-tools.bst`: it overlaps the full `components/ostree.bst` at `oci/krytis/runtime.bst` (#49) |
 | `containers-storage` config | Rootful podman already present; needs correct storage config | **still unverified** — the one row of this table nobody has checked on a booted image |
 
-Rootful podman, skopeo, `fallocate` (via `util-linux-full`), `vim`, `wget2`, `jq`, `bash`, `sudo` are already present.
+Rootful podman, skopeo, `fallocate` (via `util-linux-full`), `nano`, `wget2`, `jq`, `bash`, `sudo` are already present.
 
 ---
 

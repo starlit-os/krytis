@@ -403,7 +403,7 @@ Both mirrors go in `elements/overrides/`, wired through `elements/freedesktop-sd
 Plymouth caveats:
 
 - Its `kind: local` source `files/plymouth/plymouthd.defaults` resolves in *krytis's* project,
-  so copy that file into this repo (the same reason `overrides/vim.bst` copies its patch).
+  so copy that file into this repo (the same reason the old `overrides/vim.bst`, removed in #2236, copied its patch).
 - Check that a cross-junction reference to its build-dep `components/_private/git-minimal.bst`
   resolves.
 

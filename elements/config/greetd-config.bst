@@ -233,12 +233,16 @@ config:
   # imports that whole environment into the user manager before umbriel.service
   # starts, and environment.d seeds the user manager at its own start. So
   # anything activated in between saw XDG_CURRENT_DESKTOP=niri.
+  #
+  # EDITOR (#2236): systemd's edit commands and the root escalation tool find
+  # nano by name, but git falls back to `vi`, which the image doesn't have.
   - |
     install -Dm644 /dev/null \
       "%{install-root}%{sysconfdir}/environment"
     cat > "%{install-root}%{sysconfdir}/environment" <<'EOF'
     XDG_SESSION_TYPE=wayland
     LIBSEAT_LOGLEVEL=debug
+    EDITOR=nano
     EOF
 
   # XCURSOR_THEME/XCURSOR_SIZE duplicate files/umbriel/input.toml's

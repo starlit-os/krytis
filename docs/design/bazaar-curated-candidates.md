@@ -77,10 +77,11 @@ each `appids.list`. Every list change has to satisfy five rules:
    Memorize was caught.
 2. No ID is also in `files/bazaar/blocklist.yaml`, because the blocklist wins and the
    tile never renders. It blocks Flatpaks krytis already ships natively
-   (`me.proton.Pass`, `app.zen_browser.zen`, `org.vim.Vim`, `org.freedesktop.fwupd`),
-   plus Bazaar itself and `com.discordapp.Discord`. Vim and
-   fwupd were agreed in
-   [this reply](https://github.com/starlit-os/krytis/issues/245#issuecomment-5888011213).
+   (`me.proton.Pass`, `app.zen_browser.zen`, `org.freedesktop.fwupd`),
+   plus Bazaar itself and `com.discordapp.Discord`. fwupd was
+   agreed in
+   [this reply](https://github.com/starlit-os/krytis/issues/245#issuecomment-5888011213),
+   together with Vim, which came off the blocklist when the image dropped vim (#2236).
 3. The modern schema only.
 4. No `image:` under `banner:` unless branding art lands in the same change.
 5. A list change touches only `files/bazaar/curated.yaml` and this doc. If it has to

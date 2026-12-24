@@ -821,7 +821,7 @@ default session (#1566). The unit orders `After=systemd-tmpfiles-setup.service s
 ### Carrying a local patch (if needed again)
 
 If a local fix is needed before it lands upstream, add a `kind: patch` source after the
-`git_repo` source, same pattern as `overrides/vim.bst`:
+`git_repo` source, same pattern as `overrides/btrfs-progs.bst`:
 
 ```yaml
 - kind: patch
