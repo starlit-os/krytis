@@ -1,21 +1,18 @@
 name: Build seed-and-migrate live ISO
 
-# The second Krytis ISO (#1939, #1940): projectbluefin/dakota's seed-and-migrate
-# live installer, built from the published, already signed :sealed image by
-# `mise run build-live-iso`. Fisherman's ISO (build-iso.yml) stays the
-# published download until this one meets the retirement criteria in
-# docs/design/live-installer.md.
+# The Krytis ISO (#1939, #1940): projectbluefin/dakota's seed-and-migrate live
+# installer, built from the published, already signed :sealed image by
+# `mise run build-live-iso`. publish_r2=true also makes it the public download,
+# https://iso.ririi.dev/krytis-live-sealed.iso (#1947). It replaced fisherman's ISO
+# (build-iso.yml) there under the same name, so old links keep working.
 #
-# Manual only, and the ISO goes to an Actions artifact, never to R2: the live
-# session has no signed live UKI yet (#1943), so it boots only with Secure
-# Boot off, and no install test covers it yet (#1945). Adding an R2 upload
-# like build-iso.yml's is a separate decision.
+# Manual only. Run it after publish.yml, so the download has the newest image.
 #
-# Same trust shape as build-iso.yml's sealed path: the job pulls :sealed and
-# never re-seals it, so it needs no signing keys. The task checks the image's
-# cosign signature against the repo's own policy and cosign.pub, not the
-# runner's policy.json, and build.py fails unless the image carries a signed
-# UKI that names the seed's composefs image (docs/skills/live-iso.md).
+# The VPS job pulls :sealed and never re-seals it, so it needs no signing keys. The
+# task checks the image's cosign signature against the repo's own policy and
+# cosign.pub, not the runner's policy.json, and build.py fails unless the image
+# carries a signed UKI that names the seed's composefs image (docs/skills/live-iso.md).
+# publish-r2 is a separate, hosted job: docs/design/iso-distribution.md.
 
 on:
   workflow_dispatch:
@@ -24,6 +21,10 @@ on:
         description: 'zstd level for the btrfs seed (1-15; higher is smaller and slower)'
         type: string
         default: '3'
+      publish_r2:
+        description: 'Upload the ISO to Cloudflare R2 as the public "latest" download (iso.ririi.dev); main only (#867, #1947)'
+        type: boolean
+        default: false
 
 permissions: read-all
 
@@ -39,8 +40,8 @@ env:
 jobs:
   build-live-iso:
     name: Build seed-and-migrate live ISO (VPS)
-    # krytis-vps: BuildStream and skopeo are already set up there (cache-warm.yml),
-    # and the build needs about three image sizes of disk under output/.
+    # krytis-vps: BuildStream is already set up there (cache-warm.yml), and the
+    # build needs about three image sizes of disk under output/.
     runs-on: [self-hosted, linux, x64, krytis-vps]
     timeout-minutes: 90
     steps:
@@ -64,6 +65,12 @@ jobs:
       - name: Install system dependencies
         run: mise bootstrap --yes --update --only packages,task
 
+      - name: Install skopeo
+        # build-live-iso copies the image with it. provision.sh lists it too, but
+        # only a re-run of `mise runner-vps:install` brings that to the live box.
+        # Jobs run as root there.
+        run: command -v skopeo >/dev/null || { apt-get update -qq && apt-get install -y -qq --no-install-recommends skopeo; }
+
       - name: Install Python dependencies
         run: uv sync
 
@@ -76,19 +83,137 @@ jobs:
           # from bow instead of being built here.
           BUILDBARN_PULL_TOKEN: ${{ secrets.BUILDBARN_PULL_TOKEN }}
           ZSTD_LEVEL: ${{ inputs.zstd_level }}
-        run: mise run build-live-iso --pull --zstd-level "${ZSTD_LEVEL}"
+          # The public download has to boot with Secure Boot on: no signed live UKI,
+          # no publish. A test build may fall back to the unsigned entry.
+          LIVE_UKI: ${{ inputs.publish_r2 && 'require' || 'auto' }}
+        run: mise run build-live-iso --pull --zstd-level "${ZSTD_LEVEL}" --live-uki "${LIVE_UKI}"
+
+      - name: Name and checksum the ISO
+        # The name the public download has had since #867.
+        run: |
+          mv output/krytis-live-seed.iso output/krytis-live-sealed.iso
+          sha256sum output/krytis-live-sealed.iso | awk '{print $1}' > output/krytis-live-sealed.iso.sha256
 
       - name: Print disk usage after build
         if: always()
         run: df -h -x fuse || true
 
       - name: Upload ISO artifact
+        # Also how the ISO reaches publish-r2, which deletes it once it's public.
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: krytis-live-seed-iso-${{ github.run_id }}
           path: |
-            output/krytis-live-seed.iso
+            output/krytis-live-sealed.iso
+            output/krytis-live-sealed.iso.sha256
             output/krytis-live-seed.json
-          # A same-session test artifact, like build-iso.yml's (6.5 GB at
-          # level 3).
+          # A same-session test artifact.
           retention-days: 1
+          # The seed is already zstd-compressed.
+          compression-level: 0
+
+  publish-r2:
+    name: Publish ISO to R2
+    needs: build-live-iso
+    if: ${{ inputs.publish_r2 }}
+    # Hosted and ephemeral: the R2 credentials never reach the persistent VPS.
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    # Holds R2_ACCESS_KEY_ID and R2_SECRET_ACCESS_KEY. Its branch policy
+    # allows only main, so a dispatch from another branch builds the ISO and
+    # then fails here (#2168). The deployment record is kept on purpose: it
+    # lists every publish of the public download.
+    environment: iso-publish
+    permissions:
+      contents: read
+      # Delete this run's ISO artifact once iso.ririi.dev serves it.
+      actions: write
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Setup mise
+        uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+        with:
+          # renovate: datasource=github-releases depName=jdx/mise
+          version: 2026.12.15
+          experimental: true
+          install_args: rclone
+
+      - name: Download the ISO
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: krytis-live-seed-iso-${{ github.run_id }}
+          path: output
+
+      - name: Check the ISO against the build job's checksum
+        run: |
+          ISO=output/krytis-live-sealed.iso
+          echo "$(cat "${ISO}.sha256")  ${ISO}" | sha256sum -c -
+
+      - name: Publish ISO to R2
+        # Credentials arrive as RCLONE_CONFIG_* env vars scoped to this one
+        # step, which is rclone's documented way to define a remote with no
+        # config file, so nothing is written to disk. The remote is named
+        # `r2`, hence the RCLONE_CONFIG_R2_* prefix. The account ID is a
+        # variable, not a secret: it only names the endpoint.
+        env:
+          RCLONE_CONFIG_R2_TYPE: s3
+          RCLONE_CONFIG_R2_PROVIDER: Cloudflare
+          RCLONE_CONFIG_R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          RCLONE_CONFIG_R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          RCLONE_CONFIG_R2_ENDPOINT: https://${{ vars.R2_ACCOUNT_ID }}.r2.cloudflarestorage.com
+          RCLONE_CONFIG_R2_REGION: auto
+          # Required, not an optimisation. rclone checks a bucket exists
+          # (and would create it) before its first upload, which an
+          # Object-Read-&-Write-scoped token has no permission to do —
+          # bucket-level calls are Admin scope. rclone's own S3 docs say so
+          # under Cloudflare R2: "For R2 tokens with the 'Object Read &
+          # Write' permission, you may also need to add no_check_bucket =
+          # true for object uploads to work correctly." Without it the
+          # upload fails after the ~40-minute build has already run.
+          RCLONE_CONFIG_R2_NO_CHECK_BUCKET: "true"
+        run: |
+          ISO=output/krytis-live-sealed.iso
+          echo "==> Uploading ${ISO} to r2://krytis-iso/krytis-live-sealed.iso..."
+          rclone copyto "${ISO}" r2:krytis-iso/krytis-live-sealed.iso \
+            --header-upload "Content-Type: application/x-iso9660-image" \
+            --header-upload "Cache-Control: public, max-age=3600, must-revalidate" \
+            --stats-one-line --stats 30s
+
+          echo "==> Uploading checksum..."
+          rclone copyto "${ISO}.sha256" r2:krytis-iso/krytis-live-sealed.iso.sha256 \
+            --header-upload "Content-Type: text/plain" \
+            --header-upload "Cache-Control: public, max-age=3600, must-revalidate"
+
+      - name: Verify the public download
+        # Proves the URL users are pointed at serves *this* run's bytes, not
+        # a stale edge-cached copy or a truncated upload. Checking size and
+        # checksum separately is not redundant: a content-length match with
+        # a checksum mismatch means Cloudflare served an equally-sized older
+        # object, which is exactly the failure a size-only check misses.
+        run: |
+          LOCAL_SIZE=$(stat -c%s output/krytis-live-sealed.iso)
+          REMOTE_SIZE=$(curl -sI https://iso.ririi.dev/krytis-live-sealed.iso | awk 'BEGIN{IGNORECASE=1} /^content-length:/{print $2}' | tr -d '\r')
+          echo "local=${LOCAL_SIZE} remote=${REMOTE_SIZE}"
+          [ "${LOCAL_SIZE}" = "${REMOTE_SIZE}" ] || { echo "::error::Published object size does not match the built ISO — upload may have been served from stale edge cache or truncated." >&2; exit 1; }
+
+          REMOTE_SHA=$(curl -sL https://iso.ririi.dev/krytis-live-sealed.iso.sha256)
+          LOCAL_SHA=$(cat output/krytis-live-sealed.iso.sha256)
+          [ "${REMOTE_SHA}" = "${LOCAL_SHA}" ] || { echo "::error::Published checksum does not match the built ISO." >&2; exit 1; }
+          echo "==> iso.ririi.dev serves the ISO this run built (size + checksum both match)."
+
+      - name: Delete the ISO artifact
+        # iso.ririi.dev now serves these exact bytes, so the artifact is a
+        # redundant 4.5 GB copy. Best effort: retention-days: 1 removes it
+        # anyway.
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+        run: |
+          id=$(gh api "repos/${REPO}/actions/runs/${RUN_ID}/artifacts" \
+            --jq ".artifacts[] | select(.name == \"krytis-live-seed-iso-${RUN_ID}\") | .id")
+          [ -n "${id}" ] && gh api -X DELETE "repos/${REPO}/actions/artifacts/${id}" || true

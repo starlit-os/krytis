@@ -2670,9 +2670,9 @@ sources, and neither does fetching: only staging runs them." This section used t
 the fetch claim. Use `source checkout`, which stages, as the check.
 
 **Krytis exposure** (re-run 2026-11-15; `grep -rlE 'kind: (patch|patch_queue)$' elements`
-against the `track` matrix in `.github/workflows/track-bst-sources.yml`). Seven tracked
+against the `track` matrix in `.github/workflows/track-bst-sources.yml`). Six tracked
 elements carry `kind: patch` sources. Since the 2026-10-21 run, `desktop/oo7.bst` dropped
-its patches and `desktop/seance.bst` joined the list (seance left the image in #1868):
+its patches and `desktop/seance.bst` joined the list (seance left the image in #1868). `overrides/vim.bst` left it in #2236:
 
 - `core/efitools.bst`: two patches and `track: master`, so every upstream commit is a
   candidate.
@@ -2683,7 +2683,6 @@ its patches and `desktop/seance.bst` joined the list (seance left the image in #
 - `desktop/ananicy-cpp.bst`
 - `desktop/noctalia.bst`
 - `desktop/seance.bst` (removed in #1868)
-- `overrides/vim.bst`
 
 The same holds for patched elements that a task updates instead of `bst source track`:
 `desktop/greetd.bst` (`tarball-update`) and `desktop/ghostty.bst` (`ghostty-update`).
@@ -5331,20 +5330,31 @@ Requirements for cache hit:
 
 **Limitation:** The local override element CANNOT use `(@):` to include YAML files from the sub-project — includes are resolved within the current project only. All configuration must be inlined.
 
-## Junction override: hiding gvim's desktop entry
+## Patching a junction element, and the image's editor
 
-fdsdk's `components/vim.bst` builds vim with an unpatched autotools `./configure` — no `--disable-gui` flag is set, so `configure` autodetects X11/GTK in the build sandbox and builds both `vim` and `gvim`, installing **two** desktop files: `runtime/vim.desktop` and `runtime/gvim.desktop`. fdsdk already carries a local patch (`patches/vim/vim-not-show-in-gnome.patch`) that sets `NoDisplay=true` on `vim.desktop` (the terminal one) — but leaves `gvim.desktop` untouched, so gvim shows up as a stray app-menu entry.
+**Copy the junction's own patches when you mirror an element to add one.** A `kind: patch`
+path resolves in the current project and can't reach into the junction's `patches/`
+directory. `overrides/vim.bst` did this from #241 to #2236, to hide `gvim.desktop` with
+`NoDisplay=true`. `overrides/btrfs-progs.bst` is the live example of the pattern.
 
-Fix: override `components/vim.bst` (same `overrides/<name>.bst` pattern as `btrfs-progs.bst`) with an element identical to upstream's, plus one extra `kind: patch` source that sets `NoDisplay=true` on `gvim.desktop` the same way. The original `vim-not-show-in-gnome.patch` must also be copied into `patches/vim/` locally — a `kind: patch` source path is resolved within the current project, it cannot reach into the fdsdk junction's `patches/` directory.
+**Before you patch an element, check whether the image needs it.** The vim override carried
+two patches and a tracking job for an editor that nothing in the image depended on. By
+2026-12 the image shipped `gvim.desktop` but no `gvim` binary, so one of the patches hid an
+entry that couldn't launch anything.
 
-```yaml
-# elements/freedesktop-sdk.bst
-config:
-  overrides:
-    components/vim.bst: overrides/vim.bst
-```
+**nano is the only editor in the image (#2236)**, from `freedesktop-sdk.bst:components/nano.bst`,
+with no krytis copy to maintain. Two different lookups have to find it:
 
-Insertion point in both `vim.desktop` and `gvim.desktop` is identical: add `NoDisplay=true` on the line before `Type=Application`.
+- systemd's edit commands try `editor`, `nano`, `vim`, then `vi` when `$EDITOR` is unset,
+  and sudo-rs tries `/usr/bin/editor`, `/usr/bin/nano`, then `/usr/bin/vi`. Neither needs
+  configuration, even as root.
+- git falls back to `vi` alone, so `/etc/environment` sets `EDITOR=nano`
+  (`config/greetd-config.bst`).
+
+micro was the owner's first choice, but fdsdk, fdsdk-extra and gnome-build-meta don't
+package it (2026-12-23). Its release binaries are built with the Go of their release day
+(v2.0.15: go1.23.12), and `go_mod_vendor` rejects its `go.mod`: the plugin only parses
+`replace` lines that name the replaced version.
 
 ### fdsdk codecs-extra: linker path, not a rebuild
 

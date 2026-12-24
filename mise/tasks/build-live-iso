@@ -6,12 +6,10 @@
 #USAGE flag "--zstd-level <n>" default="3" help="zstd level for the btrfs seed (1-15). Higher is smaller and slower"
 #USAGE flag "--pull" help="Pull iso/tools.bst's dependencies from krytis's bow cache (mise run bst --pull; BUILDBARN_PULL_TOKEN or fnox)"
 #USAGE flag "--keep-work" help="Keep the work directory (the copied image and the seed tree) after the build"
-#USAGE flag "--live-uki <file|auto|none>" default="auto" help="The signed live UKI to boot through shim (#1943). auto: the image's published referrer from mise run seal-seed-live-uki, if there is one; a file: that one (mise run seal-seed-live-uki --output-dir); none: the unsigned live entry, which needs Secure Boot off"
+#USAGE flag "--live-uki <file|auto|require|none>" default="auto" help="The signed live UKI to boot through shim (#1943). auto: the image's published referrer from mise run seal-seed-live-uki, if there is one; require: the same, but fail if there is none; a file: that one (mise run seal-seed-live-uki --output-dir); none: the unsigned live entry, which needs Secure Boot off"
 #USAGE flag "--live-uki-cert <file>" help="Tests only: the certificate the --live-uki file is signed with, instead of the image's krytis-db.cer (mise run seal-seed-live-uki --key-dir)"
 #USAGE flag "--allow-unsealed" help="Accept an image without a signed UKI (development builds from an unsealed image). Default: fail unless the image is sealed"
-
-# The second Krytis ISO, next to fisherman's (`mise run build-iso`), until it
-# meets the retirement criteria in docs/design/live-installer.md (#1939).
+# The public ISO (#1947): build-live-iso.yml runs this and uploads the result.
 #
 # The split (owner decision on #1940, 2026-12-06): BuildStream builds the tools
 # and the installer tree (elements/iso/tools.bst), and this task runs
@@ -44,7 +42,8 @@ LIVE_UKI="${usage_live_uki:-auto}"
 LIVE_UKI_CERT="${usage_live_uki_cert:-}"
 BST_PULL=()
 [ "${usage_pull:-false}" = "true" ] && BST_PULL=(--pull)
-# The date written into the filesystems, so the same input gives the same ISO.
+# The date written into the filesystems, so builds don't differ by date. They still
+# aren't byte-identical (docs/skills/live-iso.md).
 # Dakota's value (scripts/live_iso.py there).
 SOURCE_DATE_EPOCH=1321009871
 
@@ -131,7 +130,7 @@ skopeo --policy "$POLICY" --registries.d "$WORK/containers/registries.d" \
 LIVE_UKI_FILE=""
 case "$LIVE_UKI" in
     none) ;;
-    auto)
+    auto|require)
         read -r MANIFEST CONFIG < <(python3 -I - "$WORK/image" <<'PY'
 import json, sys
 layout = sys.argv[1]
@@ -174,6 +173,10 @@ print(found[-1]["digest"] if found else "")
             echo "==> signed live UKI: ${REPO}@${FOUND}"
             oras pull --output "$WORK/live-uki" "${REPO}@${FOUND}"
             LIVE_UKI_FILE="$WORK/live-uki/krytis-seed-live.efi"
+        elif [ "$LIVE_UKI" = require ]; then
+            echo "ERROR: no signed live UKI for ${REF} (${CONFIG}); publish.yml attaches it" >&2
+            echo "    when it seals. Without it the ISO needs Secure Boot off." >&2
+            exit 1
         else
             echo "==> WARNING: no signed live UKI for ${REF} (${CONFIG}); the ISO's live session" >&2
             echo "    boots only with Secure Boot off. Sign one: mise run seal-seed-live-uki" >&2
@@ -203,8 +206,10 @@ echo "==> [3/4] build.py (seed zstd level ${ZSTD_LEVEL})"
 # unshare --map-root-user: bst shell runs as the calling user, not root, and
 # mkfs.btrfs --rootdir records each file's owner. Without the root-mapped
 # namespace the seed's /etc (shadow and sudoers included) belongs to that
-# user's uid on the installed system (#1941). The first `--` is mise's, the
-# second bst's, so bst doesn't read the command's own options.
+# user's uid on the installed system (#1941). When root runs bst (the krytis-vps
+# runner, the bst2 container) the sandbox is already uid 0, but without the
+# capability the kernel wants for mapping uid 0 again, so it isn't (#1947).
+# The first `--` is mise's, the second bst's, so bst doesn't read the command's own options.
 # REQUIRE_SEALED_UKI: fail unless the image carries its signed UKI, so a
 # signed but unsealed image can't become an ISO that installs a kernel/initrd
 # entry (--allow-unsealed turns it off).
@@ -214,7 +219,7 @@ mise run bst "${BST_PULL[@]}" shell \
     --mount "$(host_path "$WORK/out")" /out \
     --mount "$(host_path "$WORK/live-uki")" /live-uki \
     iso/tools.bst -- -- \
-    unshare --map-root-user \
+    sh -c '[ "$(id -u)" = 0 ] || exec unshare --map-root-user "$@"; exec "$@"' sh \
     env WORK=/build ROOT_WORK=/build TMPDIR=/build \
         SOURCE_DATE_EPOCH="$SOURCE_DATE_EPOCH" \
         SEED_ZSTD_LEVEL="$ZSTD_LEVEL" \

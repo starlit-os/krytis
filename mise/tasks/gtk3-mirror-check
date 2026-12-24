@@ -186,9 +186,12 @@ def check(mirror_path, junction, upstream_path, removed, added, added_deps, requ
         return [f"upstream {junction}:{upstream_path} {reason}: "
                 "delete this mirror and its overrides entry"], True
 
-    if sources(upstream) != sources(mirror):
+    # A patch only the mirror has is a krytis carry: patch-inventory-check covers it.
+    carried = [s for s in sources(mirror) if s.get("kind") == "patch" and s not in sources(upstream)]
+    mirrored = [s for s in sources(mirror) if s not in carried]
+    if sources(upstream) != mirrored:
         problems.append(f"source drift:\n      upstream {sources(upstream)}\n"
-                        f"      mirror   {sources(mirror)}")
+                        f"      mirror   {mirrored}")
 
     # A local file's path is relative to each project's root, so upstream's copy
     # is fetched at the same path in the junction's repo. Files only: a local

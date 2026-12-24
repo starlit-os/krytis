@@ -152,7 +152,8 @@ depends:
   - freedesktop-sdk.bst:components/rsync.bst
   - freedesktop-sdk.bst:components/jq.bst
   - freedesktop-sdk.bst:components/wget2.bst
-  - freedesktop-sdk.bst:components/vim.bst
+  # The image's only editor (#2236). config/greetd-config.bst sets EDITOR to it.
+  - freedesktop-sdk.bst:components/nano.bst
 
   # ── Shell ──────────────────────────────────────────────────────────
   - freedesktop-sdk.bst:components/bash-config.bst

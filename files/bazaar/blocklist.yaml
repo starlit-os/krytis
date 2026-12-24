@@ -19,7 +19,6 @@ blocklists:
       # Flatpak duplicates of apps the image ships natively.
       - me.proton.Pass          # elements/desktop/proton-pass.bst
       - app.zen_browser.zen     # elements/desktop/zen-browser.bst
-      - org.vim.Vim             # elements/overrides/vim.bst (vim and gvim)
       - org.freedesktop.fwupd   # freedesktop-sdk.bst:components/fwupd.bst
       # Proprietary. The Equibop flatpak (org.equicord.equibop) is the
       # Discord client on the Curated page's Gaming section instead.
