@@ -50,6 +50,7 @@ carry. Other text in Stake is free. **AI policy**: exactly `Yes`, `Partial` or `
 | freedesktop-sdk | `gitlab.com/freedesktop-sdk/freedesktop-sdk` | Junction. `elements/overrides/vim.bst` and `elements/overrides/btrfs-progs.bst` mirror its elements. `elements/core/efitools.bst` keeps two of its dropped patches. | No | Nothing in the repo, wiki or the freedesktop.org CoC. Commit subjects are capitalised, imperative, ≤ 50 characters. |
 | efitools | `git.kernel.org/pub/scm/linux/kernel/git/jejb/efitools.git` | Patches `elements/core/efitools.bst`. | No | Nothing in the tree. Patches go to `sbsigntools@groups.io`, kernel-style with `Signed-off-by` [INFERENCE]. |
 | btrfs-progs | `git.kernel.org/pub/scm/linux/kernel/git/kdave/btrfs-progs.git`, `github.com/kdave/btrfs-progs` (issues, PRs) | Own patch `elements/overrides/btrfs-progs.bst` (#1302). Bug report kdave/btrfs-progs#1198 (open as of 2026-11-04). Its fix kdave/btrfs-progs#1199 was closed unmerged on 2026-11-02 in favour of the maintainer's kdave/btrfs-progs#1200 (open as of 2026-11-15). | No | Nothing in the tree. Patches go to linux-btrfs@vger.kernel.org or as GitHub PRs, and it cites the kernel's DCO. Its own commits carry `Assisted-by: LLM (<role>)` trailers. The kernel's policy (no agent `Signed-off-by`; it dropped `Assisted-by` on 2026-10-14) is context. |
+| Plymouth | `gitlab.freedesktop.org/plymouth/plymouth` | Backport of someone else's open merge request, `elements/overrides/plymouth.bst` (#2142). | No | Nothing in the tree. |
 | ananicy-cpp | `gitlab.com/ananicy-cpp/ananicy-cpp` | Backport `elements/desktop/ananicy-cpp.bst`. | No | No contributor docs at all. |
 | oo7 | `github.com/linux-credentials/oo7` | Contributions linux-credentials/oo7#614 (krytis#585, open as of 2026-11-02; a maintainer replied 2026-10-26 that it can't be fixed server-side, and krytis accepted it as a lasting limit) and linux-credentials/oo7#615 (krytis#806, merged 2026-10-24). Also waits on oo7#506. | No | No contributor docs, and the org `.github` has none either. |
 | xwayland-satellite | `github.com/Supreeeme/xwayland-satellite` | Nothing since #1567 removed `desktop/xwayland-satellite.bst` with niri; kept for reference. | Yes | Pinned issue Supreeeme/xwayland-satellite#512: AI-assisted PRs are fine if you understand them. **No pasted LLM issues, comments, PR descriptions or review replies.** |
@@ -192,6 +193,12 @@ nothing was found, so an absence is evidenced and not assumed.
   PR without posting that review and opened his own fix, kdave/btrfs-progs#1200, which
   references the report with `Issue: #1198`. No review had been posted as of 2026-11-04,
   so what the LLM-specific comments were is unknown.
+
+### Plymouth
+
+- Checked at 26.134.222: the repo root has no CONTRIBUTING, AGENTS or CLAUDE file, and the
+  README has no AI text. The krytis patch is a third party's merge request, so there is
+  nothing to propose.
 
 ### ananicy-cpp
 

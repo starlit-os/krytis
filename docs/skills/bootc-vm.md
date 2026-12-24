@@ -248,6 +248,17 @@ failing: `plymouth-quit-wait.service` (`plymouth --wait`, `TimeoutSec=0`) return
 only when plymouthd exits, so it ran on with getty, `kmsconvt@` and others queued
 behind it (`desktop.md` § Three integration points has the unit ordering).
 
+**Why plymouthd didn't quit (#2142, found 2026-12-24 on the live ISO):** it sat in a
+blocking `read()` on the console (`n_tty_read` in `/proc/<pid>/stack`). systemd asks the
+terminal for its size (`ESC[6n`) before services that own the console, such as
+`systemd-firstboot`, and takes or flushes the answer. When that fell between plymouthd's
+`poll()` and its `read()`, plymouthd waited for input that was gone.
+`patches/plymouth/avoid-blocking-on-terminal-input.patch` fixes it. The boot looks frozen
+at "Starting systemd-firstboot.service", but only the console is: every service that
+doesn't wait for `plymouth-quit-wait` runs. To look inside such a VM, don't add a second
+serial port (0 hangs in 320 starts with one, about 1 in 50 without). Start a unit from an
+SMBIOS credential that sends `/proc/*/stack` and the journal over the network.
+
 ## `Failed to send audit message: Invalid argument` is a libaudit rejection, not audit being broken
 
 `systemd-update-utmp.service` failing with
