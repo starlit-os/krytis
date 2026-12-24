@@ -18,6 +18,9 @@ kind: meson
 #     systemd build-dep covers libudev at build time, but nothing else keeps it
 #     in plymouth's runtime closure. dbus-1 and curses are needed only with
 #     `upstart-monitoring`, which is off.
+#   - One carried patch, patches/plymouth/avoid-blocking-on-terminal-input.patch
+#     (#2142), last in `sources`. `gtk3-mirror-check` ignores patches that only the
+#     mirror has. If fdsdk drops gtk3 first, keep an override for the patch.
 #
 # Breakage Gate: plymouth is on the boot path. config/plymouth-theme.bst
 # depends on it, and core/initramfs.bst pulls both in, so dracut bakes this
@@ -94,3 +97,6 @@ sources:
   ref: 26.134.222-0-gd15928a8e06c217aad0f2e3579df23fec93dc009
 - kind: local
   path: files/plymouth/plymouthd.defaults
+# krytis#2142, not in fdsdk's element: docs/design/carried-patches.md
+- kind: patch
+  path: patches/plymouth/avoid-blocking-on-terminal-input.patch
