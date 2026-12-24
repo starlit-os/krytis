@@ -15,12 +15,9 @@ depends:
   # freedesktop-sdk.bst:components/ostree.bst, which is a superset; adding
   # ostree-minimal causes non-whitelisted overlaps at oci/krytis/runtime.bst.
 
-  # ── ISO build (mise run build-iso → scripts/iso-sd-boot.sh) ────────────
-  # Host-side tools for squashfs assembly and the systemd-boot ESP image.
+  # ── Disk images (mtools and dosfstools: the ESP in upgrade-test and others) ─
   # podman + skopeo are already pulled by stacks/bootc.bst — listing them
-  # here would trip the `overlaps` fatal-warning. buildah and xorriso have
-  # no freedesktop-sdk component; those steps run through a podman build-
-  # tools container instead (see docs/skills/mise.md § ISO build task).
+  # here would trip the `overlaps` fatal-warning.
   - freedesktop-sdk.bst:components/squashfs-tools.bst
   - freedesktop-sdk.bst:components/mtools.bst
   - freedesktop-sdk.bst:components/dosfstools.bst

@@ -25,7 +25,7 @@ in §2.
 | `Containerfile` (the `sealed` stage), `files/boot-keys/`, `files/microsoft-uefi-certs/` | T1 + **T2 in full** | This is the `.auth`/signing surface. #438 lived here |
 | `Containerfile.seal-uki`, anything affecting the composefs digest | T1 + T2 + T3 | The digest is verified at install time, not build time |
 | `elements/config/secureboot-loader-conf.bst`, `loader.conf` handling | T2 (`enroll-test`) + T4 | Enrollment policy is firmware-visible; the VM answer differs from hardware |
-| `mise/tasks/{build-iso,iso-container-build,verify-iso-payload}`, `scripts/iso-sd-boot.sh`, `live/` | T3 | The ISO is the only artifact that exercises the offline payload (the `/OCI` layout and its `media-input.json` receipt) |
+| `mise/tasks/build-live-iso`, `files/live-iso/`, `elements/iso/` | T3 | The ISO is the only artifact that exercises the seed and the installer |
 | Kernel cmdline / `files/bootc-config/*.toml` | T1 + T2 + T4 | A UKI freezes the cmdline; FIDO2 unlock depends on it (trap T-9) |
 | Publishing (`push`, `publish.yml`) | T1 (CI now runs `enroll-test` against the published `:sealed` tag automatically — the sealed-publishing part of G-1 is resolved, see §6) | `publish.yml` builds and pushes sealed since #450, on every publish since #2084 |
 | Nothing — periodic confidence check | T0 + T1 + T2 | ~10 minutes, catches drift from dependency bumps |
@@ -46,13 +46,8 @@ Runtimes are measured on the dev box (8-core Zen 3, KVM, btrfs), not estimated.
 
 Prerequisites for T2/T3: `/dev/kvm` readable and writable, `qemu-system-x86_64`,
 `edk2-ovmf` **secboot** variant, `virt-fw-vars`, `mtools`, `unsquashfs`, `python3`.
-On a Krytis host `sshpass`, `socat` and `xorriso` are absent by design — the tooling
-already routes around all three (`scripts/e2e-lib.sh` falls back to OpenSSH's
-`SSH_ASKPASS_REQUIRE=force` and a python HMP client; `xorriso` runs from the
-`iso-tools` container). `mksquashfs`/`unsquashfs` *are* present, from
-`stacks/dev-tools.bst`'s `squashfs-tools`.
-T3 needs ~60 GB free on `/var/tmp`
-(4.5 GB ISO, 7 GB payload archive, a 64 GB sparse install disk, a 16 GB scratch disk).
+T3 needs about 15 GB free for the ISO build, in the checkout, and 10 GB on `/var/tmp` per
+install.
 
 ---
 
@@ -66,7 +61,6 @@ T3 needs ~60 GB free on `/var/tmp`
 | `mise run docs-links` | every `docs/…` reference, markdown link, backticked repo-relative path and backticked `mise run <task>` resolves | nothing about behaviour |
 | `scripts/parse-efi-auth.py <f.auth>` | each signature list carries a parseable certificate, and prints its subject | that the firmware will *accept* the file (signature, timestamp ordering, variable name) |
 | `mise run generate-ovmf-vars` | the test varstore's db matches the sealed image's `db.auth` byte count, and refuses to finish when it does not | that either one is *correct* — only that they agree |
-| `mise run verify-iso-payload` | the ISO's `/OCI` layout is intact (every blob's digest and size) and its config digest is the exact image ID expected; the `media-input.json` receipt pins that layout; the baked installer recipe's `image`/`imgref`/`targetImgref` equal the receipt's `image` (#1248, #1479) | that the image boots |
 
 `parse-efi-auth.py` is the cheapest gate that would have caught #438: the shipped
 files reported `SignatureSize=16` on all five entries.
@@ -95,10 +89,10 @@ firmware. It reads each list's `SignatureSize` field; 16 means no certificate.
 | `mise run selfenroll-test` | **66 s** | the full chain on a real installed disk against a pristine firmware — see T3 below, where it belongs in the sequence | the manual enrollment prompt (a VM auto-enrols) |
 | `mise run esp-update-test` | ~1 min | on an **encrypted** installed disk, `systemd-boot-update.service` finds the ESP (`config/esp-automount.bst`) and replaces an older planted systemd-boot with the image's own on one boot (#1328) | enforcement: it boots without Secure Boot, because `boot-test` can't answer the LUKS prompt under it |
 
-The last three need an installed disk: T3's `iso-install-test` leaves one behind at
-`/var/tmp/krytis-install.img`, and `esp-update-test` needs the encrypted one
-`luks-install-test --keep` leaves at the same path. All three boot a *copy* of it, so
-the disk stays a first-boot disk and can be reused (trap T-4).
+The last three need an installed disk, which T3 saves with `--save-disk`. `esp-update-test`
+needs an encrypted one. All three boot a *copy* of it, so it can be reused. It has
+been started once by the install test, so it says nothing about first-boot behaviour (trap
+T-4).
 
 ⚠ = `generate-disk` needs `CAP_SYS_ADMIN` for loop devices and a real mount; no
 rootless path exists. On a host without passwordless sudo, use T3 instead — it
@@ -110,29 +104,27 @@ substitutes for the other. Run both.
 ### T3 — full ISO install E2E (no root)
 
 ```bash
-mise run build-iso --sealed --debug        # ~6-8 min, runs verify-iso-payload itself
-mise run iso-install-test --secure         # ~4 min, install + enforced boot
-mise run build-iso --debug                 # ~11 min, the unsigned control
-mise run iso-install-test --secure --expect-fail   # ~11 min, negative
+mise run heavy-lock -- mise run build-live-iso --pull --live-uki require
+mise run heavy-lock -- mise run live-iso-install-test --live-secure-boot --mode both
+mise run heavy-lock -- mise run live-shim-boot-test       # how the ISO itself starts
 ```
 
 | Gate | Proves | Cannot prove |
 |---|---|---|
-| `build-iso --sealed` | the payload is embedded with its content unchanged (layout config digest equals `:sealed`'s image ID; layers are gzip-recompressed, which leaves the config and diff_ids alone) | that the composefs digest survives — inferred from config-digest identity, confirmed at install |
-| `iso-install-test --secure` | ISO → live session → fisherman → `bootc install` → boot under enforcement, plus `recipe.json`/`media-input.json`/`/OCI` layout/`targetImgref` all working | first-boot **self**-enrollment (the varstore is pre-enrolled here) |
-| `iso-install-test --secure --expect-fail` | an unsigned install is refused under enforcement | same signature-isolation caveat as T2 |
+| `build-live-iso` | the UKI's signed composefs digest names the seed's boot image, and the live UKI's signature matches the image's certificate | that the medium boots |
+| `live-iso-install-test` | ISO → installer → disk → boot under enforcement with the shim chain, plus account, keymap, passphrase prompt and `bootc upgrade --check` | anything about real firmware or a real security key |
+| `live-iso-install-test --mode tpm` | TPM unlock, passphrase recovery and re-enrollment across boots | a real TPM |
+| `live-shim-boot-test` | the ISO starts with Secure Boot off and with the key trusted; shim or systemd-boot refuses an untrusted key and an unsigned live UKI | MokManager's screens beyond the first; `--leg manual-from-disk` needs a person |
 
-`--debug` is mandatory for both install tests: the installer is driven over SSH and
-krytis is pubkey-only without the debug drop-in. The task refuses a non-debug ISO in
-0.2 s rather than timing out (trap T-7).
+The ISO under test is the ISO users get: no debug build exists, because the tests get their
+root shell through SMBIOS credentials.
 
 **Self-enrollment on the real artifact** is the strongest single check that exists,
-and it is `mise run selfenroll-test` — **66 s**, no root. Run it after
-`iso-install-test`, which leaves the installed disk behind for it:
+and it is `mise run selfenroll-test` — **66 s**, no root. Give it an installed disk:
 
 ```
-mise run iso-install-test --secure     # ~4 min, leaves /var/tmp/krytis-install.img
-mise run selfenroll-test               # 66 s
+mise run live-iso-install-test --mode plain --live-secure-boot --save-disk /var/tmp/krytis-plain.img
+mise run selfenroll-test --disk /var/tmp/krytis-plain.img
 ```
 
 It boots a *copy* of that disk against a **pristine** varstore — setup mode, no keys,
@@ -225,41 +217,15 @@ Ordered so each step's failure is cheap and unambiguous.
 4. `mise run generate-ovmf-vars` — must report `Matches …db.auth (8891 bytes)`.
 5. `mise run enroll-test` — 8 s, the image's own keys work.
 6. `mise run boot-test --secure` (or T3 if no root) — the signed image boots enforcing.
-7. `mise run build-iso --sealed --debug` — embed gate passes.
-8. `mise run iso-install-test --secure` — real install path.
-9. `mise run selfenroll-test` — the scenario a user actually hits: a machine with no
-   keys, enrolling krytis's own, then booting enforcing.
-10. `mise run iso-install-test --secure --expect-fail` — the negative still fires.
-11. Build the medium you will actually carry to hardware, around the **published**
-    image rather than this checkout's:
-
-    ```bash
-    podman pull ghcr.io/starlit-os/krytis:sealed
-    mise run build-iso --sealed --payload-image ghcr.io/starlit-os/krytis:sealed \
-                       --compression release          # note: no --debug
-    ```
-
-    Steps 7–8 embed *local* bits wearing the published name, which is right for
-    iterating and wrong for release validation: a sealed image's UKI bakes a digest
-    of its own rootfs, so local bits prove nothing about whether the artifact users
-    install is self-consistent (the G-2 failure mode). `build-iso` verifies the
-    embed byte-for-byte either way.
-
-12. **You cannot install-test the medium from step 11.** `iso-install-test` drives
-    the installer over SSH, which needs a `--debug` ISO, and a release medium must
-    not ship a live session with sshd enabled. Test a debug twin of the same
-    payload instead, then carry the non-debug one:
-
-    ```bash
-    mise run build-iso --sealed --payload-image ghcr.io/starlit-os/krytis:sealed \
-                       --debug --output-dir output-debug
-    mise run iso-install-test --secure --payload-image ghcr.io/starlit-os/krytis:sealed
-    ```
-
-    The twin differs from the release ISO only in the live session's sshd drop-in;
-    the embedded payload is the same object, and both runs assert that.
-
-13. T4 checklist on at least one physical machine before calling a sealed image
+7. Publish (`publish.yml`), then `mise run build-live-iso --pull --live-uki require`: the ISO
+   is built around the **published** image. Local bits wearing the published name would prove
+   nothing about the artifact users install (the G-2 failure mode).
+8. `mise run live-iso-install-test --live-secure-boot --mode both` on that ISO, which is the
+   medium you carry to hardware, with `--save-disk` for the next step.
+9. `mise run selfenroll-test --disk …` — a machine with no keys, enrolling krytis's own, then
+   booting enforcing.
+10. `mise run live-shim-boot-test` — the ISO's own start, and the refusals still fire.
+11. T4 checklist on at least one physical machine before calling a sealed image
     releasable.
 
 **Order of steps 2 and 6 doesn't matter any more:** `scripts/ensure-sealed-image.sh` used to
@@ -296,30 +262,19 @@ Each of these cost real debugging time. They are ranked by how convincingly they
   extractions were written off as a tool quirk. Arithmetic is the check: one entry is
   `28 + 16 + len(DER)` bytes, so anything near 44 is empty.
 - **T-6 · Task flags can be silently dropped at a task → task boundary.** mise does not
-  parse a child script's `#USAGE` annotations when one task invokes another directly, as
-  `iso-e2e-test` does for `iso-boot-live`/`iso-boot-installed`/`iso-verify-boot` — the
-  flags must be forwarded as positional args and the child needs its own argc fallback.
-  The same class of bug arrived the other way round before #840: a `just` recipe's
-  `VAR={{var}}` prefix shadowed the environment `mise/tasks/build-iso` exported, so every
-  `build-iso` flag (`--output-dir`, `--workdir`, `--compression`, `--debug`) was a silent
-  no-op for months. That specific mechanism is gone with the `just` delegation, the class
-  is not. Assert the effect of a flag; do not trust that it arrived.
-- **T-7 · An ISO without `--debug` is not drivable.** krytis is pubkey-only, so the
-  installer's password login is refused and the readiness probe times out looking like
-  a network fault.
+  parse a child script's `#USAGE` annotations when one task invokes another directly, so the
+  flags must be forwarded as positional args and the child needs its own argc fallback. A
+  `just` recipe once made every ISO build flag a silent no-op for months the same way. Assert
+  the effect of a flag; do not trust that it arrived.
+- **T-7 · A test that needs a special build tests the special build.** Fisherman's install
+  tests needed a `--debug` ISO with sshd on, so the released ISO was never the one tested
+  (until #1947).
 - **T-8 · "Keys enrolled, Secure Boot off" is not representable in OVMF.** It derives
   Secure Boot from PK presence and `virt-fw-vars` has no disable switch. To test an
   unenforced boot, delete `loader/keys` from the *fixture's* ESP with `mtools`.
 - **T-9 · The UKI cmdline is a signing-time decision.** `bootc kargs` and `kargs.d`
   edits do nothing on a sealed system. Anything a test needs to inject must arrive as
   a credential, not a karg.
-- **T-10 · (Resolved by #840.) A stale sibling `dakota-iso` checkout silently built a
-  broken sealed ISO.** `iso-sd-boot.sh` ignores env vars it does not know, so a sibling
-  checkout predating `PAYLOAD_SEALED`/`PAYLOAD_REF` produced a mutated payload whose
-  composefs digest no longer matched the UKI, failing late in the install. The build engine
-  is now in-repo (`scripts/iso-sd-boot.sh`), versioned with the task that calls it, so the
-  two cannot drift apart. Kept as a record of *why* the cutover happened; no out-of-repo
-  checkout is consulted by any gate in this document.
 
 ---
 
@@ -330,7 +285,7 @@ Each of these cost real debugging time. They are ranked by how convincingly they
 **Originally (2026-08): "No CI runs any of this", the highest-risk gap.** At the
 time `.github/workflows/` held only `publish.yml`, `track-bst-sources.yml` and
 `cache-warm.yml`, and nothing ran `lint`, `seal-uki`, `boot-test`, `enroll-test` or
-`build-iso`.
+an ISO build.
 
 **Today three of those gates run in CI:**
 
@@ -343,13 +298,11 @@ time `.github/workflows/` held only `publish.yml`, `track-bst-sources.yml` and
   unchanged, so the test is skipped too (since 2026-11-04). It installs
   QEMU/OVMF/virt-firmware and `chmod`s `/dev/kvm` exactly as the
   KVM probe below predicted.
-- `build-iso.yml` runs `mise run build-iso` on the always-on VPS runner, on
-  `workflow_dispatch`. `build-iso` ends with `verify-iso-payload` itself (ID + recipe-name
-  check when sealed, `--names-only` when unsealed, #1261).
+- `build-live-iso.yml` builds the ISO on the always-on VPS runner, on `workflow_dispatch`.
 
 **Still human-remembered:** every root-requiring boot gate — `boot-test` (and its
-`--secure`/`--expect-fail` arms), `iso-install-test`, `selfenroll-test`,
-`upgrade-test`, `luks-install-test`, `tpm-boot-test`. Those remain the real edge of
+`--secure`/`--expect-fail` arms), `live-iso-install-test`, `selfenroll-test`,
+`upgrade-test`, `esp-update-test`, `tpm-boot-test`. Those remain the real edge of
 this gap.
 
 **Resolved (#448, option A): `publish.yml` now builds and publishes the sealed image**
@@ -398,7 +351,7 @@ What could move to CI, and what since has, in order of value per minute:
 | `mise run seal-uki` + `assert_esl` | **done, in `publish.yml`** — the Proton Pass PAT (not raw key secrets) cleared the Security Gate; see #448 above |
 | `mise run enroll-test` | **done** — `verify-sealed.yml` (#457), against the published `:sealed` tag |
 | `boot-test --secure` | needs KVM (available) **and** root for `generate-disk` — still manual |
-| T3 ISO E2E | needs KVM (available) + ~60 GB scratch + ~40 min — `build-iso.yml` builds the ISO but does not install-test it |
+| T3 ISO E2E | needs KVM (available) + ~60 GB scratch + ~40 min — `build-live-iso.yml` builds the ISO but does not install-test it |
 
 **KVM is usable on both runner types — measured, not assumed** (PR #445's probe step, since deleted from the workflow). On `ubuntu-24.04` and `blacksmith-8vcpu-ubuntu-2404` alike:
 `/dev/kvm` exists as `crw-rw---- root:kvm`, the runner user is **not** in the `kvm`
@@ -436,8 +389,8 @@ error: Upgrading composefs: … Writing krytis.efi to ESP:
 
 The published image's baked digest did not match its own rootfs, so bootc refused
 to deploy it — every machine installed from a sealed ISO was on a stream it could
-not upgrade from. Locally built sealed images were fine (`iso-install-test
---secure` installs one and install runs the same verification), so this was
+not upgrade from. Locally built sealed images were fine (the ISO install test
+installed one, and install runs the same verification), so this was
 specific to the published artifact, which predated #443's two-phase seal fix.
 #448 (closed 2026-08-05) covered this along with that tag's other two problems (stale, key-less).
 
@@ -581,29 +534,19 @@ rather than describing it.
 ### G-8 · ~~No gate installed to an encrypted root, and a second dlopen'ed library was missing~~ — found on hardware, #473
 
 Same shape as G-7, one layer up. Every install gate — `boot-test`,
-`iso-install-test`, `selfenroll-test`, `upgrade-test` — used an **unencrypted** disk,
+the ISO install test, `selfenroll-test`, `upgrade-test` — used an **unencrypted** disk,
 so nothing exercised the passphrase prompt, `rd.luks.options=` being honoured, or
 plymouth's interaction with `systemd-ask-password`. `libfido2.so.1` was absent from
 the initrd for the same `dlopen` reason as G-7's TCTI, and survived undetected
 because no gate ever reached an unlock at all.
 
-`mise run luks-install-test` closes the install half: encrypted install via the ISO
-chain, then `boot-test --luks-passphrase` detects the prompt on the serial console and
-answers it by writing to a socket chardev. It asserts the prompt **appeared** — the
-hardware symptom was a splash that never yielded one, so "the disk unlocked" would be
+`mise run live-iso-install-test --mode encrypted` covers the install half (fisherman's
+`luks-install-test` did until #1947): it answers the prompt on the text console and on
+Plymouth's graphical one. A test here has to assert that the prompt **appeared**: the
+hardware symptom was a splash that never yielded one, so "the disk unlocked" alone would be
 the wrong assertion. `mise run luks-boot-test` (#474) covers the boot half
-synthetically, with no installer. Both mechanisms and the traps in them are in
+synthetically, with no installer. The traps are in
 `docs/skills/bootc-vm.md` § A sealed image's console goes to tty0.
-
-The gate carried a `--strict-installer` arm while fisherman typed the encrypted root
-with the generic GUID: by default it repaired the disk and booted on, and the flag was
-how to check whether the upstream fix had landed. It landed on 2026-09-19
-([tuna-os/fisherman#219](https://github.com/tuna-os/fisherman/pull/219), v0.4.0), so
-the repair and the flag are gone — the discoverable GUID is now a hard assertion, and
-a generic one means the ISO carries a stale installer bundle. Verified end to end on
-2026-09-19 against an ISO built from `tuna-os/bootc-installer`: `sfdisk` reports
-`Created a new partition 2 of type 'Linux root (x86-64)'` during the install, and the
-encrypted disk boots, prompts, and unlocks.
 
 #### FIDO2 unlock stays a T4-only item — deliberately
 
@@ -647,37 +590,14 @@ Two traps in reading it:
 
 ### G-9 · No install gate used the installer's TPM default — #1276
 
-Every encrypted install gate wrote `encryption.type = luks-passphrase`, while the GUI
-writes `tpm2-luks-passphrase` on any machine with a TPM 2.0 (tuna-os/bootc-installer
-`bootc_installer/defaults/encryption.py`), and no install gate attached a TPM. So
-whatever fisherman does on TPM hardware, which is most of the hardware krytis targets,
-was never run.
+Closed by #368 and #1947. Every encrypted install gate used a plain passphrase, while the
+installer of the time (fisherman's) offered TPM unlock on any machine with a TPM 2.0, and no
+gate attached one. So what it did on most of the hardware krytis targets was never run. It
+staged a first-boot unit and the **plain-text passphrase** under `/sysroot`, where a composefs
+deployment never runs or deletes them (#1276, #1280, `docs/disk-passphrase-leak.md`). **Test
+the option the installer picks by default, on hardware that offers it.**
 
-`mise run tpm-install-test` installs with that recipe and boots the result twice
-against one persistent swtpm state, restarting the emulator for each boot.
-The first full run, 2026-10-15, against a sealed ISO built from
-`main` with tuna-os/bootc-installer v2026.10.09-9f2b0199 (fisherman `b0348d9`):
-
-- fisherman logs "TPM2 auto-unlock will be enrolled on first boot" and exits 0;
-- on the installed system, `fisherman-tpm2-enroll.service` is `not-found`, the root
-  keeps one passphrase keyslot and no `systemd-tpm2` token, and both boots prompt;
-- the unit, its `multi-user.target.wants` link and `/etc/fisherman/tpm2-enroll.key`
-  all exist under `/sysroot`, the physical root, where a composefs deployment never
-  mounts them as `/usr` or `/etc`. The key file is the LUKS passphrase (its sha256
-  matches), mode 600, and with the unit never running nothing shreds it.
-
-Outcome `not-staged`. The install part only reports by default; `--expect` turns it
-into a gate once #368 decides which outcome is correct. #1276's own decision (TPM2
-enrollment off until #368) is gated separately and always: step `[0b]` boots the
-live ISO with swtpm and fails unless the kernel sees the TPM and `fisherman probe`
-(the installer's TPM check) reports it unusable. The live-only udev rule that does
-that is in `docs/skills/krytis-live-config.md`. `--probe-only` runs just that step,
-in about 2 minutes.
-
-Facts it records that a fix will need: the image's running system has
-`libcryptsetup-token-systemd-tpm2.so`, the initrd only the FIDO2 one, yet
-`systemd-cryptsetup@root` in the initrd tries TPM2 natively ("No valid TPM2 token data
-found") before prompting, so the missing plugin is not what would stop a TPM unlock.
+`mise run live-iso-install-test --mode tpm` covers TPM unlock with the current installer.
 
 ---
 
@@ -686,8 +606,7 @@ found") before prompting, so the missing plugin is not what would stop a TPM unl
 - `docs/skills/secure-boot.md` — the failure modes and their evidence, including the
   `.auth` root cause, the digest rules and the negative-test discipline
 - `docs/skills/bootc-vm.md` § Two install paths, two tests — `boot-test` vs
-  `iso-install-test`
-- `docs/skills/pam.md` § Key-only SSH — why a debug ISO is required
+  `live-iso-install-test`
 - `docs/design/secure-boot-uki.md` — the original design and its rejected alternatives
 - `docs/plans/done/2026-08-01-add-sealed-payload-to-iso.md` — the ISO work and its
   verification record

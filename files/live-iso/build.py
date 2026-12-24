@@ -95,8 +95,8 @@ IMAGE_PATHS = [
 # Krytis (#1943): where a signed live UKI goes on the ISO's ESP. systemd-boot finds
 # it there by itself (a Type #2 entry); the installer deletes it from the target.
 LIVE_UKI_PATH = "EFI/Linux/krytis-live.efi"
-# The certificate MokManager's "Enroll key from disk" offers, named as on the
-# fisherman sealed ISO.
+# The certificate MokManager's "Enroll key from disk" offers, named for
+# the person who has to pick it there.
 ENROLL_CERT_NAME = "Enroll Krytis Secure Boot key.cer"
 REFERENCE = re.compile(r"[^/]+/.+:.+")
 # A system account (below 1000) with SystemAccount=true in AccountsService:
@@ -542,8 +542,8 @@ def build(image: Path, out: Path, reference: str) -> None:
     live_uki = os.environ.get("LIVE_UKI", "")
     loader = extracted / f"usr/lib/systemd/boot/efi/systemd-boot{efi}.efi"
     if live_uki:
-        # Krytis (#1943): shim -> Krytis-signed systemd-boot -> the signed live UKI,
-        # as the fisherman sealed ISO boots. The sealed image's systemd-boot is
+        # Krytis (#1943): shim -> Krytis-signed systemd-boot -> the signed live UKI.
+        # The sealed image's systemd-boot is
         # signed in place; shim starts it as grub<arch>.efi.
         secure_boot = extracted / "usr/lib/krytis/secure-boot"
         if not (secure_boot / f"shim{efi}.efi").exists():
@@ -595,8 +595,8 @@ def build(image: Path, out: Path, reference: str) -> None:
         shutil.copy(loader, esp / "EFI/BOOT" / f"grub{efi}.efi")
         shutil.copy(live_uki, esp / LIVE_UKI_PATH)
         # A machine with only Microsoft's keys: shim can't verify systemd-boot and
-        # starts MokManager, whose "Enroll key from disk" finds this file, as on the
-        # fisherman sealed ISO (live/src/build-iso.sh). The installer deletes it.
+        # starts MokManager, whose "Enroll key from disk" finds this file. The
+        # installer deletes it.
         shutil.copy(secure_boot / "krytis-db.cer", esp / ENROLL_CERT_NAME)
         (esp / "loader").mkdir(parents=True, exist_ok=True)
     else:

@@ -1,10 +1,10 @@
 # Seed-and-migrate live ISO (`mise run build-live-iso`)
 
 Load when building, changing or debugging the Krytis ISO, the public download since #1947: projectbluefin/dakota's
-GNOME OS-style live installer, ported in #1940 as part of #1939. Why Krytis has two ISOs,
-how this one compares with fisherman's, and when fisherman retires:
-[`docs/design/live-installer.md`](../design/live-installer.md). Fisherman's ISO
-(`mise run build-iso`) is documented in [`mise.md`](mise.md) § ISO build task.
+GNOME OS-style live installer, ported in #1940 as part of #1939. It replaced
+fisherman's ISO, whose code #1947 deleted. Why:
+[`docs/design/live-installer.md`](../design/live-installer.md). What fisherman's ISO taught
+that still holds: § Lessons from fisherman's ISO.
 
 ## What is where
 
@@ -65,7 +65,7 @@ Krytis has no `iso/live.bst`, because:
 - `cfs` writes through `O_TMPFILE`, so the seed build needs about one image size of space
   where it runs. In a BuildStream sandbox that is the sandbox's tmpfs (Dakota notes this);
   in `bst shell` the task mounts work directories from disk instead.
-- It is the shape `build-iso.yml`'s sealed path already has: pull `:sealed`, never re-seal.
+- The ISO build pulls `:sealed` and never re-seals, so it needs no signing key.
 
 ## How the task runs `build.py`
 
@@ -153,12 +153,12 @@ melog, 2026-12-07, from the published `:sealed` image at level 3:
 | 7.1 (before #1944) | 6,817,858,048 B (6.35 GiB) | ~6.3 GiB | 4,023,570,432 B |
 | 7.3 + shrink patch | 4,653,597,184 B (4.33 GiB) | 4,384,096,256 B | 4,023,050,240 B |
 
-That is 4.65 GB, under fisherman's 4.84 GB sealed ISO.
+That is 4.65 GB. Fisherman's sealed ISO was 4.84 GB.
 
 ## The signed live UKI (`mise run seal-seed-live-uki`, #1943)
 
 With Secure Boot on, the ISO boots shim → Krytis-signed systemd-boot → a signed live
-UKI, as the fisherman sealed ISO does (owner decisions on #1823 step 6 and #1943). The
+UKI (owner decisions on #1823 step 6 and #1943). The
 sealed image's own UKI can't boot the live session: its command line is frozen and has
 no `root=LABEL=dakota-live`, no `dakota.live` and no live hook.
 
@@ -187,8 +187,8 @@ no `root=LABEL=dakota-live`, no `dakota.live` and no live hook.
 - **`--attach` refuses a foreign signature:** it only publishes a UKI signed with the
   certificate the image itself carries (`krytis-db.cer`), so a test key can't reach the
   registry and `--live-uki auto` never picks a UKI the ISO build would reject.
-- **Where it's signed:** `publish.yml`, right after `seal-live-uki`, with the same db key,
-  attached to the `:sealed` manifest as an `application/vnd.starlit.krytis.seed-live-uki.v1`
+- **Where it's signed:** `publish.yml`, after the sealed digest is signed and before
+  `:sealed` moves, attached to the `:sealed` manifest as an `application/vnd.starlit.krytis.seed-live-uki.v1`
   referrer annotated with the image's config digest. The live initramfs is named for its
   kernel (`initramfs-<uname>.img`), and the task refuses an image with another kernel.
 - **How the ISO gets it:** `mise run build-live-iso --live-uki auto` (the default) looks
@@ -199,7 +199,7 @@ no `root=LABEL=dakota-live`, no `dakota.live` and no live hook.
   systemd-boot as `grubx64.efi`, MokManager, and the UKI as `EFI/Linux/krytis-live.efi`,
   which systemd-boot lists by itself. `build.py` refuses a UKI that `sbverify` doesn't
   accept against the image's `krytis-db.cer`. It also puts `Enroll Krytis Secure Boot
-  key.cer` on the ESP, as the fisherman sealed ISO does: on a machine with only
+  key.cer` on the ESP: on a machine with only
   Microsoft's keys shim can't verify systemd-boot and opens MokManager, whose "Enroll key
   from disk" finds it. The installer deletes the UKI and that file from the target ESP.
   `--live-uki auto` falls back to the unsigned entry only when the referrer lookup
@@ -523,7 +523,19 @@ account yet; the socket is in the 0700 work directory, disposable VMs only):
 
 Each run works in a new 0700 directory and touches nothing it didn't create; `--keep`, or
 `--work-dir <dir>` (which puts the run in `<dir>/run.XXXXXX`), keeps the serial logs,
-varstores and target disks. The passphrase and account password are generated per run
+varstores and target disks.
+
+**`--save-disk <path>`** (one mode at a time) keeps the installed disk after a pass, for the
+tests that need one: `upgrade-test`, `selfenroll-test` and `esp-update-test`. An encrypted
+disk gets its passphrase beside it in `<path>.passphrase` (mode 0600), which
+`esp-update-test` reads. The disk has been started already, so it can't show a first boot.
+`selfenroll-test` is still valid on it: what it needs new is the firmware's variables.
+
+**A used LUKS disk** (#1294): just before the install the test puts a LUKS2 container on the
+target, runs the image's `mkfs.btrfs` on it and fails if the LUKS signature survives
+(`old_luks_erased()`). See § A reinstall over an encrypted disk kept the old LUKS headers.
+
+The passphrase and account password are generated per run
 and never printed: commands that carry them go through `Serial.secret()`, which logs a
 label instead (CodeQL `py/clear-text-logging-sensitive-data` on #1962). Needs KVM and
 `virt-fw-vars`, no root.
@@ -587,3 +599,73 @@ come from outside it:
   a failed unit and only the second finished (#1941 VM test). The same goes for the other
   paths: the script removes everything else first, and its own directory, its unit and
   the marker only once that worked, so any failure is retried on the next boot.
+
+## A reinstall over an encrypted disk kept the old LUKS headers
+
+*Found 2026-10-16 with fisherman's ISO ([krytis#1294](https://github.com/starlit-os/krytis/issues/1294)).
+The bug is in btrfs-progs, so it would hit any installer.*
+
+**What:** an unencrypted install onto a disk that held an encrypted krytis install wrote the
+whole OS, then a mount without `-t btrfs` died with `unknown filesystem type 'crypto_LUKS'`.
+The partition held a working btrfs *and* both untouched LUKS2 headers (`0x0`, `0x4000`), and
+`blkid -p` reported only `crypto_LUKS`, without calling the result ambivalent.
+
+**Cause:** since btrfs-progs v6.16.1 (kdave/btrfs-progs `d50769a4`) `btrfs_prepare_device()`
+zeroes the first and last 2 MiB with a **buffered** `pwrite` and *then* issues `BLKDISCARD`.
+The kernel's discard ioctl drops the block device's page cache over the range
+(`truncate_bdev_range()`) without writing it back, so the zeroes never reach the disk. QEMU
+virtio-blk advertises discard, and its default `discard=ignore` drops the request, so the old
+bytes stay. On hardware it depends on what the drive returns after TRIM [INFERENCE, not
+tested].
+
+**Two traps when reproducing it:**
+- **A file image or loop device can't reproduce it.** `mkfs.btrfs` on a regular file issues no
+  `BLKDISCARD`, and a loop device turns the discard into a hole punch [INFERENCE, not tested].
+  It has to be a block device that accepts the discard and ignores it: a VM's `/dev/vda`, or
+  `qemu-nbd -c /dev/nbd0 -f raw --cache=none --discard=ignore disk.img` on the host (root,
+  `modprobe nbd`), which needs no VM.
+- **The first guess, a LUKS2 secondary header out of mkfs's reach, was wrong.** Both headers
+  sit far inside the 2 MiB. Read the disk back (`wipefs -n`) before reasoning about offsets.
+
+**Fix:** `elements/overrides/btrfs-progs.bst` carries
+`patches/btrfs-progs/flush-zeroing-before-discard.patch`, an `fsync()` between the zeroing and
+the discard. `mise run live-iso-install-test` checks it (§ The install test). Upstream
+tracking: #1302. Upstream's own fix, kdave/btrfs-progs#1200, merged into `devel` on
+2026-11-16, after v7.3, and was in no release as of 2026-12-07 (#1944).
+
+**Remove when:** the junction's btrfs-progs no longer loses the zeroing to the discard.
+`mise run btrfs-progs-check` fails once the patch stops applying. kdave/btrfs-progs#1200
+doesn't flush before the discard; it discards first and then zeroes. **State a carry's exit
+condition as the effect upstream must have (the zeroes reach the disk), not as our fix's
+shape.** Read literally, "persists the zeroing before the discard" would have kept the carry
+after upstream fixed the bug.
+
+## Lessons from fisherman's ISO
+
+Fisherman's ISO (2026-08 to 2026-12, deleted in #1947) was a second operating system in a
+squashfs that ran `bootc install` through the bootc-installer Flatpak. Its files are in the
+history before that PR. What still holds:
+
+- **Live-only settings go in the live user's home, never in the shipped system config.** An
+  installed system keeps the defaults, and nothing has to be reverted.
+- **An autologin session leaves oo7's keyring locked** (#911, 2026-09-22). No password is
+  typed, so `pam_oo7` has nothing to pass on, and Noctalia, itself a secret-service client,
+  raises an *Unlock Keyring* dialog about 25 s in. The seed ISO masks the keyring units for
+  the live user (`elements/iso/installer.bst`). The old ISO gave oo7 a constant secret
+  instead, with `SetCredential=oo7.keyring-encryption-password:live` in a drop-in for
+  `oo7-daemon.service`. Check with `busctl --user get-property org.freedesktop.secrets
+  /org/freedesktop/secrets/collection/login org.freedesktop.Secret.Collection Locked`.
+- **Sync before you unmount a disk something else mounted** (dakota-iso `8c9dbe75`, #1622).
+  A lazy unmount elsewhere keeps the superblock alive, so your `umount` doesn't force
+  writeback, and a VM that is killed next loses the edit.
+- **A readiness wait keeps its last error and reports the time it really took** (dakota-iso
+  `b1903fd6`, #1622). "SSH not ready" without the reason hides refused, reset and rejected
+  logins alike, and counting only the sleeps turned a real 240 s into "90 s".
+- **A test through one entry point says nothing about the other** (#1822). The SSH-driven
+  install passed while the window's path was broken, because the window started a different
+  copy of the program. Drive the interface the user has (§ The installer screens, AT-SPI).
+- **A VM that is told to `quit` can't show a shutdown hang** (#1806). Let the guest power
+  itself off and wait for QEMU to exit.
+- **An encrypted root is found by its partition type.** A sealed UKI gets no `rd.luks.*`
+  argument from the installer ([`secure-boot.md`](secure-boot.md) § A sealed UKI's frozen
+  cmdline breaks every installer that expects to inject kargs).

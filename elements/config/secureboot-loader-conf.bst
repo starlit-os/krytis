@@ -8,8 +8,8 @@
 # 1. Install time (#1570). bootc >= 1.17.4 (bootc-dev/bootc cbd34248) copies
 #    /usr/lib/bootc/install/systemd-boot/loader.conf from the image onto the ESP as
 #    loader/loader.conf right after `bootctl install`, replacing bootctl's template.
-#    So the setting is in force on the very first boot. The ISO path gets it as well,
-#    because fisherman runs the payload image's own bootc for composefs installs.
+#    So the setting is in force on the very first boot. The live ISO's installer
+#    writes it too (files/live-iso/installer/daemon.py).
 #    The file keeps bootctl's two commented template lines, because bootc's copy
 #    replaces the template wholesale. With no `timeout` the menu stays hidden, as on
 #    every earlier install (bootc 1.17.3's fallback `timeout 5` never ran, because

@@ -253,7 +253,7 @@ premise. `provision.sh` installs whatever Debian trixie's apt carries
 `cache-warm.yml` was the only workflow on this box and never invoked
 podman — it was added purely for parity against a possible future
 `publish.yml` migration, which issue #794 explicitly left out of scope.
-`build-iso.yml` (#844) is that future arriving: it runs `podman run
+`build-iso.yml` (#844, deleted in #1947) was that future arriving: it ran `podman run
 --privileged` directly on this host (see "nftables must be installed
 explicitly" below for the gap that surfaced once podman was actually
 exercised here).
@@ -625,52 +625,18 @@ run on this box failed with `./mise/tasks/bst: line 184: HOME: unbound variable`
 37589150439). `mise/tasks/bst` now resolves `HOME` from `getent passwd` when it is unset.
 Any new bash task that reads `${HOME}` and can run here needs the same fallback.
 
-## `build-iso.yml` — ISO Build CI Job (issue #844)
+## `build-live-iso.yml` — the ISO build
 
-Manual trigger only (`workflow_dispatch`, no push/schedule) as of #844. Runs
-`mise run build-iso` on this same `krytis-vps` runner, not Blacksmith — the
-VPS is the only runner provisioned with the host tools the job needs
-(`squashfs-tools`, `mtools`, `dosfstools`, plus `rclone` for the R2
-publish path — all in `provision.sh`), and
-provisioning an ephemeral Blacksmith runner for those on every dispatch would
-repeat work the always-on box doesn't have to.
+Manual trigger only, on `krytis-vps`. It builds from the published `:sealed` image and never
+builds or seals one, so **no signing key reaches this job** (#862): the signed live UKI comes
+from the image's referrer ([`live-iso.md`](live-iso.md) § The signed live UKI). Its output
+stays inside the checkout, and `actions/checkout`'s default `clean: true` (`git clean -ffdx` at
+the start of every run) is what removes the leftovers of a killed run. An `--output-dir`
+outside the checkout would lose that.
 
-### Builds from the published image, not a fresh BST build
-
-`build-iso` needs `localhost/krytis:latest` to already exist locally. Rather
-than running `mise run build` first (publish.yml's own multi-hour job), the
-workflow pulls the already-published `ghcr.io/starlit-os/krytis:latest` and
-re-tags it — same tradeoff `verify-sealed.yml` makes for `:sealed`: exercise
-the next pipeline stage against what publish.yml already produced, don't
-re-derive it.
-
-### Disk-exhaustion pitfall is closed by `actions/checkout`'s default `clean: true`, not a manual step
-
-Issue #844 flagged that `_ns_build_squashfs`'s own EXIT trap only removes
-the squashfs staging tree (`${TARGET}-sfs-root`) on a normal in-process
-failure — an OOM or job-timeout kill leaves it behind to fill the volume on
-the next run. `build-iso.yml` uses `build-iso`'s default `output/` dir
-(relative to the checkout), which is untracked — `actions/checkout`'s
-default `clean: true` runs `git clean -ffdx` at the *start* of every run and
-wipes it regardless of how the previous run died. No dedicated wipeable
-volume or explicit pre-build cleanup step needed as long as `--output-dir`/
-`--workdir` stay inside the checkout; pointing them outside it (e.g. to
-survive between runs for caching) would reopen this gap and need its own
-cleanup step.
-
-### Provisioning gap found while implementing #844
-
-`provision.sh`'s original package list (podman + BST's native-dep set) had
-no ISO-build tools at all — `mksquashfs`, `mkfs.fat`, and `mcopy`/`mmd` are
-not used by `cache-warm.yml`, the only workflow the VPS ran before this one.
-Added `squashfs-tools`, `mtools`, `dosfstools` and re-ran
-`mise runner-vps:install` against the live box (2026-09-16) — provisioning
-isn't retroactive, so the already-registered VPS needed the explicit re-run
-to pick the new packages up; confirmed by the task's own `apt-get install`
-step completing clean and "Provisioning complete" on stdout. `xorriso` and
-`implantisomd5` are deliberately NOT added: `ISO_TOOLS_IMAGE` routes both
-through the iso-tools container `build-iso` builds itself, so the host
-never needs them (see the issue's own "not needed on the host" note).
+Until #1947 `build-iso.yml` built fisherman's ISO here. A check it ran only on unsealed ISOs
+could never pass, and nobody noticed for a month because every dispatch was sealed (#1261):
+**a step behind an input is untested until someone uses that input.**
 
 ### `build-live-iso.yml` needs `skopeo` on the box (#1947)
 
@@ -679,45 +645,6 @@ installed it, and the build had only run on a developer machine until then. `pro
 lists it, and the workflow installs it when it's missing, so the box needs no re-provisioning.
 Before the first `publish_r2: true` run of a changed ISO workflow, dispatch it from the branch
 without `publish_r2`: that builds on the same box and publishes nothing.
-
-### `podman run --privileged` preflight
-
-The `podman run --privileged` OCI-layout conversion inside `_ns_build_squashfs`
-(the VFS-store import before #1479) and its overlay mount need `CAP_SYS_ADMIN` even
-under rootful podman (this job runs as root, matching the rest of the VPS
-runner design). Some hosting providers or seccomp profiles block it anyway.
-`build-iso.yml` runs `podman run --rm --privileged busybox true` as its own
-step — issue #844's own suggested verification — so a blocked capability
-fails in seconds with an unambiguous step name instead of ~15 minutes into
-the build inside `_ns_build_squashfs`.
-
-### Sealed variant needs no signing-key access at all (issue #862)
-
-`sealed: true` (`workflow_dispatch` boolean input, default `false`) pulls
-`ghcr.io/starlit-os/krytis:sealed` and passes it straight through to
-`mise run build-iso --sealed --payload-image ghcr.io/starlit-os/krytis:sealed`.
-That flag matters: `--payload-image <ref>` makes `scripts/ensure-sealed-image.sh`
-take its **explicit-ref branch**, which skips `mise run seal-uki` entirely and
-just requires the ref to already exist locally (pull it, don't build it) —
-the same "release validation" path the T4 hardware checklist uses. It still
-asserts the pulled image is genuinely sealed (`/boot/EFI/Linux/krytis.efi`
-present) before proceeding, so a corrupted or accidentally-unsigned `:sealed`
-tag fails loudly instead of silently shipping an ISO that looks sealed but
-isn't. No Proton Pass authentication, no `pull-keys`, no UEFI key material
-ever touches this job — that machinery stays confined to `publish.yml`,
-which is what actually produces `:sealed` in the first place.
-
-`build-iso` ends with `verify-iso-payload` in both modes (`mise/tasks/build-iso`'s own
-tail), so `build-iso.yml` has no separate verify step. Sealed builds get the image-ID digest
-gate plus the layout, `media-input.json` receipt and installer-recipe checks. Unsealed builds
-get those checks without the ID gate (`--names-only`).
-
-**An ID check on an unsealed ISO can only fail.** `live/iso-tools/payload-prep.sh` injects
-two files into an unsealed payload and re-commits it with `buildah commit --squash`, which
-gives it a new image ID. The workflow used to run exactly that check, as an unsealed-only
-"Verify ISO payload" step against `localhost/krytis:latest`. Every dispatch through
-2026-10-10 was sealed, so the step was skipped every time and the bug never surfaced
-(#1261).
 
 ### R2 publish (`publish_r2`, issue #867)
 
@@ -985,7 +912,7 @@ Also not covered: retargeting a PR to a new base. Only `opened`, `synchronize` a
   `mise.lock` or mise-version change, tars and uploads the whole directory (5m13s of
   cache-warm's 5m19s `Setup mise`, run 37515434814). The `self-hosted` entries also grew
   503 → 621 MB in a week and pushed the repo's Actions cache past GitHub's 10 GB limit.
-  `build-changed.yml`, `build-iso.yml` and `bench-cold-build.yml` set `cache: false`.
+  `build-changed.yml`, `build-live-iso.yml` and `bench-cold-build.yml` set `cache: false`.
   `cache-warm.yml` set it only on the VPS path while it still had a Blacksmith fallback;
   with the fallback removed (2026-10-09) it is a plain `cache: false` too. Old versions are
   pruned by the weekly GC instead (§ Weekly GC on the VPS runner (#938)).
@@ -1171,7 +1098,7 @@ for the 67 toolchain elements plus the 20 slowest others.
 
 **The window.** `mise run bench-window open` disables `publish.yml` and every workflow on
 `origin/main` whose `runs-on` names `krytis-vps`, deriving the list each time (on 2026-10-07:
-`build-changed.yml`, `build-iso.yml`, `cache-warm.yml`, `runner-vps-gc.yml`). It refuses to
+`build-changed.yml`, the ISO build, `cache-warm.yml`, `runner-vps-gc.yml`). It refuses to
 open unless the fork-PR approval policy is `all_external_contributors`. What it disabled is
 stored in the repository variable `BENCH_WINDOW_DISABLED`, so `close` works from any machine
 and re-enables exactly that list, never a workflow a human had already turned off.
@@ -1274,7 +1201,7 @@ uses 200G since #1155** (100G from #1077), because `--deps all` also keeps the w
 closure (toolchain included). It is the one.com Cloud server L since #1145, with a 394G
 disk; 83G was in use at cutover, 63G of it the CAS. 200G of CAS leaves about 110G for the
 OS, `cas/tmp` scratch space (§ A killed casd leaks `cas/tmp`, and it is the box's disk
-ratchet (#938)) and `build-iso`'s podman storage. On the old 197G Contabo box the quota was
+ratchet (#938)) and the ISO build's scratch. On the old 197G Contabo box the quota was
 100G. `cache-warm.yml` sets it directly, since the job only runs on `krytis-vps`.
 **`build-changed.yml` and `bench-cold-build.yml` set the same 200G** because they share
 this CAS. A job writing a lower quota makes casd evict down to it, throwing away the warm
@@ -1665,7 +1592,7 @@ with `bat` (used only by `mise run runner/logs`), `usage` and `fnox`.
 
 | Tool set | Jobs | `install_args` |
 |---|---|---|
-| base | bench, build-changed, build-iso, cache-warm, Static gates, verify-sealed | `python uv` |
+| base | bench, build-changed, build-live-iso, cache-warm, Static gates, verify-sealed | `python uv` |
 | track | every `track-*` job in `track-bst-sources.yml` | `python uv jq` (`scripts/tracking-*.sh`, `commit-tracking-update.sh`) |
 | scan | vuln-diff, vuln-scan | `python uv jq grype` |
 | publish | publish | `python uv jq grype oras cosign fnox github:protonpass/pass-cli` (`push`, `sign`, `pull-keys`) |
@@ -2593,7 +2520,7 @@ bb-storage's SSD.
 |---|---|---|
 | `cache-warm.yml` | `[self-hosted, linux, x64, krytis-vps]`, no override | Blacksmith was the default from #351 until #794 inverted it. A `schedule`-triggered job can never satisfy a `workflow_dispatch`-only opt-in, so the cron run, the one that actually recurs, was stuck paying Blacksmith overage no matter how much dispatched work got routed elsewhere by hand. The `force_blacksmith` fallback that #794 left was removed on 2026-10-09 (#1127): a cold full build is 12h19m on the VPS (#1126), over a hosted runner's 6h. See § Always-on VPS Runner |
 | `publish.yml` | `blacksmith-4vcpu-ubuntu-2604`, no override (`8vcpu` until 2026-10-07, see § Sizing the `publish.yml` runner; Ubuntu 24.04 until 2026-12, see § Where sealed images are actually built) | Blacksmith-default, and deliberately *not* inverted alongside `cache-warm.yml` even though #824 gave this job a `schedule:` (`30 3 * * 1-5`) — the unattended run is exactly the one that must stay on an ephemeral host, because a sealed publish puts the six UEFI private keys in the workspace. Routing it to `krytis-vps` was investigated and declined (§ Host-native, not a container; `docs/plans/done/2026-09-25-publish-on-krytis-vps-verification.md`). A `force_self_hosted` escape hatch to `[self-hosted, linux, x64]` existed until #1688 dropped it: it made every self-hosted runner with GitHub's default labels eligible to hold the UEFI keys. The sealed steps needed their own treatment for the cron run: `inputs.publish_sealed` is null on `schedule` too, so the job resolves `env.PUBLISH_SEALED` once from `github.event_name == 'schedule' \|\| inputs.publish_sealed`, or the nightly run would publish `:latest` and never refresh `:sealed`. **Sealed builds belong on Blacksmith** |
-| `build-iso.yml` | `[self-hosted, linux, x64, krytis-vps]`, no override | The VPS is the only runner provisioned with the host tools the job needs (`squashfs-tools`, `mtools`, `dosfstools`, `rclone`); provisioning an ephemeral runner for those on every dispatch repeats work the always-on box has already done. See § `build-iso.yml` |
+| `build-live-iso.yml` | `[self-hosted, linux, x64, krytis-vps]`, no override | The box's local CAS already holds what `iso/tools.bst` needs, and it has room for the three image sizes a build uses. See § `build-live-iso.yml` |
 | `build-changed.yml` | `[self-hosted, linux, x64, krytis-vps]`, no override | Same-repo PRs only. The VPS's local CAS already holds the closure cache-warm built, so the whole job for a rebuilt `core/sudo-rs.bst` takes about 2 minutes; a hosted runner would pull the closure from bow first. See § PR build gate: `build-changed.yml` (#743) |
 | `bench-cold-build.yml` | `workflow_dispatch` input `runner`: `[self-hosted, linux, x64, krytis-vps]`, or a bench box's own single label, added to the input's options while that box exists (#1126's `bench-onecom-l` became `krytis-vps` and was removed from the options, #1145) | Benchmarks the runner itself, so the input is the subject, not an override. A bench box carries no default labels, so nothing aimed at `[self-hosted, linux, x64]` reaches it. See § Cold-build benchmark: `bench-cold-build.yml` (#1126) |
 | `track-bst-sources.yml` | `ubuntu-26.04` | Lightweight; must run when local machine is off |
@@ -2838,12 +2765,12 @@ jobs:
 comment (or an upgrade) on the `concurrency:` block.
 
 **Krytis exposure:** `publish.yml` (`group: krytis-publish`), `cache-warm.yml`
-(`group: krytis-cache-warm`), `build-iso.yml` (`group: krytis-build-iso`) and
+(`group: krytis-cache-warm`), `build-live-iso.yml` and
 `verify-sealed.yml` (`group: verify-sealed`) all use `cancel-in-progress: false`
 with no `queue: max` — the identical landmine. The PR-triggered workflows
 (`checks.yml`, `vuln-diff.yml`, `vuln-scan.yml`) are not exposed: they set
 `cancel-in-progress: true`, where superseding a queued run is the intent.
-`publish.yml` and `build-iso.yml` are `workflow_dispatch`-only today, so the
+The ISO build is `workflow_dispatch`-only today, so the
 exposure is currently "two manual dispatches close together, or a scheduled
 `cache-warm` racing a manual one, silently drops the earlier run with zero
 error surfaced." Add `queue: max` (+ a stale-check gate if/when these workflows

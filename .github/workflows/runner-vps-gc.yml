@@ -4,8 +4,7 @@ name: Runner VPS GC
 #
 # The box ratchets upward and never comes back down: 91G used on
 # 2026-09-17, 115G by 2026-09-24, flat but never falling. Transient build
-# space is already handled — build-iso.yml's "Clean up local images" runs
-# `if: always()` and actions/checkout's default `clean: true` wipes
+# space is already handled — actions/checkout's default `clean: true` wipes
 # `output/` however the previous run died (#844) — so what remains is the
 # accumulated kind: BuildStream's cache outside the part its quota covers,
 # stale podman images, and an unbounded journal.

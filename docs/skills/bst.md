@@ -2608,7 +2608,7 @@ The cooldown script compares the newest candidate C (the working tree after the 
   - **The gate.** `CI passed` must be `pass`. A skipped rollup is not enough (Codacy, #1904). Every other check must be `pass` or `skipping`. `CI passed` (`scripts/ci-rollup.sh`) waits for every pull_request workflow on the head, `Build changed elements` included. Its build job is skipped only when the planner found no targets, and a failed plan or build fails the rollup. The wider filter adds the checks that aren't workflows here, CodeQL and Codacy. `Proof` is legitimately `skipping` on tracking PRs (#1899). The ruleset itself still requires only `Static gates` and `Diff vulnerabilities vs base`, so this gate is stricter than what a human merge needs.
   - **A refused or blocked merge doesn't fail the job.** Blockers go to the job log. A refusal is a `::warning::` (stale head, conflict, ruleset). The hold/replace decision then runs as if nothing merged, so a red held update can't block a cooled successor forever. The next hourly run retries.
   - **The PR note carries no transient state.** It shows only `Ready-At`, `Merge-At` and the opt-out, so a blocked merge never edits the PR It has one merge sentence, chosen once, so an opted-out head, or one without `Merge-At`, never also claims that it merges itself.
-  - **Opted out with `TRACKING_AUTOMERGE: "false"`** in the job-level `env:`: `track-linux-cachyos` (kernel bumps need a boot test), `track-core-junctions` (a junction bump can break downstream elements) `track-microsoft-dbx` (needs `seal-uki` + `enroll-test`) and `track-installer-bundle` (changes fisherman, so it needs an ISO install test). Their PRs still go ready at 12h, and the note says they need a manual merge.
+  - **Opted out with `TRACKING_AUTOMERGE: "false"`** in the job-level `env:`: `track-linux-cachyos` (kernel bumps need a boot test), `track-core-junctions` (a junction bump can break downstream elements) `track-microsoft-dbx` (needs `seal-uki` + `enroll-test`) and. Their PRs still go ready at 12h, and the note says they need a manual merge.
   - **Exempt first-party updates** get `Merge-At` = First-Seen, so they merge on the first run after CI passes.
   - **A head without `Merge-At`** (committed before 2026-12-05) never merges itself until a tracking run recommits it.
   - **The merge uses the tracking App token** that the cooldown step already holds. GitHub signs the merge commit it creates, which satisfies `required_signatures`.
@@ -4750,7 +4750,7 @@ This installs the `.flatpakrepo` file to `/usr/share/flatpak/remotes.d/` — the
 
 That file is also the ISO's Flathub trust root. The element is a `kind: remote` import that pins the descriptor's sha256 (`3371dd25…` as of 2026-11-02, the same digest dakota-iso and finpilot pin), so its `GPGKey=` only changes through a reviewed junction bump. **flatpak applies `remotes.d/*.flatpakrepo` by itself, and that wins over `remote-add --if-not-exists`.** When a root flatpak process (no system helper) first opens the default system repo, `_flatpak_dir_ensure_repo` adds every descriptor in `/etc/flatpak/remotes.d/` and `/usr/share/flatpak/remotes.d/` that isn't a remote yet, and records it in the repo config's `core.xa.applied-remotes`. `remote-add` loads its LOCATION first, then lists the remotes (which runs `ensure_repo`). So with the descriptor present, `--if-not-exists` returns without using LOCATION at all. Checked 2026-11-02 in `localhost/krytis:latest`: a descriptor rewritten to `Url=https://attacker.invalid/repo/` was ignored, the config showed `xa.applied-remotes=flathub;`, and `remote-add` without `--if-not-exists` failed with `Remote flathub already exists`. The shipped `localhost/krytis-installer` repo config has the same `xa.applied-remotes=flathub;`. Two consequences:
 
-- `live/src/install-flatpaks.sh` used to pass `https://dl.flathub.org/repo/flathub.flatpakrepo`. That was a build-time download whose content was discarded, not the trust root it looked like. It now passes the image's own file and fails if the file is missing or empty (#1455). Don't vendor a second copy under `live/src/` the way dakota-iso `222a5dc` did: flatpak would ignore it.
+- Fisherman's ISO (deleted in #1947) used to pass `https://dl.flathub.org/repo/flathub.flatpakrepo` to `remote-add`. That was a build-time download whose content was discarded, because flatpak applies the image's own file first (#1455). Don't vendor a second copy the way dakota-iso `222a5dc` did: flatpak would ignore it.
 - Once a remote is in `xa.applied-remotes`, flatpak never re-reads its descriptor. A rotated `GPGKey=` in a newer image doesn't reach a `/var/lib/flatpak` that already applied the old one. That covers installed systems, and also the live build's `--mount=type=cache` seed, which copies `repo/config` along with the objects.
 
 ## Flatpak Pre-install Service Pattern
@@ -5557,10 +5557,8 @@ mid-build corrupts that build — the same class of mistake as removing a runnin
 Build scratch is unambiguous garbage the moment its build dies. VM scratch is not, so
 `clean-cache` gates it twice (#913):
 
-- **Age.** `--min-age <hours>`, default 24. `iso-boot-live` *reuses* `/var/tmp/krytis-install.img`
-  when it already exists (`truncate -s 64G` only when absent) — that file is how a live-ISO
-  install is handed to `iso-boot-installed`, not garbage. Reaping it throws the install away;
-  the next `iso-boot-live` then starts from an empty disk.
+- **Age.** `--min-age <hours>`, default 24. A kept install disk (`--keep`, `--save-disk`,
+  `--reuse-disk`) is what the next test boots, not garbage.
 - **Open in a running process.** Checked against `ps -eo args=`, because **mtime does not
   advance while a VM runs**: qemu creates the disk up front and writes only through its own
   fd. A long boot-test would otherwise look stale to any age gate. `boot-test` line 374

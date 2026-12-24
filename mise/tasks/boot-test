@@ -70,9 +70,9 @@ if [ -n "${LUKS_PASS}" ] && [ -n "${SECURE}" ]; then
     echo "       Answering the prompt needs console=ttyS0 injected via" >&2
     echo "       io.systemd.stub.kernel-cmdline-extra, and systemd-stub ignores" >&2
     echo "       cmdline additions when Secure Boot is enforcing." >&2
-    echo "       Run the two assertions separately:" >&2
-    echo "         mise run luks-install-test            # unlock works" >&2
-    echo "         mise run iso-install-test --secure    # enforcement works" >&2
+    echo "       For both on an installed disk:" >&2
+    echo "         mise run live-iso-install-test --mode encrypted --live-secure-boot" >&2
+    echo "         (it unlocks the disk and boots under enforcement)" >&2
     exit 1
 fi
 
@@ -910,8 +910,8 @@ fi
 # config/fisherman-cleanup.bst deletes: a plain-text LUKS passphrase under
 # /sysroot/etc (#1280, TPM-machine installs) and ~11G of scratch at
 # /sysroot/.fisherman-scratch (#1282, every ISO install). Neither exists on a
-# generate-disk install, so there this passes trivially; under iso-install-test
-# and luks-install-test it checks the cleanup end to end. The scratch unit runs
+# generate-disk install, so there this passes trivially; on a
+# fisherman-installed --reuse-disk it checks the cleanup end to end. The scratch unit runs
 # after multi-user.target and takes minutes, so wait for it to finish first.
 for _ in $(seq 1 60); do
     case "$(SSH systemctl show -P ActiveState krytis-fisherman-scratch-cleanup.service 2>/dev/null)" in
@@ -997,8 +997,15 @@ fi
 # (/dev/vcs5 is that VT's screen) with the image's /etc/localtime removed, i.e.
 # the timezone prompt comes next. Retried briefly: Type=exec means the unit is
 # "started" before the prompt is printed.
+#
+# Not on a reused disk whose account exists: the live installer creates it and
+# writes the marker, and the wizard must then stay away (#1947).
 WIZARD_SCREEN=""
-for _ in $(seq 1 20); do
+WIZARD_DONE=""
+if [ -n "${REUSE_DISK}" ] && SSH 'test -e /var/lib/krytis/firstboot-done' 2>/dev/null; then
+    WIZARD_DONE=1
+fi
+[ -n "${WIZARD_DONE}" ] || for _ in $(seq 1 20); do
     WIZARD_SCREEN=$(SSH 'cat /dev/vcs5' 2>/dev/null | tr -s ' ' || true)
     case "${WIZARD_SCREEN}" in *"new keymap name"*) break ;; esac
     sleep 1
@@ -1008,6 +1015,14 @@ if [ "$(SSH 'test -e /etc/localtime || test -L /etc/localtime; echo $?' 2>/dev/n
 else
     LOCALTIME_STATE=removed
 fi
+if [ -n "${WIZARD_DONE}" ]; then
+    if SSH 'systemctl is-active --quiet krytis-firstboot.service' 2>/dev/null; then
+        echo "    FAIL: the disk has an account, but the first-boot wizard is running" >&2
+        FAILED=1
+    else
+        echo "    the disk has an account; the first-boot wizard stays away"
+    fi
+else
 case "${WIZARD_SCREEN}" in
     *"new keymap name"*)
         if [ "${LOCALTIME_STATE}" = removed ]; then
@@ -1023,6 +1038,7 @@ case "${WIZARD_SCREEN}" in
         FAILED=1
         ;;
 esac
+fi
 
 echo "==> [5/5] Shutting down..."
 SSH systemctl poweroff &>/dev/null || true

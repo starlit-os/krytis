@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 #MISE description="Put an older systemd-boot on an installed LUKS disk's ESP, boot it, and assert systemd-boot-update.service refreshes EFI/systemd while krytis-secure-boot-update.service keeps shim at EFI/BOOT (#1328, #1822)"
-#USAGE flag "--disk <path>" default="/var/tmp/krytis-install.img" help="Installed ENCRYPTED disk, as left by 'mise run luks-install-test --keep'. A copy is booted; the original is not modified"
-#USAGE flag "--passphrase <s>" default="testpassphrase" help="LUKS passphrase the disk was installed with"
+#USAGE flag "--disk <path>" default="/var/tmp/krytis-install.img" help="Installed ENCRYPTED disk, as saved by 'mise run live-iso-install-test --mode encrypted --save-disk'. A copy is booted; the original is not modified"
+#USAGE flag "--passphrase <s>" help="LUKS passphrase the disk was installed with. Default: what <disk>.passphrase holds, as live-iso-install-test saves it"
 #USAGE flag "--old-image <ref>" default="ghcr.io/starlit-os/krytis:26.08.202611090934-sealed" help="Local image whose systemd-boot is OLDER than the installed one; its loader is planted on the ESP"
 #USAGE flag "--keep" help="Keep the workdir (disk copy, extracted loaders) for inspection"
 
@@ -31,7 +31,7 @@ while [ $# -gt 0 ]; do
     esac
 done
 DISK="${CLI_DISK:-${usage_disk:-/var/tmp/krytis-install.img}}"
-PASS="${CLI_PASS:-${usage_passphrase:-testpassphrase}}"
+PASS="${CLI_PASS:-${usage_passphrase:-}}"
 OLD_IMAGE="${CLI_OLD:-${usage_old_image:-ghcr.io/starlit-os/krytis:26.08.202611090934-sealed}}"
 KEEP="${CLI_KEEP:-${usage_keep:-}}"
 
@@ -40,9 +40,13 @@ for t in mcopy mdir sfdisk qemu-system-x86_64; do
 done
 [ -f "${DISK}" ] || {
     echo "ERROR: no installed disk at ${DISK}" >&2
-    echo "  Produce one:  mise run build-iso --sealed --debug && mise run luks-install-test --keep" >&2
+    echo "  Produce one:  mise run live-iso-install-test --mode encrypted --live-secure-boot --save-disk ${DISK}" >&2
     exit 1
 }
+if [ -z "${PASS}" ]; then
+    [ -f "${DISK}.passphrase" ] || { echo "ERROR: pass --passphrase, or keep ${DISK}.passphrase beside the disk." >&2; exit 1; }
+    PASS="$(cat "${DISK}.passphrase")"
+fi
 podman image exists "${OLD_IMAGE}" || {
     echo "ERROR: ${OLD_IMAGE} is not in local storage. podman pull it, or pass --old-image." >&2
     exit 1

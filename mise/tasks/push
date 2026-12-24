@@ -35,7 +35,7 @@ if [[ "$SEALED" -eq 1 ]]; then
   # before anything is sealed or pushed (docs/skills/secure-boot.md § dbx-update
   # ordering).
   if [[ "${GITHUB_ACTIONS:-}" != "true" ]]; then
-    echo "==> ERROR: sealed images are published only by publish.yml (#1582); local push --sealed is disabled. Seal locally with mise run seal-uki for tests and build-iso --sealed." >&2
+    echo "==> ERROR: sealed images are published only by publish.yml (#1582); local push --sealed is disabled. Seal locally with mise run seal-uki for tests." >&2
     exit 1
   fi
   # GITHUB_ACTIONS is only an environment variable, so also check what publish.yml
@@ -58,7 +58,7 @@ if [[ "$SEALED" -eq 1 ]]; then
   DEST_VERSION_TAG="${REGISTRY}:${VERSION}-sealed"
   DEST_LATEST_TAG="${REGISTRY}:sealed"
 
-  # Shared with build-iso --sealed — see scripts/ensure-sealed-image.sh for why
+  # See scripts/ensure-sealed-image.sh for why
   # the seal-inputs label, not .Created, is the staleness signal.
   ./scripts/ensure-sealed-image.sh
 else
