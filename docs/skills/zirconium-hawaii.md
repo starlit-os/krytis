@@ -15,7 +15,7 @@ Zirconium Hawaii is the upstream inspiration for Krytis. Same foundation:
 | Output | bootc OCI image | bootc OCI image |
 | Task runner | `just` (via mise) | `mise` |
 | Kernel | OGC kernel from git (`core/linux.bst`, `track: "v*-ogc*"`, configured from Fedora's `kernel-core` RPM; since `20c1ff2`) | CachyOS kernel (`core/linux-cachyos.bst`) |
-| Secure Boot | Yes — `just generate-keys` | Yes — `mise run generate-keys` + `mise run seal-uki`/`sign` (see `secure-boot.md`, `signing.md`) |
+| Secure Boot | Not supported: upstream dropped it with the Fedora kernel (`e95d4967`, 2026-08-01). `just generate-keys` is left for testing (as of 2026-12-24) | Yes — `mise run generate-keys` + `mise run seal-uki`/`sign` (see `secure-boot.md`, `signing.md`) |
 | composefs | Yes — `--composefs-backend` in install | Yes — `--composefs-backend` in install |
 | Gaming variant | `zirconium-hawaii-jackrabbit` | — |
 
