@@ -64,10 +64,9 @@ LIVE_MASKS = [
     "efi.automount", "systemd-boot-random-seed.service",
     "systemd-boot-update.service",
     # Krytis (#1823): first-boot jobs, the Secure Boot updaters, the swap
-    # file, fisherman's cleanup units and the updaters.
+    # file and the updaters.
     "krytis-firstboot.service", "krytis-secure-boot-update.service",
     "krytis-swapfile-init.service", "secure-boot-enroll.service",
-    "krytis-fisherman-cleanup.service", "krytis-fisherman-scratch-cleanup.service",
     "systemd-homed-firstboot.service", "systemd-cryptenroll-firstboot.service",
     "starlit-update.timer", "podman-auto-update.timer",
 ]

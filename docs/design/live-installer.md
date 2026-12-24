@@ -22,7 +22,7 @@ fisherman runs `bootc install to-filesystem` from that layout. Krytis glue:
 `live/src/configure-live-krytis.sh` (live-session config, TPM hiding #1276),
 `live/src/krytis/secure-boot/` (shim chain and MOK after install, #1822), the
 `fisherman-cleanup.bst` units (plain-text LUKS passphrase #1280, ~11 GB scratch
-#1282) and the ISO tasks below. The user restarts into the installed system.
+#1282; removed with fisherman, #1947) and the ISO tasks below. The user restarts into the installed system.
 
 **Dakota's seed-and-migrate (projectbluefin/dakota `files/live-iso/`, `elements/iso/`).**
 The ISO is a `systemd-repart --el-torito` hybrid image: an ESP (≤ 256 MiB, the El Torito
