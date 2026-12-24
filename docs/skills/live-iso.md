@@ -25,6 +25,14 @@ entry and the installer, and keeping them makes upstream changes apply cleanly. 
 user-visible strings in `build.py`, the installer's screens and its launcher say Krytis
 (#1942).
 
+**The unsigned boot folder's name (#2253).** An ISO without a live UKI has its kernel in
+`EFI/Linux/bootc_composefs-<digest>/`, and an unsealed install keeps that folder. The digest
+is the SHA-256 of `vmlinuz` followed by `initrd`, as bootc names it since 1.17.7
+(bootc-dev/bootc#2769). Dakota still uses the 128-character image ID, which makes the kernel
+path 163 characters long, and HP G10 firmware hangs on that (bootc-dev/bootc#2585). Keep the
+short name when porting a Dakota change to that line. `daemon.py` finds the folder by its
+prefix, so it doesn't care what follows.
+
 ## Syncing with Dakota
 
 `files/live-iso/UPSTREAM` holds the projectbluefin/dakota commit both paths are in sync
