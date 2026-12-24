@@ -2,7 +2,6 @@
 
 import os
 import runpy
-import subprocess
 import tempfile
 import unittest
 from pathlib import Path
@@ -133,7 +132,7 @@ class WarmWait(unittest.TestCase):
                for who in ("AUTHOR", "COMMITTER") for what in ("NAME", "EMAIL")},
         }):
             def git(*args):
-                return subprocess.check_output(["git", "-C", tmp, *args], text=True).strip()
+                return wait.__globals__["git"]("-C", tmp, *args)
 
             def commit(name, text):
                 (Path(tmp) / name).write_text(text)
