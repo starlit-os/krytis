@@ -2,7 +2,7 @@
 """Install from the seed-and-migrate live ISO in QEMU and check the result (#1945).
 
     live-iso-install-test.py --iso ISO --work DIR --code OVMF_CODE --vars OVMF_VARS
-                             [--encrypt] [--keep-vm]
+                             [--encrypt] [--media disk|dvd] [--keep-vm]
 
 Run by `mise run live-iso-install-test`, which resolves the firmware and the work
 directory. Two boots:
@@ -276,7 +276,13 @@ class VM:
             cmd += ["-chardev", f"socket,id=tpm,path={sock}",
                     "-tpmdev", "emulator,id=tpm0,chardev=tpm", "-device", "tpm-tis,tpmdev=tpm0"]
         if with_iso:
-            cmd += ["-drive", f"if=virtio,format=raw,readonly=on,file={self.iso}"]
+            if self.a.media == "dvd":
+                # A SATA DVD drive, as virtual machine apps attach an ISO: 2048-byte
+                # sectors, so the kernel can't read the partition table (#1947).
+                cmd += ["-drive", f"if=none,id=iso,media=cdrom,format=raw,readonly=on,file={self.iso}",
+                        "-device", "ide-cd,drive=iso,bootindex=1"]
+            else:
+                cmd += ["-drive", f"if=virtio,format=raw,readonly=on,file={self.iso}"]
         cmd += [
             "-drive", f"if=virtio,format=raw,file={self.path('target.raw')}",
             "-device", "virtio-vga", "-display", "none",
@@ -406,6 +412,17 @@ def live(vm, ser, encrypt):
         check("live session booted with Secure Boot enforcing", "SecureBoot enabled" in out,
               out.strip()[:200])
         check("live session booted the signed live UKI", "krytis-live.efi" in out, out.strip()[:200])
+    # The volume docs/secure-boot-enrollment.md tells people to pick in MokManager.
+    st, out = ser.sh("lsblk -nro FSTYPE,LABEL | grep vfat")
+    check("the ISO's boot volume is named KRYTIS", "vfat KRYTIS" in out, out.strip()[:200])
+    if vm.a.media == "dvd":
+        # One loop device on the drive, still after switch-root: a second one would
+        # carry the same labels and PARTUUIDs.
+        st, out = ser.sh("udevadm settle; losetup -l -n -O NAME,BACK-FILE; "
+                         "findmnt -no SOURCE /sysroot; readlink -f /dev/disk/by-label/dakota-live")
+        # The backing file reads "/sr0": its path inside devtmpfs.
+        attached = re.findall(r"/dev/loop\d+ +\S*/sr0\b", out)
+        check("the disc is attached exactly once", len(attached) == 1, out.strip()[:300])
     st, out = ser.sh("gdbus introspect --system -d org.gnome.Installer1 "
                      "-o /org/gnome/Installer | grep -E 'Get|Install'")
     check("service answers introspection", st == 0 and "GetEncryptionOptions" in out)
@@ -491,6 +508,10 @@ def live(vm, ser, encrypt):
           inhibited is not None and "Krytis installer" in inhibited
           and "handle-lid-switch" in inhibited and "block" in inhibited,
           (inhibited or "never sampled").strip()[-300:])
+    if vm.a.media == "dvd":
+        st, out = ser.sh("losetup -l -n -O NAME,BACK-FILE; eject /dev/sr0 && echo EJEC''TED")
+        check("the disc is released and can be ejected",
+              "/sr0" not in out and "EJECTED" in out, out.strip()[:300])
     st, out = ser.sh("systemd-inhibit --list --no-pager")
     check("the block is gone once the install finished", "Krytis installer" not in out)
     st, out = ser.sh("pgrep -a -f 'sleep 777[78]'; journalctl -b -u dakota-installer "
@@ -517,8 +538,13 @@ def live(vm, ser, encrypt):
     if vm.prompt_keymap:
         st, out = ser.sh(f"d=$(mktemp -d); mount -r /dev/{disk}1 $d && "
                          "cat $d/loader/credentials/krytis.vconsole.cred; umount $d; rmdir $d")
-        check("start-up prompt's keymap on the ESP", "KEYMAP=de" in out and "XKBLAYOUT=de" in out,
-              out.strip()[:200])
+        # A plain install has no passphrase prompt, so the installer writes no layout for one.
+        if encrypt:
+            check("start-up prompt's keymap on the ESP",
+                  "KEYMAP=de" in out and "XKBLAYOUT=de" in out, out.strip()[:200])
+        else:
+            check("no start-up prompt keymap on the ESP of a plain install",
+                  "No such file or directory" in out and "KEYMAP=" not in out, out.strip()[:200])
     else:
         print("  this image has no krytis-initrd-keymap: the start-up prompt is US", flush=True)
     st, out = ser.sh(f"cryptsetup isLuks /dev/{disk}2")
@@ -725,6 +751,7 @@ def main():
     p.add_argument("--vars", required=True)
     p.add_argument("--tpm", action="store_true")
     p.add_argument("--encrypt", action="store_true")
+    p.add_argument("--media", choices=("disk", "dvd"), default="disk")
     # #1943: boot the live ISO through shim with Secure Boot on. MOK holds Krytis's
     # db certificate (for systemd-boot) and any --extra-mok, such as the throwaway
     # certificate a test live UKI was signed with.

@@ -672,6 +672,14 @@ step completing clean and "Provisioning complete" on stdout. `xorriso` and
 through the iso-tools container `build-iso` builds itself, so the host
 never needs them (see the issue's own "not needed on the host" note).
 
+### `build-live-iso.yml` needs `skopeo` on the box (#1947)
+
+Its first run died in the build step with `skopeo: command not found`: `provision.sh` never
+installed it, and the build had only run on a developer machine until then. `provision.sh` now
+lists it, and the workflow installs it when it's missing, so the box needs no re-provisioning.
+Before the first `publish_r2: true` run of a changed ISO workflow, dispatch it from the branch
+without `publish_r2`: that builds on the same box and publishes nothing.
+
 ### `podman run --privileged` preflight
 
 The `podman run --privileged` OCI-layout conversion inside `_ns_build_squashfs`
@@ -713,20 +721,15 @@ gives it a new image ID. The workflow used to run exactly that check, as an unse
 
 ### R2 publish (`publish_r2`, issue #867)
 
-`publish_r2: true` uploads the sealed ISO to the `krytis-iso` Cloudflare R2
-bucket, which is what `https://iso.ririi.dev/krytis-live-sealed.iso` serves.
-Design rationale, cost model and the credential inventory live in
-`docs/design/iso-distribution.md`; what follows is only what matters when
-editing this workflow.
+`build-live-iso.yml` with `publish_r2: true` uploads its ISO to the `krytis-iso` Cloudflare
+R2 bucket, which is what `https://iso.ririi.dev/krytis-live-sealed.iso` serves. Until #1947
+that was `build-iso.yml` and fisherman's ISO. Design rationale, cost model and the
+credential inventory live in `docs/design/iso-distribution.md`; what follows is only what
+matters when editing this workflow.
 
-**It is a separate input from `sealed`, and `publish_r2` without `sealed`
-fails the job in its first step — before checkout.** There is no
-unsealed-to-R2 path: the unsealed ISO installs an image whose UKI is not
-signed by the project's Secure Boot keys, and a user cannot tell the two
-apart from the filename. The gate runs ahead of checkout deliberately, so an
-invalid dispatch costs seconds rather than ~40 minutes of build before
-failing at the upload step. Keeping the inputs independent also means a
-sealed *test* dispatch does not overwrite the public download.
+**It is off by default, so a test run doesn't overwrite the public download.** A publish
+run builds with `--live-uki require`: an ISO that needs Secure Boot off fails in the build,
+not after the upload.
 
 **Credentials are GitHub Actions secrets in environment `iso-publish`**
 (`R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`), not Proton Pass/fnox. Proton Pass is
@@ -736,7 +739,7 @@ is a repository **variable**: it only names the endpoint.
 
 **The upload is its own job, `publish-r2`, on a GitHub-hosted runner** (#2168). The VPS
 job builds the ISO, writes its `.sha256`, and uploads both as the run's artifact.
-`publish-r2` runs only for `sealed && publish_r2`, in `iso-publish`, whose branch policy
+`publish-r2` runs only for `publish_r2`, in `iso-publish`, whose branch policy
 allows only `main`. It downloads the artifact, checks the checksum, uploads with `rclone`
 (a `[tools]` pin, installed by mise-action), verifies the public URL, then deletes the
 artifact. So the R2 credentials never reach the persistent VPS, and a dispatch from another
@@ -745,7 +748,7 @@ credentials as `RCLONE_CONFIG_R2_*` variables scoped to the one upload step, so 
 `rclone.conf` is written. Before the split, the VPS held them through the whole build.
 
 **Repository-scoped means readable from any branch.** `workflow_dispatch` runs the
-copy of `build-iso.yml` on whichever branch is picked, and a push can add a workflow
+copy of the workflow on whichever branch is picked, and a push can add a workflow
 that reads secrets, so the R2 token is only as safe as the least-trusted branch push.
 Only an environment secret behind a `main`-only deployment branch policy is gated, which
 is how `PROTON_PASS_PAT` is held (`publish.yml`, `environment: publish`). As of
@@ -798,7 +801,7 @@ three traps:
   write the environment secret.
 
 An `if: github.ref == 'refs/heads/main'` beside the environment stops accidental
-dispatches only; a branch copy of the workflow can delete it. That is why `build-iso.yml`
+dispatches only; a branch copy of the workflow can delete it. That is why `build-live-iso.yml`
 puts the R2 credentials in a separate upload job instead: branch ISO builds keep working,
 and only the upload job is limited to `main`.
 
@@ -838,18 +841,9 @@ present and matching, and so the bytes did land. Seen on run 35999308963 (Contab
 known; the size-plus-checksum check above is what proves the publish, not rclone's
 output. A 501 that does *not* end in `Attempt 2/3 succeeded` is a real failure.
 
-**A successful publish suppresses the artifact upload, and the `failure()`
-clause in that condition is not decoration.** The step carries
-`if: ${{ !(inputs.sealed && inputs.publish_r2) || failure() }}`. Skipping
-is the point — once `iso.ririi.dev` serves those bytes the artifact is a
-redundant 4.5 GB copy billed against Actions storage — but GitHub steps
-run on success by default, so the skip condition alone would *also*
-discard the ISO whenever the upload or the public-download check failed.
-That is the expensive case: ~40 minutes of build, and the next run's
-`git clean -ffdx` wipes `output/` before a retry could reuse it. Every
-other path still uploads: the unsealed build has no other route off the
-runner, and a sealed dispatch with `publish_r2=false` is a test that must
-stay retrievable.
+**A failed publish keeps the artifact.** `publish-r2` deletes it only after the public
+download checks out, so "Re-run failed jobs" can retry the upload without a new build for
+as long as the artifact lasts (one day).
 
 **Do not use DNS resolution or a bare 200 to decide whether
 `iso.ririi.dev` is wired up.** The `ririi.dev` zone carries a wildcard
@@ -1296,6 +1290,26 @@ Nothing was lost: every artifact pushes to bow as it finishes, so a re-run resum
 there. But one rebuild needed several manual restarts. `cache-warm.yml` now sets 1440
 minutes (self-hosted jobs may run up to 5 days). A hosted runner's 6h limit is one reason
 its Blacksmith fallback was dropped (#1127).
+
+### A slow bow must not hold the runner: `bst-push-guard.py`
+
+`timeout-minutes` can't tell a toolchain rebuild from a stuck upload. On 2026-12-20, run
+50594167278 finished its last build 8 minutes in, then spent the rest of the 24h pushing to
+bow at about 0.4 MB/s. Three PR builds waited about 12h40 behind it, and a publish 21h. bow
+had just moved hosts, so its cache was empty and every artifact had to be sent again, over a
+path that dropped full-size packets. Once that was fixed, run 50783014518 sent 317 artifacts
+and 584 sources in 10 minutes.
+
+cache-warm now runs `bst` through `scripts/bst-push-guard.py --limit-minutes 60`, which stops
+it once push jobs are all that has run for an hour (#2233) and fails the job with an error
+that names the uploads still going. The local cache keeps everything built, so the next warm
+resumes. **When you see that error, check bow and the network path to it, not the build.**
+
+The guard reads bst's log. As of bst 2.8.2 a job's own `START` and `SUCCESS` lines end in its
+`.log` path, but `SKIPPED` and `FAILURE` print a message instead (`SKIPPED Pull`). A pattern
+that expects the path everywhere leaves every skipped pull "running", and the guard then never
+fires. Replay a real run's log after changing it; `mise run bst-push-guard-test` covers both
+forms offline.
 
 ### Reading a cache-warm run: the cache report
 
@@ -1763,7 +1777,7 @@ The units target **rootless, user-level** Quadlet
 box with `mise buildbarn:install` / `buildbarn:uninstall` with no `sudo`
 required while the design was being verified. The "system-level later" half
 never happened and is not planned: the design *was* verified here (§ First-
-deploy verification), and production then went to **bow on materia**
+deploy verification), and production then went to **bow**
 (§ Deployed remote: bow), not to a system-level service on a krytis runner
 box. `mise/tasks/buildbarn/install` still installs to `$HOME` only. So these
 units are the local dev/test instance, full stop.
@@ -2012,16 +2026,17 @@ certificate` warning appeared on the very first remote-init attempt and
 self-resolved on retry — treat a single transient auth warning at startup
 as noise if subsequent pushes succeed; only worry if it repeats per-element.
 
-## Deployed remote: bow (materia), JWT bearer token instead of mTLS
+## Deployed remote: bow, JWT bearer token instead of mTLS
 
 The design above (mTLS: CA + per-role client certs) was the **local
 dev-test** design, verified against a Buildbarn instance on the dev
 workstation. krytis's own `project.conf` now points at a real deployed
-instance instead — `bst-cache.werewolf-stonecat.ts.net:7981`/`:7982`, on `bow`, managed
-by a separate repo (`materia`, a GitOps Podman orchestration project —
-see `specs/plans/issue-28-bst-cache-krytis.md` and
-`specs/plans/issue-28-krytis-handoff.md` there for the full server-side
-design, deployment, and handoff). **The auth model changed** during that
+instance instead — `bst-cache.werewolf-stonecat.ts.net:7981`/`:7982`, on `bow`.
+Since 2026-12-19 its config lives in `kitten-lily/home-network` (private),
+`cluster/workloads/buildbarn/`. Before that it was in `materia`, whose
+`specs/plans/issue-28-bst-cache-krytis.md` and
+`specs/plans/issue-28-krytis-handoff.md` still hold the original server-side
+design and handoff. "The materia side" below means that original deployment. **The auth model changed** during that
 deployment — not a preference, a hard constraint discovered live:
 
 ### HS256 (mTLS's originally-planned JWT successor) doesn't work — Buildbarn requires an asymmetric algorithm
@@ -2096,20 +2111,20 @@ included here because a connection failure investigated from krytis's
 side (`UNAUTHENTICATED`, `PERMISSION_DENIED`) could plausibly be
 misdiagnosed as a krytis-side problem without this context.
 
-### bow's CAS size and layout live in materia, and its index can outlive its data
+### bow's CAS size and layout live in home-network, and its index can outlive its data
 
-**materia's config is the source of truth for bow:** `kitten-lily/materia`
-`components/buildbarn/config/storage.jsonnet` and `bb-storage.container.gotmpl`.
+**home-network's config is the source of truth for bow** (since 2026-12-19):
+`cluster/workloads/buildbarn/config/storage.jsonnet`. materia's copy is the old host's.
 krytis's `quadlet/buildbarn/` is the local dev/test instance, and its sizes say
 nothing about bow. #1094's first draft read the dev file and called bow's CAS 64 GiB;
 it was 150 GiB.
 
-Since materia#137 the CAS **blocks file** is 600 GiB on bow's root SATA SSD, in
-Buildbarn's recommended 8 old / 24 current / 3 new / 3 spare blocks (~15.8 GiB each,
-which is also the largest blob it can hold). The key-location map (1600 MiB) and the
-persistent state stay on bow's NVMe data volume.
+As of 2026-12-23 the CAS **blocks file** is 200 GiB, in 8 old / 16 current / 3 new /
+3 spare blocks of 6.67 GiB each, which is also the largest blob it can hold. The
+key-location map is 544 MiB. The move started with an empty cache.
 
-Before that, BUG-006 had cut the layout to 2/5/2/1 at 150 GiB. Buildbarn's
+On the old host it was 600 GiB in Buildbarn's recommended 8/24/3/3 (materia#137). Before
+that, BUG-006 had cut the layout to 2/5/2/1 at 150 GiB. Buildbarn's
 `blobstore.proto` warns that too few "old" blocks make the store FIFO instead of
 LRU-like: data is only refreshed into new blocks when it is read from an old one.
 krytis's toolchain is pushed once and never read back from bow, because cache-warm
@@ -2134,7 +2149,8 @@ everything at once. materia's plan for #137 wipes the CAS, AC, FSAC and bb-asset
 index together for that reason.
 
 **Is the key-location map big enough?** Read bb-storage's Prometheus endpoint on
-`:9981` from bow (it is not tunneled):
+`:9981` (it is not tunneled). This is the old host's command; since 2026-12-19 bb-storage
+runs in a cluster pod, so query that pod's port 9981 with the same filter:
 
 ```shell
 sudo podman run --rm --network newt-net docker.io/curlimages/curl -s http://bb-storage:9981/metrics \
@@ -2147,7 +2163,7 @@ on restart, so read them after a full cache-warm. **The metric name depends on t
 bb-storage version.** bow's pinned image exports `buildbarn_blobstore_hashing_key_location_map_*`.
 Upstream renamed it to `buildbarn_lossymap_hash_map_*` on 2026-09-29 (bb-storage
 `677f49d418`), and Buildbarn's current docs use the new name, so a grep for that finds
-nothing on bow and looks like a pass. Measured 2026-10-05 after the 916-artifact repopulate:
+nothing on bow and looks like a pass. Measured on the old host on 2026-10-05 after the 916-artifact repopulate:
 CAS `Inserted` 532,658, `TooManyAttempts` 0, all `too_many` totals 0. [INFERENCE] At
 about 60–70 bytes per record, the 1600 MiB map is about 2% full.
 
@@ -2553,9 +2569,9 @@ session (`{ fnox get BUILDBARN_PUSH_TOKEN; echo; cat probe.py; } | ssh … 'read
 BOW_TOKEN; export BOW_TOKEN; <runner checkout>/.venv/bin/python3 - <cert>'`), which keeps
 the token out of argv. Keep the blobs small (the 2026-10-09 run wrote 264 MiB per
 client). They land in bow's size-bounded CAS and can evict real artifacts
-(§ bow's CAS size and layout live in materia, and its index can outlive its data).
+(§ bow's CAS size and layout live in home-network, and its index can outlive its data).
 
-2026-10-09, single stream of 128 MiB and 4 parallel streams of 32 MiB, in Mbit/s:
+Measured on the old host on 2026-10-09, single stream of 128 MiB and 4 parallel streams of 32 MiB, in Mbit/s:
 
 | Client | Write | Read |
 |---|---|---|

@@ -507,7 +507,7 @@ a reviewable PR.
 - **A clean `FILE CORRUPTED` grep doesn't prove the btrfs fs-verity bug is absent**
   (`271902c5`, `4f2d511b`, `../dakota-iso/docs/btrfs-seed-qualification.md`). → `docs/skills/bootc-vm.md`
   § A clean `FILE CORRUPTED` grep is not a pass, and `docs/design/live-installer.md` gap 1.
-- **A disc boot can attach the hybrid ISO twice** (`dd1b2274`, Utah's
+- **A disc boot can attach the hybrid ISO twice** (not on Krytis; `dd1b2274`, Utah's
   `systemd-loop@.service.d/50-utah-live.conf`). → `docs/skills/live-iso.md` § Known limits.
 - **Promoted from #479:** tests that run the real scripts against stubs (`bc38521`,
   `32ba49d`, `786b574`). → `docs/skills/mise.md` § Testing a script by running it against

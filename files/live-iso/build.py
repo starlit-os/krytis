@@ -89,6 +89,8 @@ IMAGE_PATHS = [
     "/usr/lib/os-release",
     # Krytis (#1943): shim and MokManager, for an ISO that boots a signed live UKI.
     "/usr/lib/krytis/secure-boot",
+    # Krytis (#1947): live_hook() takes these for a start from an optical disc.
+    "/usr/bin/systemd-dissect", "/usr/lib/systemd/system/systemd-loop@.service",
 ]
 # Krytis (#1943): where a signed live UKI goes on the ISO's ESP. systemd-boot finds
 # it there by itself (a Type #2 entry); the installer deletes it from the target.
@@ -235,11 +237,15 @@ def loader_entry(name: str, version: str, bootdir: str, image_id: str, arguments
     )
 
 
-def live_hook(kernel: Path, work: Path, out: Path) -> None:
+def live_hook(kernel: Path, image: Path, work: Path, out: Path) -> None:
     """The extra initramfs that makes the live root writable: Dakota's sprout hook
     and zram with its compressor modules, from the kernel's module tree `kernel`.
-    On an optical disc the partitions appear through systemd's own
-    systemd-loop@.service, so that is all it has to do."""
+
+    On an optical disc the kernel can't read the partition table, and the
+    partitions appear through systemd's own systemd-loop@.service, which udev
+    starts. Krytis (#1947): the image's initramfs has the udev rule but not the
+    unit or its program (dracut has them only in its systemd-import module), so
+    they come along from the image root `image`."""
     hook = work / "hook"
     units = hook / "usr/lib/systemd/system"
     wants = units / "initrd-root-fs.target.wants"
@@ -254,6 +260,11 @@ def live_hook(kernel: Path, work: Path, out: Path) -> None:
             shutil.copy(module, hook / "usr/lib/dakota-live" / ("dep-" + module.name))
     for unit in sorted((TOOLS / "initrd").glob("*.service")):
         shutil.copy(unit, units)
+    # Krytis (#1947): copied without a fallback, so an image without them fails here.
+    (hook / "usr/bin").mkdir(parents=True, exist_ok=True)
+    shutil.copy(image / "usr/bin/systemd-dissect", hook / "usr/bin")
+    (hook / "usr/bin/systemd-dissect").chmod(0o755)
+    shutil.copy(image / "usr/lib/systemd/system/systemd-loop@.service", units)
     (wants / "dakota-live-sprout.service").symlink_to("../dakota-live-sprout.service")
     tool("mkcpio.py", hook, out)
 
@@ -604,7 +615,7 @@ def build(image: Path, out: Path, reference: str) -> None:
             shutil.copy(loader, esp / "EFI/BOOT" / boot_name)
         shutil.copy(vmlinuz, esp / bootdir / "vmlinuz")
         shutil.copy(initrd, esp / bootdir / "initrd")
-        live_hook(kernel, work, esp / bootdir / "live.cpio")
+        live_hook(kernel, extracted, work, esp / bootdir / "live.cpio")
         release = os_release(extracted / "usr/lib/os-release")
         (esp / "loader/entries/dakota-live.conf").write_text(loader_entry(
             release.get("NAME", "Krytis"), release.get("VERSION_ID", "0"), bootdir, image_id,
@@ -626,7 +637,7 @@ def build(image: Path, out: Path, reference: str) -> None:
         "[Partition]\n"
         "Type=esp\n"
         "# Also the volume name MokManager shows when enrolling the key from disk.\n"
-        "Label=DAKOTA\n"
+        "Label=KRYTIS\n"
         "Format=vfat\n"
         f"CopyFiles={esp}:/\n"
         f"SizeMinBytes={esp_mb}M\n"

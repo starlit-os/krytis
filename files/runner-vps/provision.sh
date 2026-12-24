@@ -30,7 +30,7 @@ apt-get update -qq
 #     live/src/build-iso.sh to assemble the FAT ESP image without a loop
 #     mount (unprivileged-container-friendly).
 #   - rclone: uploaded the sealed ISO to Cloudflare R2 (#867) until #2168
-#     moved that upload to build-iso.yml's hosted publish-r2 job, which pins
+#     moved that upload to a hosted publish-r2 job, which pins
 #     its own rclone in mise.toml. No workflow on this box needs it now; it
 #     stays only until the next re-provision drops it.
 #     Unpinned, but not floorless, unlike the rest of this list: the
@@ -58,6 +58,9 @@ apt-get update -qq
 # images once `verify-composefs-digest` checks the digest directly — the
 # version-pinning premise issue #794 cites (#524) was itself reverted by
 # #527. Whatever Debian trixie's apt carries is fine.
+# skopeo: build-live-iso.yml copies the published image with it, checking the
+# signature against the repo's policy (mise/tasks/build-live-iso). Trixie's
+# 1.18.0 handles that policy.
 # procps: `vmstat`, which bench-cold-build.yml samples CPU steal, iowait and
 # swap with. Debian marks it `important`, not `required`, so a minimal cloud
 # image need not carry it.
@@ -79,6 +82,7 @@ apt-get install -y -qq --no-install-recommends \
     mtools \
     dosfstools \
     rclone \
+    skopeo \
     procps
 
 # Swap: Contabo's Debian image (the box until #1145) shipped none at all, which
