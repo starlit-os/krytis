@@ -3736,6 +3736,11 @@ builds a wheel without build isolation and installs it under `%{install-root}`.
   misses the GI typelib it does need (`gi.require_version("Gdk", "3.0")` →
   `gnome-build-meta.bst:sdk/gtk+-3.bst`). Grep for top-level `import`s and
   `require_version`, then follow the modules your consumer imports.
+- **`pkg_resources` is gone since setuptools 82.** The SDK's setuptools is 83, so a
+  `setup.py` that still imports it fails at build time. Patch it to `importlib.metadata` (or
+  `packaging`), and check whether the project's newer releases already did. Compare parsed
+  versions, not strings: zirconium-hawaii's python-xlib patch (`316723c9`) asserts
+  `setuptools_version >= '30.3.0'` on two strings, and `'100.0'` sorts below that.
 - **A C extension needs no extra build deps for Linux UAPI headers.** python-evdev's
   `setup.py` generates `ecodes.c` from `/usr/include/linux/input*.h`. Those come from
   `bootstrap/linux-headers.bst`, which `bootstrap/glibc.bst` carries as a runtime dep, so
