@@ -169073,7 +169073,6 @@
 /./usr/libexec/ssh-sk-helper	core/openssh.bst	monthly
 /./usr/libexec/sshd-auth	core/openssh.bst	monthly
 /./usr/libexec/sshd-session	core/openssh.bst	monthly
-/./usr/libexec/starlit-update/bootc-upgrade.sh	config/starlit-update.bst	monthly
 /./usr/libexec/starlit-update/check-conditions.sh	config/starlit-update.bst	monthly
 /./usr/libexec/tinysparql-sql	sdk/tinysparql.bst	monthly
 /./usr/libexec/tinysparql-xdg-portal-3	sdk/tinysparql.bst	monthly

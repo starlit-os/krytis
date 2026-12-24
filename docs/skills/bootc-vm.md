@@ -1318,9 +1318,8 @@ claim that an arbitrary old tag matches the current input; the operator owns tha
 
 **Hit on real hardware, 2026-10-13, bootc 1.17.1, composefs backend, sealed UKI.**
 Upstream bug [bootc-dev/bootc#2422](https://github.com/bootc-dev/bootc/issues/2422),
-open as of 2026-10-14. A comment there from 2026-10-09 reports the same trigger on
-bootc 1.17.1. Tracked in #1232 (sub-issue of #483), which holds the removal condition
-for krytis's workaround and the upstream issues to watch.
+fixed for this trigger in v1.17.5 (see the end of this section). A comment there from
+2026-10-09 reports the same trigger on bootc 1.17.1. krytis tracked it in #1232.
 
 **Trigger:** staging an update while another one is still staged (not yet rebooted
 into). On 2026-10-13, `starlit-update.service` staged `5d1be652…` at 08:40, and a
@@ -1365,16 +1364,21 @@ marker lives in `/run/composefs/staged-deployment` (tmpfs), so a deployment that
 failed to finalize is no longer "staged" after the reboot. Re-run `bootc upgrade` to
 stage it again.
 
-**Prevention in krytis:** `files/starlit-update/bootc-upgrade.sh`, the `ExecStart=`
-of `starlit-update.service`, exits without upgrading when `bootc status --format=json`
-reports a non-null `.status.staged`, so the daily timer stages at most one update per
-reboot. Without it, any machine left up through two image publishes hit the trigger by
-itself. A manual `bootc upgrade` on top of a timer-staged update is still unguarded:
-before running one, check `bootc status` for a staged entry, and reboot first if there
-is one. The #2422 reporter's alternative, `bootc delete-deployment <staged-verity>`
-before re-staging, was rejected for the timer. It removes the pending update before
-pulling, so a failed pull leaves nothing staged, and it runs more code from the same
-buggy release.
+**Fixed in bootc v1.17.5** by [bootc-dev/bootc#2630](https://github.com/bootc-dev/bootc/pull/2630),
+which clears the staged boot entries before writing new ones. It doesn't mention #2422,
+which is still open as of 2026-12-23. Checked on 2026-12-23 in two Secure Boot VMs made from
+the same sealed install, each staging two different versions with `bootc switch` and no
+reboot in between:
+
+| Running bootc | Reboot after the second staging | `bootc status` afterwards | First staged deployment |
+|---|---|---|---|
+| 1.17.7 | into the second image, `running`, no failed units | works | gone from `/sysroot/state/deploy` |
+| 1.17.4 | back into the old image, `bootc-finalize-staged` failed | fails with the error above | still there |
+
+So `starlit-update.service` runs `bootc upgrade` directly again. From #1230 to #1232 a
+wrapper skipped the upgrade while an update was staged. A machine still *running* v1.17.4 or
+older has the bug until it reboots into a newer image, and one that already broke needs the
+recovery above.
 
 ## dracut files belong in the bootc element, not initramfs element
 
