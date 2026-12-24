@@ -76,6 +76,12 @@ sources:
 # docs/design/carried-patches.md.
 - kind: patch
   path: patches/noctalia/ignore-wake-click-on-session-buttons.patch
+# Register the Bluetooth pairing agent once BlueZ is on the bus. Upstream calls
+# BlueZ synchronously while it starts. On a machine without a Bluetooth adapter
+# nothing answers, so the bar appeared 25 s after login (#2231). Carried from
+# noctalia-dev/noctalia#5685: docs/design/carried-patches.md.
+- kind: patch
+  path: patches/noctalia/register-bluez-agent-when-bluez-appears.patch
 
 variables:
   # tests=disabled: noctalia's meson.build enables `tests: auto` unit test

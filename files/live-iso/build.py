@@ -599,7 +599,10 @@ def build(image: Path, out: Path, reference: str) -> None:
         shutil.copy(secure_boot / "krytis-db.cer", esp / ENROLL_CERT_NAME)
         (esp / "loader").mkdir(parents=True, exist_ok=True)
     else:
-        bootdir = f"EFI/Linux/bootc_composefs-{image_id}"
+        # Krytis (#2253): named by the kernel and initrd, as bootc does since
+        # 1.17.7. HP G10 firmware hangs on the 163-character kernel path that the
+        # image id gave (bootc-dev/bootc#2585). The installed system keeps the name.
+        bootdir = f"EFI/Linux/bootc_composefs-{sha256_of(vmlinuz, initrd)}"
         for directory in (esp / "EFI/BOOT", esp / bootdir, esp / "loader/entries"):
             directory.mkdir(parents=True, exist_ok=True)
         signed_loader = loader.with_name(loader.name + ".signed")
