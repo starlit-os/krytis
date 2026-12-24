@@ -55,16 +55,13 @@ docs/user/layout.md                       # noctalia-dev/umbriel's own docs; cit
 docs/user/animation.md                    # noctalia-dev/umbriel's own docs; cited by desktop.md for spring-curve animation defaults
 patches/freedesktop-sdk/0003-openssh-Use-etc-ssh-as-sysconfdir.patch  # gnome-build-meta's patch set; cited by bst.md
 scripts/Makefile.in                       # xdg-utils' own source tree; cited by desktop.md
-scripts/build-live-squashfs.sh            # dakota-iso's; cited by dakota-iso.md, secure-boot.md
 scripts/uki.sh                            # travier/fedora-atomic-desktops-sealed's; cited by docs/design/secure-boot-uki.md
-live/src/configure-live.sh                # dakota-iso's, the original of live/src/configure-live-krytis.sh; cited by dakota-iso.md, krytis-live-config.md
-live/src/show-screenshot.sh               # dakota-iso's (krytis's own copy is scripts/show-screenshot.sh); cited by dakota-iso.md
-live/src/dracut/95dakota-isofile/         # dakota-iso's; cited by dakota-iso.md
 elements/gaming/                          # dakota's; docs/design/gaming-variant.md cites it as the tree krytis deliberately did not build
 files/live-iso/                           # projectbluefin/dakota's live ISO build (dakota#1934); cited by docs/design/live-installer.md
 elements/iso/                             # projectbluefin/dakota's ISO elements (dakota#1934); cited by docs/design/live-installer.md
 patches/btrfs-progs/0001-mkfs-remove-empty-block-groups-before-shrinking.patch  # projectbluefin/dakota's; carried as remove-empty-block-groups-before-shrink.patch (#1944)
 docs/build.md                             # dakota-iso's; cited by dakota-iso.md as the prose that failed to keep dakota/src/ in sync
+scripts/build-live-squashfs.sh             # dakota-iso's; cited by the skill-rot-audit skill
 scripts/build-offline-store.sh            # dakota-iso's, deleted upstream in 7c9d6c6f; cited by dakota-iso.md for the overlay-vs-VFS reason it died
 patches/freedesktop-sdk/                  # gnome-build-meta's patch set; cited by dakota.md § nested-junction ref-consistency
 elements/gamerslop/linux-ogc.bst          # zirconium-hawaii's gaming-tree kernel, gone upstream by 2026-10-14; cited by zirconium-hawaii.md as the provenance of the /sys/fs/selinux lesson
@@ -79,7 +76,6 @@ files/systemd-networkd/                   # freedesktop-sdk's; cited by bst.md �
 files/systemd-resolved/                   # freedesktop-sdk's; cited by bst.md § resolv.conf and /etc/hosts Are Already Covered
 
 # Deliberately cited as absent — deleted on purpose, or proposed and never built
-scripts/fisherman-install.sh              # deleted in 0d0aa53 once tuna-os/fisherman#219 landed; krytis-live-config.md cites it as the record
 patches/oo7/prompter-detect-session-type.patch  # deleted in #647 (d58aeb6) when oo7 fixed it upstream; pam.md and secrets-service.md cite the fired revisit-trigger
 files/noctalia-greeter/0001-show-pam-info-cue.patch  # deleted in #254 (9b0cb02) after upstream merged 26865dae; pam.md cites the history
 files/bootc-config/40-no-firstboot.toml   # deleted by #487; docs/design/first-boot-setup.md cites it as the record of why
@@ -87,7 +83,6 @@ files/sysext/make-layer.py                # exists only in PR #522's head commit
 mise/tasks/build-sysext-gaming            # same commit, same line; docs/design/gaming-variant.md
 elements/core/container-sigpolicy.bst     # unimplemented proposal tracked in #418; docs/design/cosign-keyless-signing.md
 elements/overrides/systemd-base.bst       # deleted in e629ce7 for gnome-build-meta's core-deps/systemd-base.bst; secure-boot.md cites it as the record of the EFI_DEBUG banner disappearing
-live/src/krytis/composefs                 # deleted in #1247 with the knob it set; dakota-iso.md and krytis-live-config.md cite it as the record
 task:cosign-sign                          # never built; superseded by mise/tasks/sign; docs/design/cosign-keyless-signing.md
 task:cosign-verify                        # never built; verification is inline in publish.yml; docs/design/cosign-keyless-signing.md
 task:cosign-generate-keys                 # never built; unnecessary without a static key; docs/design/cosign-keyless-signing.md

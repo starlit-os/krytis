@@ -557,11 +557,11 @@ a pulled `ghcr.io/starlit-os/krytis:sealed`).
 
 A sealed/UKI image is installed differently from an unsigned one, but **not** via a flag the installer has to know about: bootc **auto-detects** the UKI in the image and switches to the composefs backend itself — *"Whenever the container image has a UKI, bootc automatically selects the composefs backend during installation"* — so the installer only ever supplies `--composefs-backend` and `--bootloader systemd`. There is **no `--boot=uki` flag**; earlier revisions of this section claimed one, copied from a Fedora doc reference that has since been debunked. Verified against the authoritative `bootc install to-filesystem` man page, whose complete flag set is `--source-imgref`, `--target-imgref`, `--bootloader {grub,grub-cc,systemd,none}`, `--composefs-backend`, `--allow-missing-verity`, `--uki-addon`, plus the disk/selinux/karg flags.
 
-The consequence for tagging is unchanged, and it is the point of this section: silently reusing `:latest` for the sealed variant would hand anyone pulling `:latest` an image whose boot chain only verifies against enrolled keys, when they expected the ordinary one. Keep the tag suffix whenever adding new push variants — and note the same discipline now extends to the ISO (`mise run build-iso --sealed` embeds `…/krytis:sealed` and writes `krytis-live-sealed.iso`, never overwriting the unsigned artifact's name).
+The consequence for tagging is unchanged, and it is the point of this section: silently reusing `:latest` for the sealed variant would hand anyone pulling `:latest` an image whose boot chain only verifies against enrolled keys, when they expected the ordinary one. Keep the tag suffix whenever adding new push variants — and note the same discipline now extends to the ISO, which installs `…/krytis:sealed`.
 
 ## Sealed-image freshness is a label, not `Created`
 
-`mise run push --sealed` (which refuses unless it runs in `publish.yml`, #1582; see § Microsoft's dbx has to be re-signed with our KEK, the `EFI_TIME` ordering bullet) and `mise run build-iso --sealed` call `scripts/ensure-sealed-image.sh`, which re-runs `seal-uki` unless `localhost/krytis:sealed` was sealed from the current inputs. Since #1582 it decides that with the `org.starlit-os.krytis.seal-inputs` label. `seal-uki` puts that label on `:sealed-base` and `:sealed`: the sha256 of a canonical list of everything that changes the seal's output, computed by `seal_inputs` in `mise/lib/seal-inputs.sh`:
+`mise run push --sealed` (which refuses unless it runs in `publish.yml`, #1582; see § Microsoft's dbx has to be re-signed with our KEK, the `EFI_TIME` ordering bullet) calls `scripts/ensure-sealed-image.sh`, which re-runs `seal-uki` unless `localhost/krytis:sealed` was sealed from the current inputs. Since #1582 it decides that with the `org.starlit-os.krytis.seal-inputs` label. `seal-uki` puts that label on `:sealed-base` and `:sealed`: the sha256 of a canonical list of everything that changes the seal's output, computed by `seal_inputs` in `mise/lib/seal-inputs.sh`:
 
 - the image ID of `localhost/krytis-input:latest` (what phase 1 builds `FROM`; `load-image` tags it)
 - the resolved `SEAL_EPOCH` and the `--timestamp` value
@@ -736,106 +736,25 @@ does:
 objcopy -O binary --only-section=.initrd "$UKI" /var/tmp/initrd.img   # $UKI untouched
 ```
 
-## A sealed ISO payload must be embedded byte-identically, and its ref must move too
+## An ISO must embed the sealed image unchanged, and its ref must move too
 
-`mise run build-iso --sealed` embeds `localhost/krytis:sealed` as the live ISO's
-offline install payload. Two non-obvious requirements, both of which otherwise
-produce late, confusing failures:
+Two requirements that otherwise fail late and confusingly. Both were learned on fisherman's
+ISO (#371, deleted in #1947) and hold for any ISO build:
 
-**1. Byte identity (of the content).** The payload injector — `live/iso-tools/payload-prep.sh`, in this
-repo — writes `/usr/lib/bootc/install/00-defaults.toml` (a `root-mount-spec`) into every
-payload, adds a vfs `/etc/containers/storage.conf` (left over from the pre-#1479 VFS embed), and
-re-commits the result twice with `buildah commit --squash` (the second pass only to
-relabel `ostree.final-diffid` on the squashed layer). The krytis *image* ships neither
-file — the live environment's own `00-defaults.toml` comes from `live/src/configure-live-krytis.sh`
-and is a separate thing — and each `buildah run`/`commit` round trip can bump `/tmp` and
-`/var/tmp` mtimes, the same, and only, discrepancy that broke the UKI digest before
-(§ `bootc container ukify` must run in a throwaway stage). Any of the three invalidates
-the `composefs=` digest baked into the UKI's frozen cmdline, and `bootc install` then
-aborts with `The UKI has the wrong composefs= parameter (is 'sha512:X', should be
-sha512:Y')`. `PAYLOAD_SEALED=1` makes the pipeline pass the payload through untouched.
-"Untouched" means the config and the uncompressed layers (diff_ids): since #1479 the
-oci-archive → OCI layout step gzips the layers, which changes the layer *blob* digests
-but not the config digest (the image ID) or the rootfs the composefs digest is computed
-over. Skipping only the `00-defaults.toml` injection — which is what issue #371 originally
-scoped — is **not** enough.
+1. **The content stays byte-identical.** The UKI's frozen command line carries the composefs
+   digest of the image's rootfs. Adding one config file, or a `buildah commit` round trip that
+   only bumps `/tmp`'s mtime, changes it, and the install aborts with `The UKI has the wrong
+   composefs= parameter (is 'sha512:X', should be sha512:Y')`. Recompressing layers is safe:
+   it changes the layer blob digests, not the config digest or the diff_ids the composefs
+   digest is computed over. `build-live-iso` copies with `skopeo --preserve-digests`, and
+   `build.py` checks the UKI's signed digest against the seed.
+2. **The recorded ref is the sealed one.** An installed system that records
+   `…/krytis:latest` pulls the **unsigned** image on its first `bootc upgrade`, and the
+   firmware refuses to boot it. Check with `bootc status --json | jq '.spec.image.image'`;
+   `live-iso-install-test` does.
 
-`PAYLOAD_SEALED=1` is honoured twice over, because both halves of the pipeline live here:
-`scripts/iso-sd-boot.sh` skips the prep step entirely, and `payload-prep.sh` — which
-`iso-sd-boot.sh` otherwise runs on the host, or inside the `ISO_TOOLS_IMAGE` container on
-a krytis host with no buildah — still passes the archive through untouched if it is
-invoked directly. Squashfs assembly is `iso-sd-boot.sh`'s own inline
-`_ns_build_squashfs`; there is exactly one copy of the injection in this repo. (Upstream
-dakota-iso carried a duplicate in a second entry point, `scripts/build-live-squashfs.sh`,
-that krytis never reached and deliberately did not port — do not go looking for it here.)
-
-**2. `targetImgref`, not just the embedded content.** `live/src/configure-live-krytis.sh` bakes
-one ref into three `recipe.json` fields: `imgref`, `targetImgref`, `image`, and
-`scripts/iso-sd-boot.sh` writes the same ref as `image` and `targetImgref` of
-`/etc/bootc-installer/media-input.json`. Change only the embedded *content* and the install succeeds while
-`targetImgref` still points at `…/krytis:latest`. The first `bootc upgrade` on the
-freshly sealed system then pulls the **unsigned** image and installs its unsigned UKI,
-and the enrolled firmware refuses to boot it. (bootc writes only the UKI. The loader on
-the ESP is a separate story, see § The ESP's systemd-boot is updated by systemd, not
-bootc.) Change only
-`payload_ref` and the recipe's `image` no longer equals the receipt's, so fisherman
-refuses the install immediately (#1479). `PAYLOAD_REF` moves both together; `build-iso --sealed`
-sets it to `ghcr.io/starlit-os/krytis:sealed`. Verify on an installed system with
-`bootc status --json | jq '.spec.image.image'`.
-
-`iso-sd-boot.sh` ignores env vars it does not know, so an engine that had drifted from its
-caller would silently produce a *broken* sealed ISO instead of failing. That is now
-structural rather than policed: caller (`mise/tasks/build-iso`) and engine
-(`scripts/iso-sd-boot.sh`, `live/iso-tools/payload-prep.sh`) are versioned together in one
-repo. `build-iso` still refuses up front, before the expensive build, when the image it is
-asked to embed does not exist locally — the same "fail before the expensive step, not
-during it" discipline as `boot-test`'s UKI presence check.
-
-### Assert the embed on the finished ISO, not inside the pipeline
-
-Once the sealed path is a pass-through, content identity is true *by construction*, so
-asserting it inside `scripts/iso-sd-boot.sh` would be tautological.
-`mise run verify-iso-payload` reads the **finished ISO** instead, which is the only
-place that proves the whole chain (`podman save` → oci-archive → `skopeo copy` → gzip OCI
-layout → ISO `/OCI`) preserved the image. It also catches the "wrong tag embedded"
-class of bug that already bit once (#417/#425). `build-iso --sealed` runs it
-automatically.
-
-The invariant is image-ID equality:
-
-- the layout's manifest names a config blob whose digest is exactly
-  `podman inspect <tag> --format '{{.Id}}'` (with a `sha256:` prefix);
-  `scripts/iso-oci-layout.py` reads it from the ISO and hashes every blob against its
-  descriptor on the way. Before #1479 the same ID was read from a VFS store's
-  `vfs-images/images.json`;
-- `skopeo copy --dest-compress-format gzip` into the layout rewrites layer blobs but
-  carries the config over unchanged, so the config digest survives it. Measured
-  2026-11-02: the layout built from `ghcr.io/starlit-os/krytis:26.08.202611011748-sealed`
-  has config `sha256:e5a813e4211b…`, the image's `podman inspect .Id`. The install from
-  it passed `iso-install-test --secure`, so bootc's own digest check agreed;
-- `podman save --format oci-archive` round-trips both the config digest and the
-  layer diff_id unchanged for krytis's images (they are already OCI-format, so no
-  manifest conversion happens). Checked against `:sealed`: ID `0b00a10aad1a…`,
-  diff_id `e2ae30e0f0ac…`, identical before and after the archive round trip.
-
-Config-digest equality covers the diff_ids, so it pins the uncompressed rootfs the
-composefs digest is computed over — and it needs no privileged mount and no composefs
-digest recomputation.
-The authoritative digest check is `bootc install` itself, which recomputes and
-names both digests in its error; the QEMU install test is therefore the end-to-end
-digest proof, and this gate is the cheap regression net in front of it.
-
-Reading the receipt and recipe out of the ISO needs neither root nor a 5GB extract: walk the
-ISO 9660 directory records to find `LiveOS/squashfs.img`'s extent, then
-`unsquashfs -offset <lba*2048> -cat <iso> <path>`. The `/OCI` layout sits on the ISO
-tree itself, so `scripts/iso-oci-layout.py` reads it from the Joliet directory records
-the same way. File data in an ISO is
-contiguous — including across the multi-extent records `-iso-level 3` uses for
-files over 4GB — so the first record's extent is the start of the squashfs. Assert
-the `hsqs` magic at the computed offset so a layout change fails loudly instead of
-as a confusing unsquashfs error. `xorriso` is not on the krytis host at all — `build-iso`
-routes it and `implantisomd5` through this repo's own `live/iso-tools/` container via
-`ISO_TOOLS_IMAGE` — so an `-osirrox` extract would be both slower and less portable here.
+**Assert it on the finished artifact, not inside the pipeline**, where it is true by
+construction. The authoritative check is the install itself.
 
 ## A sealed system's boot cannot be judged from the serial console
 
@@ -843,13 +762,8 @@ routes it and `implantisomd5` through this repo's own `live/iso-tools/` containe
 inside the signed PE — injecting one is exactly what sealing prevents. So every
 harness that decides "did it boot?" by grepping the guest's serial log for
 `Reached target Graphical Interface` is structurally unable to pass a sealed
-system. Krytis's own phase-4 verdict does precisely that: `mise/tasks/iso-verify-boot`
-polls the installed guest's serial log for `Reached target …Graphical` / `Multi-User` /
-`login:` (with `--expect-fail` inverting it into a grep for the firmware's rejection
-line), and `scripts/iso-install-fisherman.sh` patches `console=tty0 console=ttyS0` into
-the BLS type-1 entries to make that output exist at all — a path a sealed system does not
-boot through. Pointed at a sealed install it reported a five-minute timeout for a system
-that was in fact completely healthy.
+system. Krytis's first ISO test did precisely that, and reported a five-minute timeout for a
+sealed system that was in fact completely healthy.
 
 What a *successful* enforced sealed boot looks like on serial — all of it:
 
@@ -872,9 +786,7 @@ tty0. **"Nothing after `BdsDxe: starting`" means "we cannot see the boot", never
 "the boot failed."**
 
 The verdict has to come from a channel that needs no kernel argument.
-`mise run boot-test --reuse-disk <disk> --secure` is that channel and is why
-`mise run iso-install-test` stops `iso-e2e-test` at `--install-only` and takes the
-verdict itself instead of using phase 4: boot-test provisions sshd, an authorized
+`mise run boot-test --reuse-disk <disk> --secure` is that channel: boot-test provisions sshd, an authorized
 key and a diagnostics probe as **SMBIOS type-11 systemd credentials**, which
 systemd consumes with no cmdline involvement, then asserts health over SSH. The
 same mechanism is what makes the negative test honest — the firmware's own
@@ -1179,10 +1091,8 @@ an "Enroll Secure Boot keys: auto" entry, and neither enrols until someone picks
 oneshot stays for machines installed before the change, since bootc writes loader.conf only
 at install time. The #444 decision above describes installs from before this change.
 
-- **It reaches the ISO path too.** For composefs installs fisherman runs
-  `podman run --privileged <payload> bootc install to-filesystem`
-  (tuna-os/fisherman `fisherman/internal/install/bootc.go`), so it's the payload image's own
-  bootc that copies the file.
+- **It reached fisherman's ISO too** (until #1947), because fisherman ran the payload image's
+  own `bootc install`.
 - **The file replaces bootctl's template wholesale,** so it carries the template's two
   commented lines (`#timeout 3`, `#console-mode keep`). It sets **no `timeout`**, which keeps
   the hidden menu every install has had. bootc ≤ 1.17.3's fallback `timeout 5` in
@@ -1470,8 +1380,8 @@ result is from the #535 ThinkPad (`21HES06C1G`, UEFI N3QET52W 1.52) on 2026-10-1
     re-checked before each push) could not close one race: a CI run passes its gate at
     commit A and is still building when a local push publishes the newer commit B, and the
     CI run then promotes A, moving `:sealed` and its `EFI_TIME` backwards. So the local path
-    is disabled instead of narrowed. Seal locally with `mise run seal-uki` for tests and
-    `build-iso --sealed`, which push nothing. The `repro_test` dispatch uses its own
+    is disabled instead of narrowed. Seal locally with `mise run seal-uki` for tests,
+    which push nothing. The `repro_test` dispatch uses its own
     concurrency group (`krytis-publish-repro`) because it publishes nothing.
   - `efi-time-floor` covers the transition. Images published before #1582 were signed
     with the wall clock of the seal, which is later than their commit time. The floor
@@ -1607,7 +1517,7 @@ tools then behave is expected but not measured.
 
 Measured 2026-11-02 with **`mise run esp-update-test`**, the regression gate:
 - A sealed image carrying the generator, installed through the ISO to an encrypted root
-  (`mise run luks-install-test --keep`), booted with `Set up automount boot.automount`
+  (fisherman's, then), booted with `Set up automount boot.automount`
   and `Mounted boot.mount - EFI System Partition Automount` in its boot log.
 - With systemd-boot 261.3 planted on both loader paths of a copy of that disk, one boot
   brought both back to the image's 262.1, byte-identical to the image's binary.
@@ -1741,8 +1651,7 @@ the first `sbverify` passed, the second failed the build).
   has a "%s is empty" string, but with no `MokNew` variable at all it printed an empty
   line (2026-12-04, an unsealed install in the live VM). Grepping for "MokNew is empty"
   therefore fails on exactly the case it means to pass. Use `krytis-secure-boot status`'s
-  `mok_pending` for "nothing queued", as `scripts/iso-assert-secure-boot-install.sh`
-  does.
+  `mok_pending` for "nothing queued".
 - **`esp-update-test --old-image` must be a signed tag.** The host's `policy.json` requires
   a signature for `ghcr.io/starlit-os/krytis`, and tags from before image signing
   (`26.08.202610111750-sealed`, `26.08.202611011748-sealed`) fail `podman pull` with "A
@@ -1751,75 +1660,42 @@ the first `sbverify` passed, the second failed the build).
   older than 262.2. When the image's systemd-boot moves past it, pick a newer signed tag
   whose `#### LoaderInfo` is still older than the image's.
 
-## The sealed ISO's live UKI and what it must match (#1822)
+## Signing a live UKI (#1822, #1943)
 
-*Found implementing #1822 part 4, 2026-12-04.*
+*Found implementing #1822 part 4, 2026-12-04, for fisherman's ISO. The rules hold for
+`seal-seed-live-uki`, which signs the one the ISO boots now ([`live-iso.md`](live-iso.md)
+§ The signed live UKI).*
 
-- **The live UKI is signed at publish, not at ISO assembly.** `mise run seal-live-uki
-  --attach` (publish.yml, after cosign signs the sealed digest, before `:sealed` moves)
-  attaches `krytis-live.efi` as an OCI referrer of type
-  `application/vnd.starlit.krytis.live-uki.v1`, so `build-iso` never needs the db key.
-- **The db key never goes into the payload image's container (#1998).** Until #1998,
-  `seal-live-uki` ran `ukify --secureboot-private-key` inside the image it was signing
-  for, with the boot-keys directory mounted, so a compromised build input could read the
-  production key at publish. Now the image only hands over files (`podman cp` of the
-  sealed UKI, `vmlinuz`, `os-release`; the kernel version is the sealed UKI's `.uname`)
-  and runs two keyless steps: `live/Containerfile`'s dracut stage and
-  `live-uki-id.py compute`/`check` over its module tree. `ukify`, the EFI stub,
-  `systemd-sbsign`, `sbverify` and `sbat-check.py` run in `bst shell iso/tools.bst`,
-  the same split as `seal-seed-live-uki` (#1997). The key copy lives in a 0700
-  `mktemp` under the checkout's `output/` (container-mode `bst shell` only mounts the
-  checkout) and is deleted right after signing. Any new task that signs with the db
-  key follows this pattern: never `podman run <image-being-signed>` with a key mounted.
+- **The live UKI is signed at publish, not at ISO assembly,** and attached to the sealed
+  digest as an OCI referrer, so the ISO build never needs the db key.
+- **The db key never goes into the payload image's container (#1998).** The old task once ran
+  `ukify --secureboot-private-key` inside the image it was signing for, with the boot-keys
+  directory mounted, so a compromised build input could read the production key at publish.
+  The image only hands over files (`podman cp`). `ukify`, the EFI stub, `systemd-sbsign`,
+  `sbverify` and `sbat-check.py` run in `bst shell iso/tools.bst` (#1997). The key copy lives
+  in a 0700 `mktemp` under the checkout's `output/` (container-mode `bst shell` only mounts
+  the checkout) and is deleted right after signing. Any new task that signs with the db key
+  follows this pattern: never `podman run <image-being-signed>` with a key mounted.
 - **Files from the image are data, but a symlink is a pointer.** `podman cp` copies a
   symlink as a symlink. One named `vmlinuz` or `initramfs.img` pointing at
   `keys/db.key` resolves inside the `bst shell` mount, and `ukify` would embed the
-  private key in the published UKI (Codacy on #2007). Both live UKI tasks therefore call
+  private key in the published UKI (Codacy on #2007). The task therefore calls
   `require_plain_files` (`mise/lib/boot-keys.sh`) on the sealed UKI before the host
-  parses its `.uname`, and on all of `${WORK}` after the last copy out of
-  the image, including the dracut stage's output, and before the key copy exists. A new
-  signing task that copies image files next to a key does the same.
-- **Resolve the payload to its image ID once, and give every tag a per-run name.**
-  `seal-live-uki` used to `podman create`, `podman tag` and `inspect` the `--image`
-  name separately and tag it as a fixed `localhost/krytis:live-uki-source`, so a tag
-  moved mid-run (or a second run) could pair one image's kernel with another's
-  identity (Codacy on #2007). Both tasks now keep `IMAGE_REF` for messages and use the
-  ID everywhere else; `seal-live-uki`'s source tag, initramfs image and container carry
-  the work directory's random suffix and are removed on exit.
+  parses its `.uname`, and on all of `${WORK}` after the last copy out of the image and
+  before the key copy exists. A new signing task that copies image files next to a key does
+  the same.
+- **Resolve the payload to its image ID once.** With a tag, a move mid-run (or a second run)
+  could pair one image's kernel with another's identity (Codacy on #2007). The task keeps
+  `IMAGE_REF` for messages and uses the ID everywhere else.
 - **A PE section name is at most 8 bytes.** `.krytisid` (9) can't exist; the identity
   section is `.krytis`. Check any new `ukify --section` name's length.
 - **Identify the payload by its config digest, not its manifest digest.** The image ID
   (`podman image inspect --format '{{.Id}}'`, = the manifest's `config.digest`) survives
-  `push` and `build-iso`'s gzip re-layout; the manifest digest changes with compression.
-- **Leave `initramfs.img` out of the module-tree digest.** The live container overwrites
-  `/usr/lib/modules/<uname>/initramfs.img` with its Debian dracut one, so it never
-  matches the payload's. Everything else under the module tree hashes the same in
-  `:latest`, `:sealed` and the live container (checked 2026-12-04, 6610 files), which is
-  what lets an ISO whose live root comes from unsigned `:latest` boot a UKI built from
-  `:sealed`. `scripts/live-uki-id.py` computes and checks it.
-- **`ukify --sign-kernel` embeds a signed copy of the kernel,** so `.linux` never equals
-  the squashfs's `vmlinuz`; the section records the unsigned original's SHA-256.
-- **The live cmdline lives in `live/src/live-cmdline.sh`** and is shared by the unsealed
-  BLS entry, Ventoy's `loopback.cfg` and the signed UKI's frozen `.cmdline`. Change it
-  there, and a sealed ISO only picks it up from the next publish.
-- **The ISO's `grubx64.efi` must come from the payload, not the live root.** The live
-  container's `systemd-bootx64.efi` is Debian's, unsigned; only the sealed image's copy
-  is Krytis-signed (`sbverify` on `:latest`, `:sealed` and `krytis-installer`,
-  2026-12-04). `scripts/iso-secure-boot-files.sh` takes shim, mm, the certificate and
-  systemd-boot from the payload image and checks them there, before the ~20-minute
-  squashfs step.
-- **`build-iso --sealed` finds the live UKI through the payload's `RepoDigests`.** A
-  pulled image records the manifest digest it was pushed as, and that's where publish
-  hung the referrer (`oras discover --artifact-type
-  application/vnd.starlit.krytis.live-uki.v1`, filtered by the
-  `dev.starlit.krytis.live-uki.payload-config` annotation). A local `seal-uki` image
-  has no `RepoDigests`, so it needs `--seal-live-uki`. A `:sealed` published before
-  this shipped has no referrer either: `build-iso.yml`'s sealed run fails until the
-  next publish attaches one.
+  `push`; the manifest digest changes with compression.
+- **`ukify --sign-kernel` embeds a signed copy of the kernel,** so `.linux` never equals the
+  image's `vmlinuz`. Record the unsigned original's SHA-256 if you need to compare.
 - **The host needs no `objcopy` to read a UKI.** `scripts/live-uki-id.py section <uki>
-  <name>` reads a PE section directly; `verify-iso-payload` reads both EFI locations
-  without root through `scripts/iso-efi-layout.py` (Joliet reader + mtools), and runs
-  `sbverify` inside the payload image against the payload's own certificate.
+  <name>` reads a PE section directly.
 
 ### Booting the sealed ISO with Secure Boot on (`mise run live-shim-boot-test`)
 
@@ -1833,21 +1709,16 @@ the first `sbverify` passed, the second failed the build).
   ("Booting in N seconds") is the only text of it that reaches the serial log. If it runs
   out, MokManager continues the boot and shim refuses again, so a user who ignores it
   just gets the same screens on every boot, and nothing is enrolled.
-- **"Enroll key from disk" lists one volume, `ESP`:** the El Torito image
-  (`EFI/efi.img`, `mkfs.fat -n ESP` in `live/src/build-iso.sh`). Firmware can't read
-  ISO9660, so the certificate on the ISO root is only for tools that copy the files to
-  FAT. Enrolling it needs no password (unlike a queued `mokutil --import`).
+- **"Enroll key from disk" lists one volume,** the ISO's ESP (`KRYTIS`; `ESP` on fisherman's
+  ISO). Enrolling the certificate there needs no password (unlike a queued `mokutil --import`).
 - **MokManager's first keypress still resets an automated guest,** here SPACE in the
   countdown (part 2's quirk, § The shim chain on a real install). The enrollment is
   proven by `--leg manual-from-disk` (a person through noVNC; PASS 2026-12-05), and the
   automated legs stop at the countdown.
-- **The live session's serial marker is `login:`.** systemd prints unit names on the
-  serial console, so "Reached target Graphical Interface" never appears, and the live
-  image has no `KRYTIS_LIVE_READY` (that marker is Dakota's; `iso-boot-live` still greps
-  for it). The kernel's "Secure boot enabled" line says what it booted under.
-- **The ISO-root copy is tested as a FAT disk** holding those files, given
-  `bootindex=0` ahead of the CD; OVMF's `BdsDxe: starting …` line on serial shows
-  which device booted.
+- **The live session prints nothing on serial by itself**: the live UKI's command line is
+  frozen too. The test passes SMBIOS credentials that run `mokutil --sb-state` and print
+  `KRYTIS-LIVE-UP` on `ttyS0` once the session is up. The kernel's "Secure boot enabled" line
+  only says what it booted under.
 
 ## A sealed UKI's frozen cmdline breaks every installer that expects to inject kargs
 
@@ -1871,55 +1742,21 @@ The chain, and why each link is load-bearing:
    recognises a root partition carrying the **discoverable** GUID
    `4f68bce3-e8cd-4db1-96e7-fbcaf984b709`, not the generic `0fc63daf-…`.
 
-Historically fisherman typed the encrypted root generically and relied on injecting
-`rd.luks.name=<UUID>=root` into BLS entries, which a UKI install never receives. Its own
-retag to the discoverable GUID existed but was gated `&& !hasEncryption` — behind a LUKS
-mapping the raw partition is not what is mounted, so the post-install unmount/rewrite/
-remount could not run there at all.
+Fisherman typed the encrypted root generically and relied on injecting
+`rd.luks.name=<UUID>=root` into BLS entries, which a UKI install never receives. Fixed
+2026-09-19 in [tuna-os/fisherman#219](https://github.com/tuna-os/fisherman/pull/219) by
+writing the type when the partition table is created. The seed ISO's installer creates the
+root with `systemd-repart`, which uses the discoverable type.
 
-**Fixed upstream 2026-09-19 in [tuna-os/fisherman#219](https://github.com/tuna-os/fisherman/pull/219)**
-(merged in PR #224, released as v0.4.0): the type is written when the partition table is
-created, which covers both layouts, and it is architecture-aware — the old constant was
-x86-64 only, so an aarch64 install would have been tagged with a GUID the generator
-ignores there. krytis proposed the same partition-time approach first, as two copies of one
-branch: [tuna-os/fisherman#72](https://github.com/tuna-os/fisherman/pull/72), closed
-2026-08-06, and [projectbluefin/fisherman#19](https://github.com/projectbluefin/fisherman/pull/19),
-which stayed open until 2026-09-24 because its base repo had been archived in the meantime —
-see `docs/skills/workflow.md` § Archiving an upstream freezes its PRs. Both are superseded.
-
-### The encrypted-root GUID fix, and where it actually comes from
-
-The merge is necessary but not sufficient: krytis never builds fisherman: it gets the
-binary out of the bootc-installer flatpak (`configure-live-krytis.sh` symlinks it out of
-the app dir), and that flatpak builds fisherman from a git submodule. So the fix reaches
-krytis only when three things line up:
-
-1. fisherman `dev` carries it — merged 2026-09-19 02:38Z;
-2. `tuna-os/bootc-installer` bumps its `fisherman` submodule past that commit — the
-   release krytis installs pins `982282b` (2026-09-19 07:39Z);
-3. `live/src/install-flatpaks.sh` downloads from *that* repo.
-
-Step 3 was the real blocker. The script pointed at `projectbluefin/bootc-installer` with
-`tuna-os/tuna-installer` as fallback, and **both are archived** — development moved back
-to the tuna-os org. Their newest bundles are 2026-08-01 and 2026-05-08, so an ISO built
-the day after the upstream fix landed still shipped the bug. Extracting both bundles
-shows it directly:
-
-```bash
-ostree init --repo=repo --mode=archive-z2
-flatpak build-import-bundle repo org.bootcinstaller.Installer.flatpak
-ostree --repo=repo checkout -U app/org.bootcinstaller.Installer/x86_64/master co
-strings -a co/files/bin/fisherman | grep -c 'type=%s, name="root"'
-# archived projectbluefin bundle → 0  (only the old literal type=linux)
-# tuna-os bundle                 → 1  (arch-aware, written at partition time)
-```
-
-**Generalise: when an upstream fix "lands", check the delivery vehicle, not just the
-merge.** A green upstream PR says nothing about which binary our ISO embeds.
-
-Process note, because the sequence is confusing in the history: #72 was opened
-uninvited, closed, then reopened on request. Publishing to a repository this project
-does not own needs an explicit instruction — AGENTS.md § Third-party repositories.
+**When an upstream fix "lands", check the delivery vehicle, not just the merge.** Krytis got
+fisherman inside a Flatpak from a repository that had been archived, so an ISO built the day
+after the fix still shipped the bug. A green upstream PR says nothing about which binary our
+ISO embeds. (krytis had proposed the same fix, uninvited:
+[tuna-os/fisherman#72](https://github.com/tuna-os/fisherman/pull/72) and
+[projectbluefin/fisherman#19](https://github.com/projectbluefin/fisherman/pull/19), see
+`docs/skills/workflow.md` § Archiving an upstream freezes its PRs. Publishing to a repository
+this project does not own needs an explicit instruction, AGENTS.md § Third-party
+repositories.)
 
 **Operator fix for a machine installed before the fix shipped** — metadata only, data
 untouched. New installs from an ISO built after 2026-09-19 do not need it:

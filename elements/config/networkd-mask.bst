@@ -38,8 +38,7 @@ kind: manual
 # Fix: mask both units. `disable` via a preset is not enough — a masked-only
 # check would still leave systemd-networkd-wait-online.service resolvable and
 # pulled in by network-online.target's static Requires=; only a real mask
-# (symlink to /dev/null, same pattern as live/src/configure-live-krytis.sh's
-# systemd-firstboot.service mask) makes systemd's dependency resolution treat
+# (symlink to /dev/null) makes systemd's dependency resolution treat
 # it as absent rather than failed. `vm/config/networkd.bst` itself stays a
 # dependency, but it ships no `.link` files (`99-default.link` and the MAC/
 # naming policy come from systemd itself). Its whole payload is

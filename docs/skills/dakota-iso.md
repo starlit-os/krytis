@@ -1,9 +1,9 @@
 # dakota-iso Reference
 
-Load when referencing the sibling live-media project at `../dakota-iso/` — to compare the
-ISO/installer pipeline krytis forked out of it, or to understand a lesson mined from it.
-Krytis's own pipeline is documented in [`mise.md`](mise.md) § ISO build task and
-[`krytis-live-config.md`](krytis-live-config.md); this file is only about upstream.
+Load when referencing the sibling live-media project at `../dakota-iso/` — to understand
+a lesson mined from it. Krytis's first ISO (fisherman's) was forked out of it and retired in
+#1947. The ISO Krytis builds now comes from projectbluefin/dakota:
+[`live-iso.md`](live-iso.md). This file is only about upstream.
 
 ## What It Is
 
@@ -20,23 +20,12 @@ squashfs + systemd-boot ESP + hybrid ISO, and a `plain-boot-qemu-live` /
 `plain-install-qemu` / `plain-boot-qemu-installed` chain drives a QEMU install gate.
 
 Multi-target by a **file-per-value** convention: `<target>/{payload_ref,live_target,tag,
-registry,live_title,live_label}`, one line each, read by the justfile. dakota-iso's
-`live/Containerfile` then builds `FROM ghcr.io/${REGISTRY}/${TARGET}:${TAG}` and runs its
-`live/src/configure-live.sh`. Krytis's own equivalents — `live/Containerfile` and
-`live/src/configure-live-krytis.sh` — share the filenames, so always check which tree a
-path in this file belongs to before acting on it.
+registry,live_title,live_label}`, one line each, read by the justfile. Every path in this
+file is dakota-iso's unless it says krytis.
 
-Krytis's installer ISO was built by this project until #838/#839 ported the whole call
-graph in-tree ([#519](https://github.com/starlit-os/krytis/issues/519) has the file-by-file
-BOM and the exclusion list). Krytis is single-target, always composefs + systemd-boot. The
-port initially kept the per-variant indirections anyway: `scripts/iso-sd-boot.sh` and
-`scripts/iso-install-fisherman.sh` read `krytis/live_target`, stripped an
-`-nvidia`/`-nvidia-open` suffix krytis never has, and read
-`live/src/<variant>/{composefs,bootloader}` (the bootloader file never existed, so the
-reader's default always won). #1247 collapsed all of it to constants and deleted
-`krytis/live_target` and `live/src/krytis/composefs`, after the composefs knob turned out to
-be read three different ways (§ `cat f | tr -d … || echo default` loses its default without
-pipefail, below).
+Krytis's ISO was built by this project until #838/#839 ported the call graph in-tree
+([#519](https://github.com/starlit-os/krytis/issues/519) has the file-by-file BOM). #1947
+deleted that port in 2026-12.
 
 ## Fork State — there is no fork any more
 
@@ -49,10 +38,9 @@ matters). The `kitten-lily/dakota-iso` fork was reset to upstream and then **del
 
 That fork carried four krytis-specific commits on `main` (`a5780cf`, `ab94dcf5`,
 `8ee95564`, `3d32f848`): the krytis variant, the installer rebrand, sealed-payload support
-(`PAYLOAD_SEALED`/`PAYLOAD_REF`, `sealed-test-qemu`, `scripts/e2e-lib.sh`) and the
-root-free LUKS install chain — **none of which exist upstream**. All of that logic now
-lives in krytis's `mise/tasks/iso-*`, `scripts/` and `live/`, so nothing was lost by the
-deletion. The pre-demotion git history is archived twice on the dev host, since GitHub no
+(`PAYLOAD_SEALED`/`PAYLOAD_REF`, `sealed-test-qemu`) and the
+root-free LUKS install chain — **none of which exist upstream**. That logic
+moved into krytis and went away with fisherman's ISO in #1947. The pre-demotion git history is archived twice on the dev host, since GitHub no
 longer holds it:
 
 | Where | Contents |
@@ -70,34 +58,12 @@ carries all three refs and not just `main`. Restore with
 
 ## Lessons Mined
 
-### The payload mutation exists three times; only one copy is on any given path
-
-*Source: dakota-iso's `scripts/iso-sd-boot.sh:91`, `scripts/build-live-squashfs.sh` and
-`live/iso-tools/payload-prep.sh` — all three inject
-`/usr/lib/bootc/install/00-defaults.toml`. Every path in this entry is dakota-iso's unless
-it says krytis.*
-
-dakota-iso's `scripts/iso-sd-boot.sh` has its own inline `buildah run … 00-defaults.toml`
-injection, its `scripts/build-live-squashfs.sh` is a *separate* entry point with a
-duplicate of the same logic, and its `live/iso-tools/payload-prep.sh` is a third copy for
-hosts with no host-side buildah. A fix
-applied to one is invisible to the other two. Before porting or trusting any payload-prep
-behaviour from that repo, `grep -rln 00-defaults.toml` there and work out which copy your
-entry point actually reaches. Krytis deliberately ported only `payload-prep.sh`, so it has
-exactly one *payload* mutator: `live/iso-tools/payload-prep.sh`. There is no
-`scripts/build-live-squashfs.sh` in krytis, and krytis's own `scripts/iso-sd-boot.sh` does
-not touch `00-defaults.toml`. (`live/src/configure-live-krytis.sh` also writes that path,
-but into the *live environment* image, not the payload — different image, not a fourth
-copy of this logic.) See [`secure-boot.md`](secure-boot.md) § A sealed ISO payload must be
-embedded byte-identically.
-
 ### `dakota/src/` was a second copy of `live/src/` — deleted 2026-09, and what actually held it
 
 *Source: dakota-iso `50169c33` — "[architect] refactor: make live/src the single source of
 the live ISO tree (#177)". **Historical.** That tree is gone upstream as of 2026-09, so a
 commit "in `build-iso.sh`" can now only be `live/src/build-iso.sh`; the old "check the path,
-not the filename" caveat is spent. Neither `src/` tree ever existed in krytis, which has
-`live/src/build-iso.sh` and `scripts/show-screenshot.sh`.*
+not the filename" caveat is spent.*
 
 The audit that justified the deletion is the part worth keeping. Of the 19 files, **16 had
 zero references outside documentation**; of the 8 shared with `live/src/`, **7 had silently
@@ -114,8 +80,7 @@ duplicate dies, not a permanent fixture.
 ### `95dakota-isofile` was orphaned upstream until 2026-10-24 — tests alone never caught it
 
 *Source: dakota-iso `53f31cfc` (tests), `5776593` (projectbluefin/dakota-iso#266, wired
-in, 2026-10-24). Re-mined 2026-10-31. Krytis has no dracut module directory at all; its own
-`live/Containerfile` is a different file.*
+in, 2026-10-24). Re-mined 2026-10-31.*
 
 The module boots the ISO when it is a *file* on a USB partition (Ventoy / GRUB loopback):
 upstream's `loopback.cfg` passes `rd.dakota.isofile=`, and the module's `inst_hook
@@ -136,60 +101,28 @@ Two lessons carry over:
 - **A boot path the CI gate cannot exercise needs that kind of gate.** QEMU boots the ISO
   as a block device, so file-backed boot is invisible to it.
 
-**Krytis status:** #519 excluded the module from the port when it was still dead
-upstream, so krytis's live initramfs has no file-backed boot path of its own.
-`live/src/build-iso.sh` still writes a `boot/grub/loopback.cfg` that passes
-`rd.live.isofile=` (`build-iso.sh:223`); whether anything in krytis's initramfs honours
-it has not been tested. Treat Ventoy/loopback boot of the krytis ISO as unsupported
-until someone boots it that way. If it is ever wanted, port `95dakota-isofile` together
-with upstream's build-file invariant, not just the module.
+**Krytis status:** the seed ISO has no file-backed boot path. Its hook looks for the
+`dakota-live` filesystem on a disk or DVD drive, and nobody has tested Ventoy or a GRUB
+loopback. Treat both as unsupported.
 
-### `PAYLOAD_SEALED`, `e2e-lib.sh` and the sealed test chain are not upstream concepts
-
-*Source: dakota-iso's `justfile` and `scripts/` — no `sealed-test-qemu` recipe, no
-`PAYLOAD_SEALED` handling, no `scripts/e2e-lib.sh` there. Krytis's own
-`scripts/e2e-lib.sh` is the fork's copy, kept.*
+### Sealed payloads are not an upstream concept
 
 Upstream's install gate greps the installed system's serial console for
-`Reached target Graphical Interface`, which a sealed (signed-UKI) system can never produce —
-its cmdline is frozen, so `console=ttyS0` cannot be injected. Anything about sealed payloads,
-byte-identical embedding, or the single-owner `EXIT` trap registry came from the krytis fork
-and now lives in krytis. Do not expect a fix for those areas to appear upstream, and do not
-file one there.
+`Reached target Graphical Interface`, which a sealed (signed-UKI) system can never produce,
+because its command line is frozen. Sealed payloads and their test chain came from the
+krytis fork. Do not expect a fix for those areas to appear upstream, and do not file one
+there.
 
-### The `--store` flag in `build-iso.sh` was dead code, ported verbatim and now removed
+### A port carries upstream's dead code with it
 
 *Source: dakota-iso `7c9d6c6f` — "fix(live): remove dead superiso-store script and --store
 flag from build-iso.sh (#171)".*
 
-`--store`, `STORE_SFS` and the `LiveOS/store.squashfs.img` copy block were uncallable
-upstream: the offline OCI store has lived *inside* the live squashfs as a VFS
-containers-storage ever since the superiso-store design was abandoned. The header of the
-deleted `scripts/build-offline-store.sh` records why — a separate overlay-driver store
-squashfs, loop-mounted at `/var/lib/superiso-store` and registered as
-`additionalimagestores`, "has an inherent VFS/overlay driver incompatibility with the
-primary store" and was never fully wired into CI. So passing `--store` does not add an
-offline store; it **double-embeds** the payload and produces an oversized ISO.
-
-**krytis carried the whole thing verbatim** in `live/src/build-iso.sh` until #935: usage
-strings at lines 2-3 and 80-82, option documentation at 20-22 and 38 — which named a
-`superiso-store.mount` unit that never existed in krytis either, this file being the only
-hit for `superiso` outside an archived plan — `STORE_SFS=""` at 48, the `--store)` case arm
-at 53, and the copy block at 326-329. Nothing ever passed it: no `mise/tasks/iso-*` call
-site and no `scripts/iso-sd-boot.sh` one. Krytis embedded its payload the same VFS way
-(a `driver = "vfs"` store copied into the squashfs, reached through the live
-`storage.conf`'s `additionalimagestores`), so it was dead here for the same reason it was
-dead upstream. Since #1479 krytis embeds neither: the payload is an OCI layout grafted onto
-the ISO at `/OCI` by `live/src/build-iso.sh --oci-layout` (see
-[`krytis-live-config.md`](krytis-live-config.md) § fisherman requires a media-input.json
-receipt and a read-only OCI layout on live media).
-
-**How it survived the fork:** `docs/plans/done/2026-08-06-hard-fork-dakota-iso.md:358`
-explicitly told the port to *keep* `--store`. A port instruction written against a
-then-current upstream carries that upstream's dead code forward silently — the plan was
-right on the day it was written and wrong three weeks later, and nothing in the port
-re-asked whether each flag was reachable. That plan is archived and frozen, so it is not
-edited; the instruction is simply superseded.
+Nothing upstream could call `--store` any more, and passing it would have embedded the
+payload twice. Krytis carried the flag, its option text and its copy block verbatim until
+#935, because `docs/plans/done/2026-08-06-hard-fork-dakota-iso.md:358` told the port to keep
+it. The instruction was right the day it was written and wrong three weeks later. When
+porting, ask of each flag whether anything reaches it.
 
 **The method half of the commit:** upstream found its own docs quoting a "~17 GB with both
 offline stores" size estimate *derived* from the phantom line item, plus a component-table
@@ -224,58 +157,24 @@ with no update path trades a supply-chain hole for a rot hole. So each pin comes
 `mise/tasks/qemu-image-update` + `track-qemu-image`, both in
 `.github/workflows/track-bst-sources.yml`.
 
-**The `FROM` lines were missed** (dakota-iso `16e6135`, projectbluefin/dakota-iso#293,
-mined 2026-10-31). This section used to be headed "RESOLVED in krytis", which was only true
-of the task-script images above. The live ISO's own Containerfiles still pulled by tag:
-`live/Containerfile`'s `FROM debian:bookworm AS initramfs-builder` (a stage krytis really
-uses, since its images have no dracut/dnf and take the Debian cross-build branch) and
-`live/iso-tools/Containerfile`'s `FROM registry.fedoraproject.org/fedora-minimal:latest`.
-The first puts Debian's dracut, dracut-live and xfsprogs bits inside the ISO, so a retag
-upstream changed the ISO with no diff. Upstream pinned the tag+digest pair and added a test
-that fails if any external `FROM` loses its digest.
-
-Unlike the task-script refs, a `FROM` line *is* a manifest Renovate can read, so these
-need no `<name>-update` task: `.github/renovate.json5` enables the `dockerfile` manager
-for exactly those two files (a packageRule switches it off everywhere else), and the
-repo-wide `pinDigests: true` makes Renovate's first PR pin both digests. Both are pinned
-now: `live/Containerfile` is `FROM debian:trixie@sha256:…` and `live/iso-tools/Containerfile`
-is `fedora-minimal:latest@sha256:…` (`git grep -n '^FROM' -- live/`, 2026-11-15). Krytis has
-no test that a `FROM` keeps its digest. If one is added, `checks.yml` is where it goes.
+**`FROM` lines need it too** (dakota-iso `16e6135`, projectbluefin/dakota-iso#293, mined
+2026-10-31). The section above was once headed "RESOLVED in krytis" while the ISO's own
+Containerfiles still pulled `debian:bookworm` and `fedora-minimal:latest` by tag, so a retag
+upstream changed the ISO with no diff. Those files went with #1947. A `FROM` line is a
+manifest Renovate can read: a new Containerfile with an external base needs the `dockerfile`
+manager enabled for it in `.github/renovate.json5`, not a `<name>-update` task.
 
 ### An emulator probe that fails to exec costs you the serial log, not just the binary
 
-*Source: dakota-iso `8ff32cc0`, sub-fix "fix(qemu): select executable emulator for E2E".
-krytis's ported copy is `mise/tasks/iso-boot-live:47-50` and
-`mise/tasks/iso-boot-installed:47-50`.*
+*Source: dakota-iso `8ff32cc0`, sub-fix "fix(qemu): select executable emulator for E2E".*
 
 Upstream's probe selected a candidate path that existed but was not executable, so QEMU
 exited **126 before creating any serial log**. The harness then greps an empty file and
-reports a boot failure — a missing-tool error wearing a boot-hang costume. Upstream replaced
-the probe at five sites with an explicit
-`for candidate in …; do [[ -x "$candidate" ]] && { QEMU="$candidate"; break; }; done`.
-
-krytis carries the **pre-fix text** verbatim — `QEMU=$(command -v /usr/libexec/qemu-kvm
-/usr/bin/qemu-kvm /usr/bin/qemu-system-x86_64
-/home/linuxbrew/.linuxbrew/bin/qemu-system-x86_64 2>/dev/null | head -1 || true)`, the
-identical four-candidate list, which is what identifies it as the ported copy.
-
-**The defect does not reproduce here, though — check before "fixing" it.** `command -v` on
-an *absolute path* already requires the file to exist **and** be executable. Verified
-against a mode-644 file, a mode-000 file and a dangling symlink: bash 5.2, `bash --posix`,
-bash-as-`sh` and busybox `ash` all print nothing and return 1, the same verdict `[[ -x ]]`
-gives. Both krytis tasks are `#!/usr/bin/env bash`, so a non-executable candidate cannot be
-selected. POSIX does not *require* that check for a pathname operand, which is the likely
-route to upstream's 126, but no shell reachable from this tree behaves that way. The `-x`
-loop is even marginally weaker in one corner: `[[ -x /some/dir ]]` is true for a directory
-while `command -v` on a directory is false, so the "fixed" form would select it and exec
-would fail 126 anyway.
-
-What transfers is the diagnostic shape: **a tool-resolution failure that happens after the
-harness has committed to reading a log file is indistinguishable from a boot hang.** krytis's
-other QEMU entry points sidestep it by probing a bare name — `boot-test:101`,
-`enroll-test:39`, `upgrade-test:48`, `selfenroll-test:43`, `luks-boot-test:48`, `boot-vm:20`,
-and the `iso-install-test:77` / `luks-install-test:69` guards — where PATH lookup filters on
-the exec bit in every shell.
+reports a boot failure: a missing-tool error wearing a boot-hang costume. **A tool-resolution
+failure that happens after the harness has committed to reading a log file is
+indistinguishable from a boot hang.** krytis's QEMU tasks probe a bare name with `command -v`
+before they start, where PATH lookup filters on the exec bit. (`command -v` on an absolute
+path checks it too, in bash and busybox `ash`.)
 
 ### `cat f | tr -d … || echo default` loses its default without pipefail
 
@@ -291,30 +190,10 @@ status is `tr`'s, which is 0 even when `cat` failed, the `||` never fires, and t
 gets `""` where it expected `true` / `systemd` / a label — a boot-critical default failing
 open as the empty string.
 
-**krytis had five; one is left.** Before #1247 the five were `scripts/iso-sd-boot.sh`
-(`live_target`, `composefs`, `live_label`) and `scripts/iso-install-fisherman.sh`
-(`live_target`, `bootloader`), all correct only because both scripts set
-`set -euo pipefail` at the top (`iso-sd-boot.sh:31`, `iso-install-fisherman.sh:18`). #1247
-replaced four with constants. The survivor, `LIVE_LABEL` at `iso-sd-boot.sh:246`, now fails
-loudly if it comes out empty: it is passed to `live/src/build-iso.sh --label`, whose
-`${2:?--label requires a string}` aborts the build.
-
-The hazard is that the correctness of such defaults is carried by a `set` line hundreds of
-lines away, and this repo **already** crosses shell boundaries where that line does not
-survive: `iso-sd-boot.sh` `export -f`s `_ns_build_squashfs` and re-enters it via `podman
-unshare bash -c '_ns_build_squashfs'` (277), which is why the function re-asserts `set -euo
-pipefail` on its own first line (153); `iso-install-fisherman.sh` builds a `sudo bash -c "…"`
-string that re-asserts it too (117-118). Move a read like this into a helper, into that `podman
-unshare` sub-invocation or into an `sh -c`, and it fails mute. Before #1247 the concrete
-case was an empty `COMPOSEFS_BACKEND`: it staged the payload as an overlay store at
-`usr/lib/containers/storage`, which was neither the path nor the driver the live image's
-`storage.conf` then looked for (`driver = "vfs"`,
-`additionalimagestores = ["/var/lib/containers/storage"]`; that file went away in #1479).
-
-Note the asymmetry one line up: `LIVE_TITLE=$(cat … || echo 'Krytis Live')`
-(`iso-sd-boot.sh:284`) has no pipe and is pipefail-independent — only the whitespace-stripped
-reads are fragile. Upstream's fix made the *reader* pipefail-independent rather than trusting
-every caller to have set it.
+The hazard is that such a default is only correct because of a `set` line that may be
+hundreds of lines away. Move the read into a helper, an `sh -c` or a `podman unshare bash -c`,
+and it fails mute. krytis had five of these, all in the scripts #1947 deleted. Make the
+*reader* independent of pipefail, as upstream did, rather than trusting every caller.
 
 **pipefail does not save you from a blank file.** *Source: dakota-iso `fee4040` — "fix(build):
 unify composefs resolution across host, container, and squashfs scripts (#176)". Mined
@@ -324,61 +203,19 @@ gets the empty string anyway. Upstream's reader now trims and then falls back wh
 is missing **or** blank (`read_variant_config` mirrors `_vc_read`), and each mode has one
 authority for composefs instead of three scripts deciding it separately.
 
-krytis had the pre-fix split until #1247. A blank `live/src/krytis/composefs` would have made
-one build run half of each path:
+krytis had the pre-fix split until #1247: a blank file made one build run half of each path,
+because three scripts read the value in three ways. If only one value is ever valid, delete
+the knob, as #1247 did.
 
-| Reader (before #1247) | Blank file meant | Path taken |
-|---|---|---|
-| `scripts/iso-sd-boot.sh` (`… \| tr -d … \|\| echo "true"`) | `""` | overlay store at `usr/lib/containers/storage` (its `== "true"` tests failed) |
-| `live/iso-tools/payload-prep.sh` (`${COMPOSEFS_BACKEND:-true}`, received the exported value) | `true` | VFS/squash payload (the VFS store was replaced by an OCI layout in #1479) |
-| `live/src/configure-live-krytis.sh` (`images.json` `"composefs": true`, `recipe["composeFsBackend"] = True`), `scripts/iso-install-fisherman.sh` | ignored, hardcoded `true` | composefs install recipe |
-
-Setting the file to `false` broke it the other way: the overlay store was embedded, but the
-recipe and the live `storage.conf` (`driver = "vfs"`) still expected composefs. Krytis is
-single-target and always composefs, so #1247 deleted the knob instead of porting upstream's
-resolver. The overlay branches in `iso-sd-boot.sh` and the unsquashed branch in
-`payload-prep.sh` went with it, and the file, the `COMPOSEFS_BACKEND` variable and its
-exports no longer exist.
-
-### The ISO's embedded payload and the installer's `local_imgref` are set independently
+### What the ISO embeds and what the installer asks for can drift apart
 
 *Source: dakota-iso `bd407ff` (guard that the embedded ISO payload is the image the installer
 requests, #223) and `965938f` (#241). Mined 2026-10-14.*
 
 Upstream's Utah ISO embedded `utah:testing` while its installer recipe asked for
-`utah-nvidia:testing`. Every offline install then failed with `pull failed attempt podman pull
-containers-storage …`. The two names are configured in unrelated files and agreed only by
-convention. Upstream now treats `<variant>/payload_ref` as the source of truth and tests the
-workflow embed, `configure-live.sh`'s default and the `images.json` catalogue against it.
-
-krytis has the same split. `local_imgref` itself is gone since #1479 (tuna-os/fisherman now
-binds the install to `/etc/bootc-installer/media-input.json` instead), but the two sides are
-still configured independently:
-
-- **Embed:** `scripts/iso-sd-boot.sh:46` uses `PAYLOAD_REF`, else `krytis/payload_ref`, and
-  writes it as `media-input.json`'s `image` and `targetImgref`.
-- **Installer:** `live/src/configure-live-krytis.sh:238` bakes
-  `KRYTIS_IMGREF=${PAYLOAD_REF:-ghcr.io/starlit-os/krytis:latest}` into `recipe.json`
-  (`image`, `imgref`, `targetImgref`) and `images.json`.
-- `mise run build-iso` passes one `PAYLOAD_REF` to both. `mise run iso-container-build`
-  without `--payload-ref` relies on two literals happening to match, and
-  `.github/workflows/build-iso.yml` hardcodes a third copy.
-- **The E2E install can't catch it:** `scripts/iso-install-fisherman.sh` writes its own
-  recipe, so a drifted GUI recipe never reaches it. It does compare its `PAYLOAD_REF`
-  against the live session's receipt (`iso-install-fisherman.sh:49-58`) and fails on a
-  mismatch; before #1479 it fell back to a `docker://` network pull instead, so an online
-  E2E run passed even when the offline GUI install would fail.
-
-**Gated since #1248.** `mise/tasks/verify-iso-payload` reads
-`etc/bootc-installer/recipe.json` and `etc/bootc-installer/media-input.json` from the
-ISO's squashfs and fails unless the recipe's `image`, `imgref` and `targetImgref` all equal
-the receipt's `image`, and unless the recipe has no `local_imgref`. fisherman itself refuses
-a recipe `image` other than the receipt's, so this is the same failure, found at build time
-instead of on a user's machine. (Until #1479 the same gate matched `containers-storage:`
-refs against the `names` of a VFS store entry.) `build-iso` runs it on every build. Sealed
-builds also check the layout's config digest against the local image ID. Unsealed builds
-pass `--names-only` (#1261), because `payload-prep.sh` re-commits the payload and the ID
-can't match. `iso-install-test --secure` also runs the sealed form.
+`utah-nvidia:testing`, so every offline install failed. The two names lived in unrelated
+files. An install test that writes its own recipe can't catch it. Krytis's seed ISO has one
+value: `build.py` takes the origin as an argument and the installed system records it.
 
 ### Resolve a binary before prefixing `sudo` — `command -v` answers for the caller's PATH
 
@@ -400,92 +237,39 @@ Upstream's `cosign` was installed by a setup action into `$GITHUB_PATH` and vani
 - **Fedora, Debian and Ubuntu default sudoers** set `Defaults secure_path=…`. There, a tool
   found only under `$HOME` or Linuxbrew is gone under sudo.
 
-**Fixed in krytis for #1249.** `scripts/e2e-lib.sh` `e2e_monitor` was exposed on a non-krytis
-dev host. It set `prefix=sudo` when the QEMU monitor socket was root-owned, checked
+**Fixed in krytis for #1249.** The ISO tests' QEMU monitor helper (deleted in #1947) was
+exposed on a non-krytis dev host. It set `prefix=sudo` when the QEMU monitor socket was root-owned, checked
 `command -v socat` on the user's PATH, then ran `$prefix socat … 2>/dev/null || true`. A
 brew-only socat passed the check, failed under sudo, and the error was swallowed before the
-python3 fallback could run, so `system_powerdown`/`quit` (`scripts/iso-install-fisherman.sh`)
-and `screendump` (`mise/tasks/iso-verify-boot`) were silently dropped. Only `_e2e_stop`'s
-SIGKILL fallback hid it.
+python3 fallback could run, so the commands were silently dropped.
 
-It now resolves first and then prefixes, for both socat and the python3 fallback:
-`socat=$(command -v socat)` → `$prefix "${socat}" …`. To reproduce without a
+Resolve first and then prefix: `socat=$(command -v socat)` → `$prefix "${socat}" …`. To reproduce without a
 `secure_path` host, put a stub `sudo` that runs `env PATH=/usr/bin:/bin "$@"` and a
 user-only stub `socat` first on `PATH`, then `chmod 555` the socket so the prefix is taken.
 The old code dropped the command and the new code delivered it.
-
-### `images.json` `flatpak_var_path` is the target's var **root**
-
-*Source: dakota-iso `0a349a9` — "fix(iso): installed ostree systems get their Flatpaks
-(#225)". Mined 2026-10-14.*
-
-fisherman appends `lib/flatpak` to `flatpak_var_path` itself
-(`filepath.Join(target, flatpakVarPath, "lib", "flatpak")` in tuna-os/fisherman
-`fisherman/internal/post/post.go` `CopyFlatpaks`, checked at `b0348d98` on 2026-10-14).
-Upstream's ostree variants set it to `var/lib/flatpak`, so Flatpaks were copied to
-`/sysroot/var/lib/flatpak/lib/flatpak` and installed systems had none. Upstream's own
-comment described the key the wrong way too.
-
-krytis's value is correct: `state/os/default/var`, in the `images.json` heredoc in
-`live/src/configure-live-krytis.sh`, which now carries a comment saying so (#1250). The
-key name invites a "fix" to `…/var/lib/flatpak`, which would ship installed systems with no
-Flatpaks and no error. When the key is empty, fisherman auto-detects a composefs-native
-target and lands on the same `state/os/default/var/lib/flatpak`, so for krytis the
-explicit value only pins what auto-detection would choose. A wrong value is the only way
-to break it.
 
 ---
 
 Copy patterns from `../dakota-iso/` and adapt — same convention as
 [`dakota.md`](dakota.md) and [`zirconium-hawaii.md`](zirconium-hawaii.md): no symlinking, no
-junctioning, no `DAKOTA_ISO_DIR`-style runtime dependency. krytis's ISO pipeline is
-self-contained by design since #840.
-
-### The installer must not offer XFS for a composefs image
-
-*Source: dakota-iso `2d54023` (projectbluefin/dakota-iso#287, 2026-10-27). Mined
-2026-10-31.*
-
-`images.json` carried `"composefs": true` next to `"filesystems": ["btrfs", "xfs"]`.
-fisherman refuses that pair ("composefs-backend requires fs-verity, which XFS does not
-support"), so a user who picked XFS in the installer got a failed install, not a choice.
-The QEMU install gates never saw it because their recipes always use btrfs. Upstream
-offers btrfs only for composefs targets and added a test that fails if a composefs entry
-offers xfs again.
-
-Krytis had the same pair in `live/src/configure-live-krytis.sh`'s `images.json` heredoc
-and is composefs-only, so the fix there is unconditional: `"filesystems": ["btrfs"]`. `live/Containerfile` still
-installs Debian's `mkfs.xfs`/`xfs_repair` into the live environment; this change leaves
-that alone, since the installer UI choice is what failed.
+junctioning, no runtime dependency on the checkout.
 
 ### Anything the ISO build fetches by URL becomes part of every installed system
 
 *Source: dakota-iso `c1c4c6f` (projectbluefin/dakota-iso#264) and `222a5dc`
 (projectbluefin/dakota-iso#257), mined 2026-10-31.*
 
-Two downloads in `live/src/install-flatpaks.sh` worked like an unpinned action:
+Two downloads of the old ISO build worked like an unpinned action. The installer bundle came
+through `releases/latest/download/` and ran as root on every machine that booted the ISO; an
+upstream release changed its contract overnight and no ISO built after it could install
+(#1479, pinned in #1454). Flathub's `.flatpakrepo` was handed to `flatpak remote-add` by URL,
+and its `GPGKey=` is the trust root for every later Flatpak download (#1455; see
+[`bst.md`](bst.md) § Flatpak: Transitive Presence and Flathub Config).
 
-- **The installer bundle** came through `releases/latest/download/`, and it runs as root on
-  every machine that boots the ISO. Upstream pins the release tag and both bundles'
-  SHA-256 in a lock file and fails the build on a mismatch, and has bumped it twice since
-(`95bab1ac` for fisherman v0.5.3, `7974f6fa` for tuna-os/fisherman#399). **Ported in
-#1454 (2026-11-20):** `live/src/installer-bundle.lock`, verified by
-`live/src/install-flatpaks.sh`, re-pinned by `mise run installer-bundle-update` and the
-`track-installer-bundle` job. See [`krytis-live-config.md`](krytis-live-config.md) § The
-installer bundle is pinned by tag and SHA-256.
-- **Flathub's `.flatpakrepo`** was handed to `flatpak remote-add` by URL. Its `GPGKey=` is
-  the trust root for every later Flatpak download, and `/var/lib/flatpak` is copied onto
-  installed systems, so one bad response would become every installed machine's Flathub
-  key. Upstream checks the descriptor into the repo. In krytis the download turned out to
-  be fetched and thrown away: the source image already ships the sha256-pinned
-  descriptor in `/usr/share/flatpak/remotes.d/`, and flatpak applies that one first. #1455
-  now passes that file to `remote-add` and fails the build when it is missing, so no
-  vendored copy is needed. See [`bst.md`](bst.md) § Flatpak: Transitive Presence and
-  Flathub Config.
-
-The test to apply to any new fetch in `live/`: if what it downloads ends up in the ISO or
-on the target, pin it by digest or check it into the repo, with an update path that opens
-a reviewable PR.
+The test for any new fetch in an ISO build: if what it downloads ends up in the ISO or on the
+target, pin it by digest or check it into the repo, with an update path that opens a
+reviewable PR. When an install breaks and nothing in krytis changed, compare the fetched
+versions with the last good build first.
 
 ### 2026-11-15 pass (`16e6135..863586a`): where the lessons went
 
@@ -493,14 +277,13 @@ a reviewable PR.
   `docs/skills/mise.md` § `echo "$big" | grep -q` under pipefail can report a real match as no match.
 - **`sync` before unmounting a second mount of an installed partition** (`8c9dbe75`), **an
   empty `/run` in the squashfs** (`130cceda`), and **keep a readiness wait's last error**
-  (`b1903fd6`). → `docs/skills/krytis-live-config.md`, three 2026-11-15 sections at the end.
+  (`b1903fd6`). → `docs/skills/live-iso.md` § Lessons from fisherman's ISO.
   Code fixes: #1622, #1623.
 - **Deferred to #479:** the single-copy embedded store via `podman save`/`load` (`7974f6fa`)
   and the `containersStoragePath` receipt the release gate would then have to accept
   (`c816b664`). Together they would recover the roughly 1.8 GB #1479 added to the ISO.
 - Not taken: the debug-SSH shadow-patch failures (krytis never reopens the installed root),
-  `gh api -G` (krytis has no such call), image-ref dispatch restrictions (krytis's
-  `build-iso.yml` has no free-form image input), Prow, OWNERS and merge-queue CI.
+  `gh api -G` (krytis has no such call), image-ref dispatch restrictions, Prow, OWNERS and merge-queue CI.
 
 ### 2026-12-08 pass (`863586a..047e769`): where the lessons went
 

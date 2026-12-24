@@ -332,9 +332,8 @@ observations, and so a single boot yields as many answers as possible.
 
 ```bash
 # The medium must embed the PUBLISHED image, not a local build (§ release sequence)
-mise run build-iso --sealed --payload-image ghcr.io/starlit-os/krytis:sealed \
-                   --compression release
-sha256sum output/krytis-live-sealed.iso        # record this
+mise run build-live-iso --pull --live-uki require
+sha256sum output/krytis-live-seed.iso          # record this
 podman inspect ghcr.io/starlit-os/krytis:sealed --format '{{.Digest}}'   # record this
 ```
 
@@ -481,8 +480,7 @@ mode with **no passphrase prompt** (#473, reproduced synthetically in #474).
 [tuna-os/fisherman#219](https://github.com/tuna-os/fisherman/pull/219) fixed it at the
 source — the type is now written when the partition table is created — and krytis picks
 it up through the `tuna-os/bootc-installer` flatpak. An ISO built after 2026-09-19 gets
-it right on its own, verified end to end by `mise run luks-install-test`, which now
-*fails* on the generic GUID instead of repairing it.
+it right on its own, and so does the installer that replaced fisherman in #1947.
 
 So this is a one-line check, not a repair:
 

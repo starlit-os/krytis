@@ -113,10 +113,6 @@ jobs:
         # files/secure-boot-chain/krytis-secure-boot against a fake ESP, efivarfs and
         # stub efibootmgr/sbverify/lsblk/mokutil (#1822). No root, firmware or network.
         run: mise run secure-boot-chain-test
-      - name: Live ISO fisherman wrapper tests
-        # live/src/krytis/secure-boot/krytis-fisherman with fisherman, lsblk, mount and
-        # krytis-secure-boot stubbed (#1822). No root, firmware or network.
-        run: mise run fisherman-wrapper-test
       - name: Tracking cooldown and auto-merge tests
         # scripts/tracking-{cooldown,merge,pr}.sh and commit-tracking-update.sh
         # against local git repos and a stubbed gh (#1904). No network.

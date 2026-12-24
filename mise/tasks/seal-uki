@@ -38,8 +38,8 @@ pcr_secret_args
 # only ever verified on 5.x. That was wrong: every sealed image this project has
 # published was built on a hosted runner with **podman 4.9.3 / buildah 1.33.7**
 # (GitHub's ubuntu-24.04 image, which Blacksmith mirrors), and the 2026-08-04
-# artifact built there passed `tpm-boot-test`, `luks-install-test`,
-# `iso-install-test --secure` and `selfenroll-test` — the first of which boots
+# artifact built there passed `tpm-boot-test`, the install tests of the time
+# and `selfenroll-test` — the first of which boots
 # that exact UKI, so a wrong composefs digest could not have passed.
 #
 # 4.9.3 and 5.8.2 both produce a correct sealed image. publish.yml has sealed on

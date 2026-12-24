@@ -528,21 +528,13 @@ jobs:
         run: mise run sign --only image --digest-file krytis-sealed-digests.env
 
       - name: Sign the live UKI and attach it to the sealed digest
-        # A sealed ISO boots shim → systemd-boot → this signed live UKI (#1822,
-        # decision D1 in docs/design/secure-boot-uki.md). Signed here, with the
-        # db key pulled above, so build-iso never needs a key: it finds the UKI
-        # as an OCI referrer of the payload's digest. Blocking and before the
-        # promote, so no :sealed ever exists without its live UKI.
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: mise run seal-live-uki --attach --digest-file krytis-sealed-digests.env
-
-      - name: Sign the seed-and-migrate live UKI and attach it to the sealed digest
-        # The seed-and-migrate ISO (build-live-iso.yml) boots shim → systemd-boot
-        # → this one (#1943): the sealed image's kernel, iso/live-initramfs.bst and
-        # Dakota's live hook, with the seed's live command line. Same key and the
-        # same reason as the step above; build-live-iso finds it by the payload's
-        # config digest.
+        # The live ISO (build-live-iso.yml) boots shim → systemd-boot → this UKI
+        # (#1822, decision D1 in docs/design/secure-boot-uki.md; #1943): the sealed
+        # image's kernel, iso/live-initramfs.bst and Dakota's live hook, with the
+        # seed's live command line. Signed here, with the db key pulled above, so
+        # build-live-iso never needs a key: it finds the UKI as an OCI referrer of
+        # the payload's digest. Blocking and before the promote, so no :sealed ever
+        # exists without its live UKI.
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: mise run seal-seed-live-uki --attach --digest-file krytis-sealed-digests.env

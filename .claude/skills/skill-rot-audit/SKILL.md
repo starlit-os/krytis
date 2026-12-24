@@ -27,7 +27,7 @@ Ranked by how often it has bitten, and by how expensive the bite was:
 
 | Class | Shape | Why it survives review |
 |---|---|---|
-| Renamed artifact | Doc names `scripts/fisherman-install.sh`; tree has `scripts/iso-install-fisherman.sh` | The rename PR touched `scripts/` and `mise/`, so nobody opened a `docs/skills/` file |
+| Renamed artifact | Doc named `fisherman-install.sh`; the tree had `iso-install-fisherman.sh` (both gone since #1947) | The rename PR touched `scripts/` and `mise/`, so nobody opened a `docs/skills/` file |
 | Upstream path read as local | Doc names `include/install-extra.yml` or `elements/components/foo.bst` — freedesktop-sdk's layout, not krytis's | Correct *as a citation*; only wrong because the sentence never says whose tree it is. A reader greps krytis, finds nothing, and cannot tell whether the doc or the tree is wrong |
 | Mechanism gone | A whole section on a tool/recipe/task nothing in the repo can invoke any more | Deleting the mechanism is a code change; the prose about it is elsewhere |
 | Stale status | "not yet verified", "pending", "blocked on #N", "currently broken, fix pending" | Written mid-investigation, true that day. The issue closing does not notify the doc |
@@ -114,7 +114,7 @@ It checks five classes of reference and is the cheapest possible finding source:
 
 1. repo-root-relative `docs/<name>.md` paths, anywhere in the tree;
 2. markdown inline links, resolved relative to the linking file;
-3. **backticked repo-relative paths** under `elements/ files/ include/ live/ mise/
+3. **backticked repo-relative paths** under `elements/ files/ include/ mise/
    patches/ quadlet/ scripts/ .github/`, in markdown;
 4. **backticked `mise run <task>` / `mise <task>` invocations**, in markdown;
 5. **`<path>.md § <anchor>` section citations**, anywhere in the tree — resolved against
@@ -173,7 +173,7 @@ Read the inventory first, so you are checking claims against a known tree instea
 forming an impression from the doc:
 
 ```bash
-ls elements/*/ include/ scripts/ mise/tasks/ patches/ files/ live/src/
+ls elements/*/ include/ scripts/ mise/tasks/ patches/ files/
 git ls-files 'mise/tasks/*' | sed 's|/|:|3'     # every repo task name
 grep -rnE '^\s*\[tasks\.' --include='*.toml' --include='*.bst' .  # image-shipped tasks too
 ```
