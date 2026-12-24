@@ -55,7 +55,7 @@ element does, its row's text is a review question.
 
 ### Top-level elements
 
-#### `stacks/base-system.bst`
+#### `stacks/base-initramfs.bst`
 
 | Element | What it adds |
 |---|---|
@@ -63,19 +63,13 @@ element does, its row's text is a review question.
 | `config/systemd-firstboot.bst` | First-boot wizard: keymap, timezone and the first systemd-homed admin account ([`first-boot-setup.md`](first-boot-setup.md)). |
 | `config/subuid-provision.bst` | Boot-time oneshot that gives every local login account a subuid/subgid range, so rootless podman works for homed users. |
 | `config/ssh-auth-policy.bst` | sshd drop-in: key-only authentication, no passwords. |
-| `core/pangolin-cli.bst` | Pangolin reverse-proxy/VPN client. Prebuilt binary. |
-| `core/tailscale.bst` | Tailscale client and daemon. Prebuilt binaries; tailscaled ships disabled. |
-| `config/tailscale-setup.bst` | `mise tailscale:setup`: enables tailscaled, makes the user its operator, signs in. |
 | `config/modem-removal.bst` | Removes cellular modem support at compose time: ModemManager, libmbim/libqmi/libqrtr-glib, NetworkManager's WWAN plugin and the carrier database (#2128). |
 | `config/networkd-mask.bst` | Masks systemd-networkd and its wait-online unit, because NetworkManager owns the interfaces. |
 | `core/composefs-loop-udisks-ignore.bst` | udev rule hiding composefs erofs loop mounts from UDisks and Nautilus. |
 | `config/u2f-config.bst` | Wires pam_u2f into the sudo, greeter and sshd PAM stacks. |
 | `config/polkit-agent-sandbox.bst` | Drop-in that lets pam_u2f reach the token from inside polkit's sandboxed PAM helper (#871). |
-| `core/mise.bst` | mise task runner. Prebuilt static binary. Also listed by `stacks/dev-tools.bst`. |
-| `config/mise-aliases.bst` | System-wide mise tool aliases (`/etc/mise/conf.d/aliases.toml`). |
-| `config/fido2-tasks.bst` | System-wide `mise fido2:*` enrollment and status tasks. |
-| `config/fido2-root-unlock.bst` | Makes the root volume try FIDO2 unlock. In base-system because the initramfs reads it from there. |
-| `config/initrd-keymap.bst` | Gives the disk's start-up prompt the keyboard layout the live installer stored on the ESP; without it that prompt is US (#1989). In base-system because the initramfs reads it from there. |
+| `config/fido2-root-unlock.bst` | Makes the root volume try FIDO2 unlock. In base-initramfs because the initramfs reads it from there. |
+| `config/initrd-keymap.bst` | Gives the disk's start-up prompt the keyboard layout the live installer stored on the ESP; without it that prompt is US (#1989). In base-initramfs because the initramfs reads it from there. |
 | `config/fisherman-cleanup.bst` | Deletes what the ISO installer leaves on the physical root: a plain-text copy of the disk passphrase (#1280) and ~11G of install scratch (#1282). |
 | `config/esp-automount.bst` | Generator that automounts the ESP on a LUKS root, which systemd-gpt-auto-generator skips, so `systemd-boot-update.service` can update the boot loader (#1328). |
 | `core/uutils-coreutils.bst` | uutils Rust coreutils, installed alongside GNU coreutils rather than replacing it. |
@@ -83,6 +77,17 @@ element does, its row's text is a review question.
 | `config/lid-unplug-suspend.bst` | Checks the closed lid policy on AC loss (#1783). |
 | `config/swap.bst` | Swap: zswap set by karg (zstd, 20 % pool, shrinker on) in front of a half-RAM swapfile at `/var/swap`, created on first boot; pins `vm.swappiness`/`vm.page-cluster`; turns hibernation off (#1751). Replaced zram-generator (#510). |
 | `config/oomd.bst` | Enables systemd-oomd and arms its memory-pressure kill (#1216) and swap kill (#1752) on each user's `app.slice`. |
+
+#### `stacks/base-system.bst`
+
+| Element | What it adds |
+|---|---|
+| `core/pangolin-cli.bst` | Pangolin reverse-proxy/VPN client. Prebuilt binary. |
+| `core/tailscale.bst` | Tailscale client and daemon. Prebuilt binaries; tailscaled ships disabled. |
+| `config/tailscale-setup.bst` | `mise tailscale:setup`: enables tailscaled, makes the user its operator, signs in. |
+| `core/mise.bst` | mise task runner. Prebuilt static binary. Also listed by `stacks/dev-tools.bst`. |
+| `config/mise-aliases.bst` | System-wide mise tool aliases (`/etc/mise/conf.d/aliases.toml`). |
+| `config/fido2-tasks.bst` | System-wide `mise fido2:*` enrollment and status tasks. |
 
 #### `stacks/bootc.bst`
 
@@ -179,7 +184,7 @@ element does, its row's text is a review question.
 | Element | What it adds |
 |---|---|
 | `core/linux-cachyos.bst` | The kernel, taken from the CachyOS x86_64_v3 package. |
-| `core/initramfs.bst` | dracut initramfs built from the base-system and bootc stacks, the kernel and the plymouth theme. |
+| `core/initramfs.bst` | dracut initramfs built from the base-initramfs and bootc stacks, the kernel and the plymouth theme. |
 
 #### `oci/krytis/filesystem.bst`
 
