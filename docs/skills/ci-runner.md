@@ -833,6 +833,18 @@ Warm main and re-run the workflow after a failure or timeout. If main changed
 those inputs again, update the PR against main. A superseded head cannot queue
 after the wait. Keep the push filters and the script's Git pathspecs in sync.
 
+**Stacked PRs (#2256).** GitHub tests the upper PR of a native stack against a temporary
+merge of the lower PRs into `main`, and sets `github.base_ref` to `main`. That base is never
+on `main`, so the script looks for the last input change in the newest commit of the base's
+first-parent history that is on `main`. Until #2256 it looked in the base itself. When a
+lower PR changed `project.conf` (#2246 under #2249), the upper one failed with "Newer cache
+inputs superseded this base", and updating or re-running it couldn't help.
+
+No warm covers a lower PR's own input changes, so the script prints a warning and leaves
+the decision to `--max-builds 25`. A lower PR that bumps a junction can still exceed that
+limit. Its error says to dispatch `cache-warm.yml`, which doesn't help here: merge the
+lower PR first.
+
 **Local hits (#2064).** With `--max-builds`, check the combined plan first.
 Only a zero-compilation plan with every target and runtime dependency reported
 as `cached` lets the native task skip both the toolchain check and build.
