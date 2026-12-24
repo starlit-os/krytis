@@ -456,6 +456,15 @@ def live(vm, ser, encrypt):
         # The backing file reads "/sr0": its path inside devtmpfs.
         attached = re.findall(r"/dev/loop\d+ +\S*/sr0\b", out)
         check("the disc is attached exactly once", len(attached) == 1, out.strip()[:300])
+    # #510: zram0 is the live root's writable device, and the image's own
+    # zram-generator.conf names it as swap. LIVE_MASKS has to keep the two apart.
+    # From sysfs: / is a composefs mount, which btrfs-progs refuses.
+    st, out = ser.sh("ls -d /sys/fs/btrfs/*/devices/zram0")
+    check("zram0 is part of the live root's btrfs", st == 0, out.strip()[:200])
+    st, out = ser.sh("tail -n +2 /proc/swaps")
+    check("the live session has no swap", st == 0 and not out.strip(), out.strip()[:200])
+    st, out = ser.sh("systemctl show -P LoadState dev-zram0.swap systemd-zram-setup@zram0.service")
+    check("zram0's swap units are masked", out.split() == ["masked", "masked"], out.strip()[:200])
     st, out = ser.sh("gdbus introspect --system -d org.gnome.Installer1 "
                      "-o /org/gnome/Installer | grep -E 'Get|Install'")
     check("service answers introspection", st == 0 and "GetEncryptionOptions" in out)
