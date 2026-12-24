@@ -40,8 +40,8 @@ env:
 jobs:
   build-live-iso:
     name: Build seed-and-migrate live ISO (VPS)
-    # krytis-vps: BuildStream and skopeo are already set up there (cache-warm.yml),
-    # and the build needs about three image sizes of disk under output/.
+    # krytis-vps: BuildStream is already set up there (cache-warm.yml), and the
+    # build needs about three image sizes of disk under output/.
     runs-on: [self-hosted, linux, x64, krytis-vps]
     timeout-minutes: 90
     steps:
@@ -64,6 +64,12 @@ jobs:
 
       - name: Install system dependencies
         run: mise bootstrap --yes --update --only packages,task
+
+      - name: Install skopeo
+        # build-live-iso copies the image with it. provision.sh lists it too, but
+        # only a re-run of `mise runner-vps:install` brings that to the live box.
+        # Jobs run as root there.
+        run: command -v skopeo >/dev/null || { apt-get update -qq && apt-get install -y -qq --no-install-recommends skopeo; }
 
       - name: Install Python dependencies
         run: uv sync
