@@ -42,7 +42,8 @@ LIVE_UKI="${usage_live_uki:-auto}"
 LIVE_UKI_CERT="${usage_live_uki_cert:-}"
 BST_PULL=()
 [ "${usage_pull:-false}" = "true" ] && BST_PULL=(--pull)
-# The date written into the filesystems, so the same input gives the same ISO.
+# The date written into the filesystems, so builds don't differ by date. They still
+# aren't byte-identical (docs/skills/live-iso.md).
 # Dakota's value (scripts/live_iso.py there).
 SOURCE_DATE_EPOCH=1321009871
 
@@ -205,8 +206,10 @@ echo "==> [3/4] build.py (seed zstd level ${ZSTD_LEVEL})"
 # unshare --map-root-user: bst shell runs as the calling user, not root, and
 # mkfs.btrfs --rootdir records each file's owner. Without the root-mapped
 # namespace the seed's /etc (shadow and sudoers included) belongs to that
-# user's uid on the installed system (#1941). The first `--` is mise's, the
-# second bst's, so bst doesn't read the command's own options.
+# user's uid on the installed system (#1941). When root runs bst (the krytis-vps
+# runner, the bst2 container) the sandbox is already uid 0, but without the
+# capability the kernel wants for mapping uid 0 again, so it isn't (#1947).
+# The first `--` is mise's, the second bst's, so bst doesn't read the command's own options.
 # REQUIRE_SEALED_UKI: fail unless the image carries its signed UKI, so a
 # signed but unsealed image can't become an ISO that installs a kernel/initrd
 # entry (--allow-unsealed turns it off).
@@ -216,7 +219,7 @@ mise run bst "${BST_PULL[@]}" shell \
     --mount "$(host_path "$WORK/out")" /out \
     --mount "$(host_path "$WORK/live-uki")" /live-uki \
     iso/tools.bst -- -- \
-    unshare --map-root-user \
+    sh -c '[ "$(id -u)" = 0 ] || exec unshare --map-root-user "$@"; exec "$@"' sh \
     env WORK=/build ROOT_WORK=/build TMPDIR=/build \
         SOURCE_DATE_EPOCH="$SOURCE_DATE_EPOCH" \
         SEED_ZSTD_LEVEL="$ZSTD_LEVEL" \

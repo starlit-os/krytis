@@ -98,6 +98,14 @@ Krytis has no `iso/live.bst`, because:
    in Dakota's BuildStream sandbox, and `build.py` now refuses to run as anyone else. The
    first `--` is mise's and the second bst's; with one, bst reads the command's own options
    (`-c`, `--map-root-user`) as its own.
+   **When root runs `bst`** (krytis-vps, the bst2 container), the sandbox is already uid 0,
+   without capabilities, and `unshare` fails with `write failed /proc/self/uid_map: Operation
+   not permitted`. The task skips it there. `build-uid` in the element doesn't help: `bst
+   shell` always takes the caller's uid. Reproduce with `BST_CONTAINER=true mise run build-live-iso`.
+   **Two builds are never byte-identical**, so don't compare checksums across builds: btrfs
+   lays out the compressed data differently, and composefs writes its `oci-manifest-…` stream
+   differently each time. Every other file, owner and mode matched between a user's build, a
+   repeat of it and a root build (2026-12-24). The ESP was identical.
    The task sets `REQUIRE_SEALED_UKI=1`, which makes `build.py` fail if the image has no
    `/boot/EFI/Linux/*.efi`. Without it, a signed but unsealed image would quietly become an
    ISO that installs a kernel/initrd entry. Pass `--allow-unsealed` to build from an
