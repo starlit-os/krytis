@@ -16,8 +16,11 @@ environment:
   SUPPORT_URL: "https://github.com/starlit-os/krytis/issues"
   DOCUMENTATION_URL: "https://github.com/starlit-os/krytis"
   ID: "krytis"
-  VERSION_ID: "%{image-version}"
-  VERSION: "%{image-version} (Krytis Edition)"
+  # The branch only. The full version changes with every image commit, and this
+  # element feeds the initrd, so scripts/oci-assemble.py writes it into the
+  # finished image instead (#2065). It fails unless both start with the branch.
+  VERSION_ID: "%{branch}"
+  VERSION: "%{branch} (Krytis Edition)"
 
 config:
   build-commands:
@@ -28,7 +31,6 @@ config:
     PRETTY_NAME="StarlitOS Krytis"
     VERSION="${VERSION}"
     VERSION_ID="${VERSION_ID}"
-    IMAGE_VERSION="${VERSION_ID}"
     BASE_OS_NAME="Freedesktop SDK %{freedesktop-sdk-flatpak-branch}"
     ID="${ID}"
     ID_LIKE="org.freedesktop.platform"

@@ -32,10 +32,8 @@ fi
 # Raw call, not a #MISE depends — depends is only honored when mise itself
 # dispatches a task, and load-image is commonly run standalone (the
 # documented primary entry point) without `build` in front of it to do this
-# first. Without it, a fresh worktree's first `mise load-image` fails with
-# "Could not find file at /src/include/image-version.yml" (bst's own
-# depends=["generate-image-version"] is equally dormant through the raw
-# call below). See docs/skills/mise.md § Calling other tasks.
+# first. oci-load.sh below stamps the version into the image and fails without
+# the file. See docs/skills/mise.md § Calling other tasks.
 ./mise/tasks/generate-image-version
 
 echo "==> Building oci/krytis/image.bst..."
@@ -53,15 +51,15 @@ TARGET_TAG=localhost/krytis-input:latest
 
 # oci/krytis/image.bst's full cache key is a pure function of its sources and
 # every build dependency's own key, so `bst artifact checkout` for a given key
-# always extracts byte-identical tar content. The key no longer covers how the
-# OCI layer is assembled from it, though (scripts/oci-assemble.py, #2078), so
-# the state file records the assembler's hash too: if both match the last
+# always extracts byte-identical tar content. The key covers neither how the
+# OCI layer is assembled from it (scripts/oci-assemble.py, #2078) nor the version
+# stamped into it (#2065), so the state file records both: if all match the last
 # successful load, and the podman image loaded then is still present by ID
 # (catches `podman rmi`, re-tagging, or another image loaded over the tag),
 # the checkout and load below would be a no-op and are skipped.
 KEY=$(./mise/tasks/bst ${CONTAINER:-} ${PUSH:-} ${PULL:-} show --deps none --format '%{full-key}' oci/krytis/image.bst)
 if [ "$FORCE" != "true" ] && ./scripts/oci-load.sh fresh "$TARGET_TAG" "$STATE_FILE" "$KEY"; then
-    echo "==> ${TARGET_TAG} already matches oci/krytis/image.bst (key ${KEY:0:12}...) and the assembler — skipping load"
+    echo "==> ${TARGET_TAG} already matches oci/krytis/image.bst (key ${KEY:0:12}...) the assembler and the version stamp — skipping load"
     # Refresh the output mtime so mise's own sources/outputs freshness check
     # doesn't re-invoke this task on the next run over an unrelated mtime bump
     # that didn't change the cache key.

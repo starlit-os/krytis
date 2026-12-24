@@ -982,11 +982,10 @@ derived element installs exactly the paths it always did, nothing warns.
 
 `elements/oci/os-release.bst` is the exact pre-refactor shape: a five-path
 `overlap-whitelist` (`/etc/{os-release,system-release,issue}`,
-`/usr/lib/{os-release,system-release}`, lines 3-10), three `install -Dm0644`
-copies out of `core/os-release.bst`'s output (lines 26-28) and two `ln -sf`
-(lines 38-39) — with the only genuinely local work being the two
-`IMAGE_VERSION`/`KRYTIS_COMMIT` lines appended to `os-release`, which survive a
-`location:` rewrite unchanged. The mechanism is already in-tree:
+`/usr/lib/{os-release,system-release}`), three `install -Dm0644`
+copies out of `core/os-release.bst`'s output and two `ln -sf`
+— with no local work left since the version stamp moved to
+`scripts/oci-assemble.py` (#2065). The mechanism is already in-tree:
 `oci/krytis/image.bst:10-15` stages `filesystem.bst` and `os-release.bst` at
 `location: /layer`. Only this application of it is missing.
 
@@ -1555,9 +1554,7 @@ older `main`, so a tip-vs-`main` diff also lists everything `main` gained since 
 downgrades. On #1222 that was 459 rows, including bootc, composefs, tailscale and
 presence-bridge going backwards, none of which the stack touches. Against
 `git merge origin/main` in a throwaway worktree it was 418 rows with one real downgrade.
-`buildstream-sbom` only runs `bst show`, so neither side needs a build. Run `mise run
-generate-image-version` in a fresh worktree first, because `project.conf` includes the file
-it writes.
+`buildstream-sbom` only runs `bst show`, so neither side needs a build.
 
 This is why #1211 (the bump that brought the split) was held rather than merged, until a
 freedesktop-sdk-extra *tag* carried both fixes, since gnome-build-meta pins
@@ -4256,16 +4253,10 @@ inputs. `bst show --format '%{name} %{full-key}' oci/krytis/stack.bst` returned
 all 905 keys byte-identical across both deletions (#942, #954), so no rebuild
 and no image change follows from either.
 
-**Hold the image inputs fixed for that comparison.** `mise run
-generate-image-version` stamps `include/image-version.yml` with the last
-first-parent commit that touched the image's inputs (`elements/`, `files/`,
-`patches/`, `project.conf`, `include/`, `Containerfile*`, `pyproject.toml`/`uv.lock`;
-the list is in the task). Comparing keys across a commit that touches any of them moves
-`core/os-release.bst`, `core/initramfs.bst` and `oci/krytis/stack.bst` for
-reasons unrelated to the change under test. A comment-only `.bst` edit moves
-them as well, because the rule goes by path. `git stash`, re-measure, `git stash pop` at one HEAD
-instead. Commits that touch none of those paths, such as docs, workflows or mise
-tasks, keep the stamp and the keys.
+**Keys compare across commits since #2065.** Before it, the image version was baked into
+`core/os-release.bst`, so any commit that touched an image input moved the keys of
+`core/os-release.bst`, `core/initramfs.bst` and `oci/krytis/stack.bst`, even a
+comment-only `.bst` edit. Expect that noise when one side of a comparison is older.
 
 **The apparent contradiction with `ci-runner.md` § Why every freedesktop-sdk
 artifact pull missed is resolved, not open.** That entry records

@@ -3,11 +3,9 @@
 #MISE hide=true
 
 # The stamp names the last commit that changed what goes into the image, not
-# HEAD. core/os-release.bst and oci/os-release.bst bake it in, so a stamp that
-# moved with every commit gave the top of the graph (os-release, initramfs and
-# the oci/krytis/* assembly elements) a new cache key on every docs-, CI- or
-# task-only commit. Stamped this way, a commit that touches none of the paths
-# below keeps main's keys, so its build is a full cache hit.
+# HEAD, so a docs-, CI- or task-only commit keeps main's version and publish can
+# skip it. The BuildStream graph doesn't read it (#2065): scripts/oci-assemble.py
+# writes it into the finished image's os-release, so it moves no cache key.
 #
 # IMAGE_INPUTS: the BuildStream graph (load-image's `sources` list, with all
 # of include/: image-version.yml is gitignored, so git log never sees it), the
@@ -29,9 +27,8 @@ SDK_VERSION=$(grep '^\s*branch:\s' project.conf | awk '{print $2}')
 
 # A shallow clone (actions/checkout's default depth 1) makes its oldest commit
 # look like it added every path, so the search below would stop at HEAD. Stamp
-# HEAD outright there, which is the old behaviour, and say so. Workflows whose
-# keys must match local builds and bow (cache-warm, publish, bench-cold-build)
-# fetch full history instead.
+# HEAD outright there, which is the old behaviour, and say so. publish fetches
+# full history, because the stamp is the version it ships.
 if [ "$(git rev-parse --is-shallow-repository)" = "true" ]; then
     echo "==> WARNING: shallow clone; stamping HEAD, not the last image-changing commit. Fetch full history (fetch-depth: 0) for a stamp that matches other builds." >&2
     STAMP_COMMIT=$(git rev-parse HEAD)
