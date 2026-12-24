@@ -1045,8 +1045,7 @@ class Installer:
         (bootc 1.17 setup_composefs_uki_boot): the UKI as
         EFI/Linux/bootc/bootc_composefs-<id>.efi, a "uki" entry, systemd-boot
         and the install-time loader.conf and Secure Boot keys. Then the shim
-        chain and MOK request that krytis-fisherman's wrapper adds
-        (live/src/krytis/secure-boot/krytis-post-install-secure-boot.sh).
+        chain and the MOK request.
         """
         image_id = digest.split(':', 1)[1]
         name = f'bootc_composefs-{image_id}.efi'

@@ -24,7 +24,7 @@ HEAVY_LOCK_LIB_MARK='HEAVY_LOCK_LIB_MARK=heavy-lock-lib-v1'
 # other text on its command line: use heavy_job_pids, not pgrep, to wait.
 # KRYTIS_HEAVY_JOB_PATTERN replaces it, for heavy-lock-test.
 # shellcheck disable=SC2034 # read by the scripts that source this
-HEAVY_JOB_PATTERN="${KRYTIS_HEAVY_JOB_PATTERN:-[p]odman build --squash-all|[b]st .*build|[m]ise/tasks/(build|load-image|build-iso|chunkify|generate-disk|boot-test|boot-vm|iso-|[a-z0-9-]+-test)|[q]emu-system.*krytis}"
+HEAVY_JOB_PATTERN="${KRYTIS_HEAVY_JOB_PATTERN:-[p]odman build --squash-all|[b]st .*build|[m]ise/tasks/(build|load-image|build-live-iso|chunkify|generate-disk|boot-test|boot-vm|[a-z0-9-]+-test)|[q]emu-system.*krytis}"
 
 # The heavy jobs running now. Left out: this shell and its ancestors, and
 # every process carrying this library's text on its command line.

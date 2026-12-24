@@ -1409,11 +1409,8 @@ factor for SSH.
 ### Key-only SSH also breaks password-driven *tooling* — override with a lower-numbered drop-in
 
 Third consequence, found in #371: any tool that drives krytis over SSH with a
-password cannot work — and krytis owns one such tool, the live-ISO installer gate.
-`live/src/configure-live-krytis.sh` sets `liveuser:live` with `chpasswd` (under
-`DEBUG=1` only), and `mise/tasks/iso-boot-live` plus
-`scripts/iso-install-fisherman.sh` then log in as `liveuser` with
-`-o PreferredAuthentications=password`. Against a live session still carrying the
+password cannot work. Krytis owned one such tool until #1947, the test of fisherman's ISO,
+which logged in as `liveuser` with `-o PreferredAuthentications=password`. Against a live session still carrying the
 image's pubkey-only policy that login fails, and the failure looks like a boot or
 network problem rather than a policy decision:
 
@@ -1430,9 +1427,9 @@ harness reports a timeout. **Read a "SSH timeout" against a krytis guest as an a
 question first, not a boot failure.** Confirm with `PreferredAuthentications=none`, which
 makes sshd list the methods it will actually accept.
 
-**No client-side mechanism rescues this.** `scripts/e2e-lib.sh`'s
-`e2e_ssh_auth_init` uses `sshpass -p live` when that binary is present and
-otherwise writes a private `SSH_ASKPASS` shim, exporting
+**No client-side mechanism rescues this.** The harness
+used `sshpass -p live` when that binary was present and
+otherwise wrote a private `SSH_ASKPASS` shim, exporting
 `SSH_ASKPASS_REQUIRE=force` (OpenSSH 8.4+) and passing
 `-o NumberOfPasswordPrompts=1`. A krytis host always takes the fallback: it is a
 bootc image with no dnf and no apt, so `sshpass` cannot be installed and is
@@ -1875,7 +1872,7 @@ and for the applied fix.
 ## `boot-test`'s SSH verdict must disable `AuthorizedKeysCommand`, not just override `AuthorizedKeysFile` (#848)
 
 **Symptom.** `mise run boot-test` (and everything that delegates its verdict to it —
-`iso-install-test`, `luks-install-test`, `upgrade-test`, `selfenroll-test`,
+the ISO install tests of the time, `upgrade-test`, `selfenroll-test`,
 `tpm-boot-test`) intermittently wedged at `[3/5] Waiting for SSH`: TCP connects, kex
 completes, sshd advertises `publickey`, then never answers the key offer. Reproduced
 2026-09-14 running #843's ISO gates — three consecutive runs wedged after an earlier

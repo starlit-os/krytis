@@ -269,33 +269,21 @@ as the `mise.md` section records.
 ### The ISO path needs no host root at all
 
 `mise run boot-test` needs a human at the FIDO2 prompt. It is **not** the only way to get
-install-and-boot evidence. The entire live-ISO pipeline is unprivileged end to end:
+install-and-boot evidence. Building and testing the ISO is unprivileged end to end:
 
 ```shell
-mise run build-iso --debug      # podman + the iso-tools container; no sudo
-mise run iso-install-test       # QEMU install from the ISO, then the boot verdict
+mise run heavy-lock -- mise run build-live-iso --pull
+mise run heavy-lock -- mise run live-iso-install-test --live-secure-boot
 ```
 
-Three things that look like they need root do not:
-
-- `mise/tasks/iso-boot-live:81-86` only reaches for `sudo` when `/dev/kvm` is
-  unreadable. It is `crw-rw-rw-` on a normal desktop, so the branch never fires.
-- The `sudo` calls in `scripts/iso-install-fisherman.sh` run **inside the live guest**
-  over SSH, not on the host.
-- `iso-install-test`'s verdict arm is `boot-test --reuse-disk` on the disk the ISO installed
-  to, so it skips `generate-disk` entirely.
-
-Run on 2026-09-24 (#940): `build-iso --debug` 12m → 4.9 GB ISO, `iso-install-test` 3m44s
-→ `==> PASS`, both as detached background jobs with no human present.
-
-**What it does and does not substitute for.** The installed system it boots carries
-`localhost/krytis:latest` as the ISO's offline payload, so a green run *is* real evidence
-that the current image boots. That helps when no one is around to answer the sudo prompt.
-It exercises fisherman's install path, not `bootc install to-disk`, so it does not
-discharge `mise run boot-test`. Cite it as corroboration and leave the owed item standing.
+**What it does and does not substitute for.** The ISO carries the image it was built from
+(the published `:sealed` by default, `--image` for another), so a green run *is* real evidence
+that that image installs and boots with Secure Boot on. It goes through the ISO's installer,
+not `bootc install to-disk`, so it does not discharge `mise run boot-test`. Cite it as
+corroboration and leave the owed item standing.
 
 **Long builds must be detached, not merely backgrounded.** `hub start` without
-`detached: true` ties the process to the broker: a broker restart killed a `build-iso`
+`detached: true` ties the process to the broker: a broker restart killed an ISO build
 run at the 8-minute mark on 2026-09-24, leaving ~20 GB of podman scratch and a half-built
 payload behind (`podman image prune -f` reclaimed it). Pass `detached: true` for anything
 measured in tens of minutes.

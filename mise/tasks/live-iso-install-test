@@ -6,6 +6,7 @@
 #USAGE flag "--live-secure-boot" help="Boot the live ISO with Secure Boot on (Microsoft keys, Krytis's db certificate in MokList), as an ISO with a signed live UKI needs (#1943)"
 #USAGE flag "--extra-mok <cert>" help="With --live-secure-boot, also put this DER certificate in MokList: the throwaway key a test live UKI was signed with"
 #USAGE flag "--media <media>" default="disk" help="How the ISO is attached: disk (as a USB stick, 512-byte sectors) or dvd (a SATA DVD drive, as virtual machine apps do)"
+#USAGE flag "--save-disk <path>" help="After a pass, move the installed disk here for upgrade-test, selfenroll-test (--mode plain) or esp-update-test (--mode encrypted, with its passphrase in <path>.passphrase). Overwrites; same file system as the work directory. One mode only"
 #USAGE flag "--keep" help="Keep the work directory (target disks, varstores, serial logs) after the run"
 
 # The install test for the seed-and-migrate live ISO (#1939), and the gate that the
@@ -45,6 +46,11 @@ case "$MODE" in
     both) MODES=(plain encrypted) ;;
     *) echo "ERROR: --mode is plain, encrypted, tpm or both, not '$MODE'" >&2; exit 1 ;;
 esac
+SAVE_DISK="${usage_save_disk:-}"
+if [ -n "$SAVE_DISK" ]; then
+    [ "${#MODES[@]}" = 1 ] || { echo "ERROR: --save-disk needs --mode plain or --mode encrypted" >&2; exit 1; }
+    SAVE_DISK="$(realpath "$SAVE_DISK")"
+fi
 MEDIA="${usage_media:-disk}"
 case "$MEDIA" in disk|dvd) ;; *) echo "ERROR: --media is disk or dvd, not '$MEDIA'" >&2; exit 1 ;; esac
 [ -f "$ISO" ] || { echo "ERROR: $ISO not found; build it with: mise run build-live-iso --pull" >&2; exit 1; }
@@ -94,6 +100,7 @@ for mode in "${MODES[@]}"; do
         args+=(--live-secure-boot --krytis-cert files/secure-boot/krytis-db.cer)
         [ -n "${usage_extra_mok:-}" ] && args+=(--extra-mok "$(realpath "${usage_extra_mok}")")
     fi
+    [ -n "$SAVE_DISK" ] && args+=(--save-disk "$SAVE_DISK")
     [ "$mode" = encrypted ] && args+=(--encrypt)
     [ "$mode" = tpm ] && args+=(--encrypt --tpm)
     python3 -I scripts/live-iso-install-test.py "${args[@]}" || rc=1

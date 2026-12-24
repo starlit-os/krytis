@@ -186,7 +186,7 @@ config:
       assert_lib 'libfido2\.so\.1' 'libfido2.so.1' \
         'systemd-cryptsetup dlopen()s it for fido2-device=auto, which the UKI
        cmdline always sets, so FIDO2 LUKS unlock silently cannot work and every
-       unlock falls back to a passphrase. See #473 and mise/tasks/luks-install-test.'
+       unlock falls back to a passphrase. See #473 and mise/tasks/luks-boot-test.'
       assert_lib 'libcryptsetup-token-systemd-tpm2\.so' 'libcryptsetup-token-systemd-tpm2.so' \
         'libcryptsetup loads this plugin to activate systemd-tpm2 tokens.'
       assert_lib 'libcryptsetup-token-systemd-fido2\.so' 'libcryptsetup-token-systemd-fido2.so' \

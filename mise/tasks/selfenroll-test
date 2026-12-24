@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #MISE description="Boot an installed sealed disk against a pristine firmware: it must not enrol on its own, and must enrol and come up enforcing when the key entry is picked (#438, #1570)"
-#USAGE flag "--disk <path>" default="/var/tmp/krytis-install.img" help="Installed sealed disk, as left behind by 'mise run iso-install-test'"
+#USAGE flag "--disk <path>" default="/var/tmp/krytis-install.img" help="Installed sealed disk, as saved by 'mise run live-iso-install-test --mode plain --save-disk'"
 #USAGE flag "--keep" help="Keep the workdir (disk copy, varstore, serial log) for inspection"
 
 set -euo pipefail
@@ -45,8 +45,8 @@ KEEP="${CLI_KEEP:-${usage_keep:-}}"
 
 if [ ! -f "${DISK}" ]; then
     echo "ERROR: no installed disk at ${DISK}" >&2
-    echo "  Produce one:  mise run build-iso --sealed --debug && mise run iso-install-test --secure" >&2
-    echo "  iso-install-test leaves the disk in place; this task boots a copy of it." >&2
+    echo "  Produce one:  mise run live-iso-install-test --mode plain --live-secure-boot --save-disk ${DISK}" >&2
+    echo "  This task boots a copy of it." >&2
     exit 1
 fi
 

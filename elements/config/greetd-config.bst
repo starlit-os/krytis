@@ -257,7 +257,7 @@ config:
   # ("Software rendering detected, please use the WLR_RENDERER_ALLOW_SOFTWARE
   # environment variable to proceed", render/egl.c), so umbriel exits with
   # "failed to create fx_renderer" on any machine without a GPU driver: every
-  # VM without virgl, including the live ISO under iso-boot-live. greetd then
+  # VM without virgl, including the live ISO. greetd then
   # falls back to the greeter and the session never starts. niri (smithay,
   # removed in #1567) had no such check, which is why this never came up
   # while niri was the default. It changes nothing where a real GPU driver loads: the variable

@@ -1,6 +1,6 @@
 """Drive a VM's serial console, including shim's MokManager (#1822).
 
-Used by mise/tasks/shim-boot-test (and part 4's iso-boot-live). OVMF puts its
+Used by mise/tasks/shim-boot-test and live-shim-boot-test. OVMF puts its
 serial terminal in ConOut and ConIn, so firmware, shim and MokManager text arrive
 on the serial chardev and MokManager reads keystrokes from it. That replaces
 QEMU `sendkey` plus screenshot OCR with plain text matching.

@@ -12,8 +12,8 @@ its own. The lock code is `scripts/heavy-lock-lib.sh`.
   each other's image without any warning (`docs/skills/mise.md` § Parallel builds on one
   machine share `localhost/krytis:latest`). `load-image-root` likewise shares the root podman
   store.
-- **Fixed ports.** VM tasks forward SSH to fixed host ports: `iso-boot-live` uses 2224
-  (`--ssh-port`), `tpm-install-test` 2250, the filesystem-reformat test 2260 and `boot-vm` 8006.
+- **Fixed ports.** VM tasks forward SSH to fixed host ports: `boot-test` uses 2299
+  (`--ssh-port`) and `boot-vm` 8006.
   A second VM on the same port fails to start. Worse, an SSH probe can reach the *other*
   thread's guest and pass or fail on it.
 - **CPU and memory.** A BuildStream build uses every core. Each VM takes 2 to 4 vCPUs and
@@ -65,32 +65,18 @@ pattern.
 
 ## A VM that outlives its task
 
-- **A VM that outlives its task.** `iso-boot-live` starts QEMU with `-daemonize` and returns,
-so a lock around `mise run iso-boot-live` alone would be released while the VM is still up.
-Hold the lock until the VM exits by waiting on QEMU's pidfile inside the locked command:
+No krytis task leaves a VM running after it returns since #1947. If you start QEMU yourself
+with `-daemonize`, the lock would be released while the VM is still up. Wait for QEMU inside
+the locked command, on its `-pidfile`:
 
 ```shell
-mise run heavy-lock -- bash -c '. scripts/e2e-lib.sh
-  sock=/tmp/krytis-qemu-live.sock
-  trap "e2e_qemu_stop $sock \"live VM\"; exit 143" TERM INT HUP
-  mise run iso-boot-live || { e2e_qemu_stop "$sock" "live VM"; exit 1; }
-  pid=$(cat "$sock.pid" 2>/dev/null) || true
-  [ -n "$pid" ] || { echo "no QEMU pidfile at $sock.pid" >&2; exit 1; }
-  while [ -d "/proc/$pid" ]; do sleep 5 & wait $!; done'
+while [ -d "/proc/$pid" ]; do sleep 5 & wait $!; done
 ```
 
 Check `/proc/<pid>`, not `kill -0`. When QEMU runs as root, `kill -0` from your user
-fails with EPERM, and the loop would end and release the lock straight away. A missing or
-empty pidfile ends the command instead of waiting on `/proc/` forever. The QEMU process
-has daemonized out of the job's process tree, so the trap stops it. The trap is set before
-`iso-boot-live` starts, and a failed start stops QEMU too, so a VM that daemonized before
-the start failed or was interrupted doesn't outlive the lock. `e2e_qemu_stop` does nothing
-when no VM is up. Closing the pane or stopping `heavy-lock` runs it. That sends `quit` on the monitor and
-waits for QEMU to exit, falling back to KILL. Only then is the lock released. Run the
-command in its own Rex pane, do your checks from your shell, and stop the VM the same way
-when you're done: `. scripts/e2e-lib.sh; e2e_qemu_stop /tmp/krytis-qemu-live.sock`. The loop
-then ends and the lock is released. The pidfile is `<monitor>.pid`, so use the matching path
-if you passed `--monitor`.
+fails with EPERM, and the loop would end and release the lock straight away. Fail when the
+pidfile is missing or empty, or the loop waits on `/proc/` forever. The QEMU process has
+daemonized out of the job's process tree, so set a trap that stops it *before* you start it.
 
 ## `remote-build` and the lock
 
@@ -111,31 +97,3 @@ Don't wrap `remote-build` in `heavy-lock`; it refuses to build under it. The wra
 hold this machine's lock for the whole remote build. Two machines doing that to each other
 (or one doing it to itself) would each wait for the other's lock forever. Only
 `--ship-only`, which takes no lock on the build host, runs under `heavy-lock`.
-
-## `iso-boot-live` in a Rex pane
-
-
-Build the debug ISO immediately under its own lock. The debug flag enables
-sshd. On hosts where the current user can read `/dev/kvm`, start the live VM
-immediately too. Otherwise `iso-boot-live` tries sudo, so pause just before
-the second lock. Keep that lock until the daemonized VM exits.
-
-```shell
-rex split -s "$S" -b <thread-block-id> --split=right --ratio 45 \
-  --label "iso-boot-live #<issue>" --keep-open --focus=false -c <worktree> --json -- \
-  bash -c '
-    set -eo pipefail
-    mise run heavy-lock -- mise run build-iso --debug 2>&1 | tee /var/tmp/<issue>-iso-<attempt>.log
-    if [[ ! -r /dev/kvm ]]; then
-      read -rp "Press Enter when ready for the FIDO2 PIN and key touch. " || exit 1
-    fi
-    mise run heavy-lock -- bash /var/tmp/<issue>-iso-live.sh 2>&1 | tee -a /var/tmp/<issue>-iso-<attempt>.log
-  '
-```
-
-Here `/var/tmp/<issue>-iso-live.sh` holds the `bash -c` body of that command. The pane stays
-busy while the VM is up, and stopping the VM as described there ends it and releases the lock.
-
-`iso-boot-live` daemonizes QEMU and returns once SSH answers, leaving the VM up. The agent
-then checks the live session from its own shell, with no root needed: liveuser's password is
-`live` (`scripts/e2e-lib.sh`), and SSH listens on port 2224.

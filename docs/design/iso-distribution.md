@@ -4,7 +4,7 @@ How the live ISO reaches people who are not GitHub-authenticated members of this
 project, and why each part of that path is the way it is.
 
 Implemented by `.github/workflows/build-live-iso.yml`'s `publish_r2` path (#867, #1947).
-Until #1947 the download was fisherman's ISO, from `build-iso.yml`. The seed-and-migrate
+Until #1947 the download was fisherman's ISO. The seed-and-migrate
 ISO took over its name and address, so existing links kept working.
 Operational notes for changing that workflow live in
 `docs/skills/ci-runner.md` § R2 publish (`publish_r2`, issue #867).
