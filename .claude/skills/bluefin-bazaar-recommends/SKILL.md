@@ -127,8 +127,8 @@ Edit `docs/design/bazaar-curated-candidates.md` in place:
   Recount both after every add, drop or move, and update the snapshot line (SHA, date,
   totals).
 - Replace the marker with the `New marker:` line the task printed.
-- Re-check **Currently preinstalled by krytis** against its two sources,
-  `files/flatpak-preinstall/flatpak-preinstall.sh` (`APPS=`) and `live/src/flatpaks`.
+- Re-check **Currently preinstalled by krytis** against its source,
+  `files/flatpak-preinstall/flatpak-preinstall.sh` (`APPS=`).
   That section exists so each preinstalled app can be weighed against the curated
   alternatives. If Bluefin starts recommending an app krytis preinstalls, note it on
   that app's row.

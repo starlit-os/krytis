@@ -119,21 +119,10 @@
   ],
   "packageRules": [
     {
-      // The dockerfile manager keeps the live ISO's third-party bases
-      // (live/Containerfile's debian:trixie initramfs-builder,
-      // live/iso-tools/Containerfile's fedora-minimal) digest-pinned and
-      // current, as dakota-iso 16e6135 does. Their contents end up inside the
-      // ISO, so a retag upstream must arrive as a reviewable PR. Every other
-      // Containerfile is either localhost-built or has its own manager
-      // (Containerfile.runner's customManager), so the manager stays off there.
-      // See docs/skills/dakota-iso.md § Digest-pin the third-party images.
+      // Every Containerfile here is either localhost-built or has its own manager
+      // (Containerfile.runner's customManager), so the dockerfile manager is off.
       "matchManagers": ["dockerfile"],
       "enabled": false,
-    },
-    {
-      "matchManagers": ["dockerfile"],
-      "matchFileNames": ["live/Containerfile", "live/iso-tools/Containerfile"],
-      "enabled": true,
     },
     {
       "matchUpdateTypes": ["digest", "pin", "patch", "minor"],

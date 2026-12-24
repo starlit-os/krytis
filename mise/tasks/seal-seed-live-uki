@@ -8,8 +8,7 @@
 
 # The seed-and-migrate live ISO (#1939) boots shim -> Krytis-signed systemd-boot ->
 # this UKI, so its kernel, initramfs and command line must be one signed file
-# (owner decisions on #1823 step 6 and #1943, 2026-12-09). Like seal-live-uki for
-# the fisherman ISO, it is signed once at publish, with the db key, and attached to
+# (owner decisions on #1823 step 6 and #1943, 2026-12-09). It is signed once at publish, with the db key, and attached to
 # the sealed image's manifest; `mise run build-live-iso` finds it by the image's
 # config digest, so ISO assembly needs no key.
 #
@@ -159,7 +158,7 @@ echo "==> [4/5] Building and signing krytis-seed-live.efi..."
 # Assembled and signed in `bst shell iso/tools.bst`, built from this checkout: ukify,
 # the EFI stub and systemd-sbsign all come from there, and the payload image only
 # supplied files (Codacy on #1997). The key is never visible to the image's code.
-# SOURCE_DATE_EPOCH = db.crt's notBefore, as seal-live-uki does, so the same
+# SOURCE_DATE_EPOCH = db.crt's notBefore, so the same
 # inputs give the same bytes.
 EPOCH=$(python3 -c 'import ssl, sys; print(int(ssl.cert_time_to_seconds(sys.argv[1])))' \
     "$(openssl x509 -in "${KEY_DIR}/db.crt" -noout -startdate | cut -d= -f2)")

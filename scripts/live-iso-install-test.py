@@ -107,6 +107,32 @@ def use_disk(ser, disk):
                  and types.strip().endswith("2"), (out.strip() + " | " + types.strip())[-300:])
 
 
+# #1294: btrfs-progs' mkfs wiped old signatures with buffered writes and then discarded
+# the disk, which dropped them from the page cache. On a disk that ignores the discard,
+# as QEMU's does by default, both LUKS2 headers survived next to the new btrfs, and a
+# reinstall over an encrypted disk failed. elements/overrides/btrfs-progs.bst has the fix.
+# Run with the disk as $1. "trimmed" says mkfs took the discard path; without it the
+# check proves nothing.
+OLD_LUKS = """set -u
+printf pw | cryptsetup luksFormat -q --type luks2 --pbkdf pbkdf2 --pbkdf-force-iterations 1000 --key-file=- "$1"
+echo "before=$(blkid -p -o value -s TYPE "$1")"
+mkfs.btrfs -f -L root "$1" 2>&1 | grep -q 'Performing full device TRIM' && echo trimmed=yes || echo trimmed=no
+echo 3 >/proc/sys/vm/drop_caches
+echo "after=$(blkid -p -o value -s TYPE "$1" 2>&1)"
+echo "luks=$(wipefs -n "$1" | grep -c crypto_LUKS)"
+wipefs -aq "$1"
+"""
+
+
+def old_luks_erased(ser, disk):
+    script = base64.b64encode(OLD_LUKS.encode()).decode()
+    _, out = ser.sh(f"echo {script} | base64 -d | bash -s /dev/{disk}", timeout=120, show=False)
+    facts = dict(re.findall(r"^(\w+)=(.*?)\r?$", out, flags=re.M))
+    check("mkfs.btrfs erases an old LUKS signature on a disk that ignores discards (#1294)",
+          facts == {"before": "crypto_LUKS", "trimmed": "yes", "after": "btrfs", "luks": "0"},
+          str(facts) if facts else out.strip()[-300:])
+
+
 def check(name, ok, detail=""):
     results.append((name, bool(ok)))
     print(f"CHECK {'PASS' if ok else 'FAIL'}: {name} {detail}".rstrip(), flush=True)
@@ -472,6 +498,7 @@ def live(vm, ser, encrypt):
     check("FIDO2 without a security key is refused", st != 0 and "security key" in out,
           out.strip()[:160])
 
+    old_luks_erased(ser, disk)
     if not use_disk(ser, disk):
         return False
 
@@ -538,8 +565,13 @@ def live(vm, ser, encrypt):
     if vm.prompt_keymap:
         st, out = ser.sh(f"d=$(mktemp -d); mount -r /dev/{disk}1 $d && "
                          "cat $d/loader/credentials/krytis.vconsole.cred; umount $d; rmdir $d")
-        check("start-up prompt's keymap on the ESP", "KEYMAP=de" in out and "XKBLAYOUT=de" in out,
-              out.strip()[:200])
+        # A plain install has no passphrase prompt, so the installer writes no layout for one.
+        if encrypt:
+            check("start-up prompt's keymap on the ESP",
+                  "KEYMAP=de" in out and "XKBLAYOUT=de" in out, out.strip()[:200])
+        else:
+            check("no start-up prompt keymap on the ESP of a plain install",
+                  "No such file or directory" in out and "KEYMAP=" not in out, out.strip()[:200])
     else:
         print("  this image has no krytis-initrd-keymap: the start-up prompt is US", flush=True)
     st, out = ser.sh(f"cryptsetup isLuks /dev/{disk}2")
@@ -649,7 +681,14 @@ def installed(vm, ser, encrypt):
         st, out = ser.sh("bootc upgrade --check 2>&1 | tail -3", timeout=300)
         check("bootc upgrade --check: no changes", "No changes in" in out, out.strip())
     st, out = ser.sh("systemctl --failed --no-legend --plain")
-    check("no failed units", st == 0 and not out.strip(), out.strip())
+    failed = out.strip()
+    if failed:
+        # The disk is gone after the run: say why here.
+        ser.sh("for u in $(systemctl --failed --no-legend --plain | cut -d' ' -f1); do "
+               "systemctl status --no-pager -n0 $u; journalctl -b --no-pager -u $u; done; "
+               "coredumpctl list --no-pager; journalctl -b --no-pager | "
+               "grep -iE 'segfault|plymouth|traps:' | tail -40")
+    check("no failed units", st == 0 and not failed, failed)
     st, out = ser.sh("homectl list --no-legend; getent passwd live || echo NO-LIVE")
     check("ada exists and the live user is gone", "ada" in out and "NO-LIVE" in out)
     st, out = ser.sh("cat /etc/vconsole.conf; timedatectl show -p Timezone --value")
@@ -753,6 +792,8 @@ def main():
     p.add_argument("--live-secure-boot", action="store_true")
     p.add_argument("--krytis-cert", default="")
     p.add_argument("--extra-mok", action="append", default=[])
+    # The installed disk for upgrade-test, selfenroll-test and esp-update-test.
+    p.add_argument("--save-disk", default="")
     args = p.parse_args()
     vm = VM(args)
     mode = "encrypted" if args.encrypt else "plain"
@@ -799,6 +840,17 @@ def main():
     passed = sum(ok for _, ok in results)
     verdict = "PASS" if results and all(ok for _, ok in results) else "FAIL"
     print(f"==> RESULT ({mode}): {verdict} {passed}/{len(results)}", flush=True)
+    if args.save_disk and verdict == "PASS":
+        os.replace(vm.path("target.raw"), args.save_disk)
+        # Of a disposable VM: esp-update-test types it to unlock a copy of the disk.
+        secret = args.save_disk + ".passphrase"
+        if os.path.lexists(secret):
+            os.unlink(secret)
+        if args.encrypt:
+            fd = os.open(secret, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+            with os.fdopen(fd, "w") as f:
+                f.write(PASSPHRASE)
+        print(f"==> saved the installed disk as {args.save_disk}", flush=True)
     return 0 if verdict == "PASS" else 1
 
 

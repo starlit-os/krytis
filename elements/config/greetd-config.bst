@@ -233,12 +233,16 @@ config:
   # imports that whole environment into the user manager before umbriel.service
   # starts, and environment.d seeds the user manager at its own start. So
   # anything activated in between saw XDG_CURRENT_DESKTOP=niri.
+  #
+  # EDITOR (#2236): systemd's edit commands and the root escalation tool find
+  # nano by name, but git falls back to `vi`, which the image doesn't have.
   - |
     install -Dm644 /dev/null \
       "%{install-root}%{sysconfdir}/environment"
     cat > "%{install-root}%{sysconfdir}/environment" <<'EOF'
     XDG_SESSION_TYPE=wayland
     LIBSEAT_LOGLEVEL=debug
+    EDITOR=nano
     EOF
 
   # XCURSOR_THEME/XCURSOR_SIZE duplicate files/umbriel/input.toml's
@@ -257,7 +261,7 @@ config:
   # ("Software rendering detected, please use the WLR_RENDERER_ALLOW_SOFTWARE
   # environment variable to proceed", render/egl.c), so umbriel exits with
   # "failed to create fx_renderer" on any machine without a GPU driver: every
-  # VM without virgl, including the live ISO under iso-boot-live. greetd then
+  # VM without virgl, including the live ISO. greetd then
   # falls back to the greeter and the session never starts. niri (smithay,
   # removed in #1567) had no such check, which is why this never came up
   # while niri was the default. It changes nothing where a real GPU driver loads: the variable

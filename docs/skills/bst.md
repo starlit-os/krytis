@@ -982,11 +982,10 @@ derived element installs exactly the paths it always did, nothing warns.
 
 `elements/oci/os-release.bst` is the exact pre-refactor shape: a five-path
 `overlap-whitelist` (`/etc/{os-release,system-release,issue}`,
-`/usr/lib/{os-release,system-release}`, lines 3-10), three `install -Dm0644`
-copies out of `core/os-release.bst`'s output (lines 26-28) and two `ln -sf`
-(lines 38-39) — with the only genuinely local work being the two
-`IMAGE_VERSION`/`KRYTIS_COMMIT` lines appended to `os-release`, which survive a
-`location:` rewrite unchanged. The mechanism is already in-tree:
+`/usr/lib/{os-release,system-release}`), three `install -Dm0644`
+copies out of `core/os-release.bst`'s output and two `ln -sf`
+— with no local work left since the version stamp moved to
+`scripts/oci-assemble.py` (#2065). The mechanism is already in-tree:
 `oci/krytis/image.bst:10-15` stages `filesystem.bst` and `os-release.bst` at
 `location: /layer`. Only this application of it is missing.
 
@@ -1555,9 +1554,7 @@ older `main`, so a tip-vs-`main` diff also lists everything `main` gained since 
 downgrades. On #1222 that was 459 rows, including bootc, composefs, tailscale and
 presence-bridge going backwards, none of which the stack touches. Against
 `git merge origin/main` in a throwaway worktree it was 418 rows with one real downgrade.
-`buildstream-sbom` only runs `bst show`, so neither side needs a build. Run `mise run
-generate-image-version` in a fresh worktree first, because `project.conf` includes the file
-it writes.
+`buildstream-sbom` only runs `bst show`, so neither side needs a build.
 
 This is why #1211 (the bump that brought the split) was held rather than merged, until a
 freedesktop-sdk-extra *tag* carried both fixes, since gnome-build-meta pins
@@ -2608,7 +2605,7 @@ The cooldown script compares the newest candidate C (the working tree after the 
   - **The gate.** `CI passed` must be `pass`. A skipped rollup is not enough (Codacy, #1904). Every other check must be `pass` or `skipping`. `CI passed` (`scripts/ci-rollup.sh`) waits for every pull_request workflow on the head, `Build changed elements` included. Its build job is skipped only when the planner found no targets, and a failed plan or build fails the rollup. The wider filter adds the checks that aren't workflows here, CodeQL and Codacy. `Proof` is legitimately `skipping` on tracking PRs (#1899). The ruleset itself still requires only `Static gates` and `Diff vulnerabilities vs base`, so this gate is stricter than what a human merge needs.
   - **A refused or blocked merge doesn't fail the job.** Blockers go to the job log. A refusal is a `::warning::` (stale head, conflict, ruleset). The hold/replace decision then runs as if nothing merged, so a red held update can't block a cooled successor forever. The next hourly run retries.
   - **The PR note carries no transient state.** It shows only `Ready-At`, `Merge-At` and the opt-out, so a blocked merge never edits the PR It has one merge sentence, chosen once, so an opted-out head, or one without `Merge-At`, never also claims that it merges itself.
-  - **Opted out with `TRACKING_AUTOMERGE: "false"`** in the job-level `env:`: `track-linux-cachyos` (kernel bumps need a boot test), `track-core-junctions` (a junction bump can break downstream elements) `track-microsoft-dbx` (needs `seal-uki` + `enroll-test`) and `track-installer-bundle` (changes fisherman, so it needs an ISO install test). Their PRs still go ready at 12h, and the note says they need a manual merge.
+  - **Opted out with `TRACKING_AUTOMERGE: "false"`** in the job-level `env:`: `track-linux-cachyos` (kernel bumps need a boot test), `track-core-junctions` (a junction bump can break downstream elements) `track-microsoft-dbx` (needs `seal-uki` + `enroll-test`) and. Their PRs still go ready at 12h, and the note says they need a manual merge.
   - **Exempt first-party updates** get `Merge-At` = First-Seen, so they merge on the first run after CI passes.
   - **A head without `Merge-At`** (committed before 2026-12-05) never merges itself until a tracking run recommits it.
   - **The merge uses the tracking App token** that the cooldown step already holds. GitHub signs the merge commit it creates, which satisfies `required_signatures`.
@@ -2673,9 +2670,9 @@ sources, and neither does fetching: only staging runs them." This section used t
 the fetch claim. Use `source checkout`, which stages, as the check.
 
 **Krytis exposure** (re-run 2026-11-15; `grep -rlE 'kind: (patch|patch_queue)$' elements`
-against the `track` matrix in `.github/workflows/track-bst-sources.yml`). Seven tracked
+against the `track` matrix in `.github/workflows/track-bst-sources.yml`). Six tracked
 elements carry `kind: patch` sources. Since the 2026-10-21 run, `desktop/oo7.bst` dropped
-its patches and `desktop/seance.bst` joined the list (seance left the image in #1868):
+its patches and `desktop/seance.bst` joined the list (seance left the image in #1868). `overrides/vim.bst` left it in #2236:
 
 - `core/efitools.bst`: two patches and `track: master`, so every upstream commit is a
   candidate.
@@ -2686,7 +2683,6 @@ its patches and `desktop/seance.bst` joined the list (seance left the image in #
 - `desktop/ananicy-cpp.bst`
 - `desktop/noctalia.bst`
 - `desktop/seance.bst` (removed in #1868)
-- `overrides/vim.bst`
 
 The same holds for patched elements that a task updates instead of `bst source track`:
 `desktop/greetd.bst` (`tarball-update`) and `desktop/ghostty.bst` (`ghostty-update`).
@@ -4257,16 +4253,10 @@ inputs. `bst show --format '%{name} %{full-key}' oci/krytis/stack.bst` returned
 all 905 keys byte-identical across both deletions (#942, #954), so no rebuild
 and no image change follows from either.
 
-**Hold the image inputs fixed for that comparison.** `mise run
-generate-image-version` stamps `include/image-version.yml` with the last
-first-parent commit that touched the image's inputs (`elements/`, `files/`,
-`patches/`, `project.conf`, `include/`, `Containerfile*`, `pyproject.toml`/`uv.lock`;
-the list is in the task). Comparing keys across a commit that touches any of them moves
-`core/os-release.bst`, `core/initramfs.bst` and `oci/krytis/stack.bst` for
-reasons unrelated to the change under test. A comment-only `.bst` edit moves
-them as well, because the rule goes by path. `git stash`, re-measure, `git stash pop` at one HEAD
-instead. Commits that touch none of those paths, such as docs, workflows or mise
-tasks, keep the stamp and the keys.
+**Keys compare across commits since #2065.** Before it, the image version was baked into
+`core/os-release.bst`, so any commit that touched an image input moved the keys of
+`core/os-release.bst`, `core/initramfs.bst` and `oci/krytis/stack.bst`, even a
+comment-only `.bst` edit. Expect that noise when one side of a comparison is older.
 
 **The apparent contradiction with `ci-runner.md` § Why every freedesktop-sdk
 artifact pull missed is resolved, not open.** That entry records
@@ -4751,7 +4741,7 @@ This installs the `.flatpakrepo` file to `/usr/share/flatpak/remotes.d/` — the
 
 That file is also the ISO's Flathub trust root. The element is a `kind: remote` import that pins the descriptor's sha256 (`3371dd25…` as of 2026-11-02, the same digest dakota-iso and finpilot pin), so its `GPGKey=` only changes through a reviewed junction bump. **flatpak applies `remotes.d/*.flatpakrepo` by itself, and that wins over `remote-add --if-not-exists`.** When a root flatpak process (no system helper) first opens the default system repo, `_flatpak_dir_ensure_repo` adds every descriptor in `/etc/flatpak/remotes.d/` and `/usr/share/flatpak/remotes.d/` that isn't a remote yet, and records it in the repo config's `core.xa.applied-remotes`. `remote-add` loads its LOCATION first, then lists the remotes (which runs `ensure_repo`). So with the descriptor present, `--if-not-exists` returns without using LOCATION at all. Checked 2026-11-02 in `localhost/krytis:latest`: a descriptor rewritten to `Url=https://attacker.invalid/repo/` was ignored, the config showed `xa.applied-remotes=flathub;`, and `remote-add` without `--if-not-exists` failed with `Remote flathub already exists`. The shipped `localhost/krytis-installer` repo config has the same `xa.applied-remotes=flathub;`. Two consequences:
 
-- `live/src/install-flatpaks.sh` used to pass `https://dl.flathub.org/repo/flathub.flatpakrepo`. That was a build-time download whose content was discarded, not the trust root it looked like. It now passes the image's own file and fails if the file is missing or empty (#1455). Don't vendor a second copy under `live/src/` the way dakota-iso `222a5dc` did: flatpak would ignore it.
+- Fisherman's ISO (deleted in #1947) used to pass `https://dl.flathub.org/repo/flathub.flatpakrepo` to `remote-add`. That was a build-time download whose content was discarded, because flatpak applies the image's own file first (#1455). Don't vendor a second copy the way dakota-iso `222a5dc` did: flatpak would ignore it.
 - Once a remote is in `xa.applied-remotes`, flatpak never re-reads its descriptor. A rotated `GPGKey=` in a newer image doesn't reach a `/var/lib/flatpak` that already applied the old one. That covers installed systems, and also the live build's `--mount=type=cache` seed, which copies `repo/config` along with the objects.
 
 ## Flatpak Pre-install Service Pattern
@@ -5331,20 +5321,31 @@ Requirements for cache hit:
 
 **Limitation:** The local override element CANNOT use `(@):` to include YAML files from the sub-project — includes are resolved within the current project only. All configuration must be inlined.
 
-## Junction override: hiding gvim's desktop entry
+## Patching a junction element, and the image's editor
 
-fdsdk's `components/vim.bst` builds vim with an unpatched autotools `./configure` — no `--disable-gui` flag is set, so `configure` autodetects X11/GTK in the build sandbox and builds both `vim` and `gvim`, installing **two** desktop files: `runtime/vim.desktop` and `runtime/gvim.desktop`. fdsdk already carries a local patch (`patches/vim/vim-not-show-in-gnome.patch`) that sets `NoDisplay=true` on `vim.desktop` (the terminal one) — but leaves `gvim.desktop` untouched, so gvim shows up as a stray app-menu entry.
+**Copy the junction's own patches when you mirror an element to add one.** A `kind: patch`
+path resolves in the current project and can't reach into the junction's `patches/`
+directory. `overrides/vim.bst` did this from #241 to #2236, to hide `gvim.desktop` with
+`NoDisplay=true`. `overrides/btrfs-progs.bst` is the live example of the pattern.
 
-Fix: override `components/vim.bst` (same `overrides/<name>.bst` pattern as `btrfs-progs.bst`) with an element identical to upstream's, plus one extra `kind: patch` source that sets `NoDisplay=true` on `gvim.desktop` the same way. The original `vim-not-show-in-gnome.patch` must also be copied into `patches/vim/` locally — a `kind: patch` source path is resolved within the current project, it cannot reach into the fdsdk junction's `patches/` directory.
+**Before you patch an element, check whether the image needs it.** The vim override carried
+two patches and a tracking job for an editor that nothing in the image depended on. By
+2026-12 the image shipped `gvim.desktop` but no `gvim` binary, so one of the patches hid an
+entry that couldn't launch anything.
 
-```yaml
-# elements/freedesktop-sdk.bst
-config:
-  overrides:
-    components/vim.bst: overrides/vim.bst
-```
+**nano is the only editor in the image (#2236)**, from `freedesktop-sdk.bst:components/nano.bst`,
+with no krytis copy to maintain. Two different lookups have to find it:
 
-Insertion point in both `vim.desktop` and `gvim.desktop` is identical: add `NoDisplay=true` on the line before `Type=Application`.
+- systemd's edit commands try `editor`, `nano`, `vim`, then `vi` when `$EDITOR` is unset,
+  and sudo-rs tries `/usr/bin/editor`, `/usr/bin/nano`, then `/usr/bin/vi`. Neither needs
+  configuration, even as root.
+- git falls back to `vi` alone, so `/etc/environment` sets `EDITOR=nano`
+  (`config/greetd-config.bst`).
+
+micro was the owner's first choice, but fdsdk, fdsdk-extra and gnome-build-meta don't
+package it (2026-12-23). Its release binaries are built with the Go of their release day
+(v2.0.15: go1.23.12), and `go_mod_vendor` rejects its `go.mod`: the plugin only parses
+`replace` lines that name the replaced version.
 
 ### fdsdk codecs-extra: linker path, not a rebuild
 
@@ -5547,10 +5548,8 @@ mid-build corrupts that build — the same class of mistake as removing a runnin
 Build scratch is unambiguous garbage the moment its build dies. VM scratch is not, so
 `clean-cache` gates it twice (#913):
 
-- **Age.** `--min-age <hours>`, default 24. `iso-boot-live` *reuses* `/var/tmp/krytis-install.img`
-  when it already exists (`truncate -s 64G` only when absent) — that file is how a live-ISO
-  install is handed to `iso-boot-installed`, not garbage. Reaping it throws the install away;
-  the next `iso-boot-live` then starts from an empty disk.
+- **Age.** `--min-age <hours>`, default 24. A kept install disk (`--keep`, `--save-disk`,
+  `--reuse-disk`) is what the next test boots, not garbage.
 - **Open in a running process.** Checked against `ps -eo args=`, because **mtime does not
   advance while a VM runs**: qemu creates the disk up front and writes only through its own
   fd. A long boot-test would otherwise look stale to any age gate. `boot-test` line 374

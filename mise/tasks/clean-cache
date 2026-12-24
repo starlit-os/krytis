@@ -99,11 +99,8 @@ fi
 # old, were sitting in 48G of /var/tmp debris on a dev box while this task
 # reclaimed 13G of buildah dirs beside them (#913).
 #
-# iso-boot-live's disks differ in kind: it creates them only when absent
-# (`truncate -s 64G`) and otherwise *reuses* them, which is how a live-ISO
-# install is handed to `iso-boot-installed`. Reaping one throws away that
-# install, not just garbage — so the age gate is the safety, and the next
-# iso-boot-live run starts from an empty disk.
+# A disk saved with `live-iso-install-test --save-disk` is an install someone may
+# still want, not just garbage, so the age gate is the safety.
 #
 # The name list, not a blanket `krytis-*`, is what bounds this to our own
 # debris — /var/tmp also holds systemd-private-* dirs and whatever else a user
@@ -251,7 +248,7 @@ RECLAIMABLE=$(podman system df --format '{{.Reclaimable}}' 2>/dev/null | head -1
 echo "==> Dangling images: ${DANGLING} (podman reports ${RECLAIMABLE:-unknown} reclaimable across all images)"
 
 # ── 4. Installer scratch ─────────────────────────────────────────────────────
-# fisherman — the ISO's bootc installer — works in /sysroot/.fisherman-scratch:
+# fisherman, the live ISO's installer until 2026-12-24 (#1947), worked in /sysroot/.fisherman-scratch:
 # a throwaway root podman store (containers-root/) plus the oci-cache it pulled
 # the payload into, and a var-tmp-override it bind-mounts over /var/tmp to get
 # room during the install. All three are write-once. On a machine installed in

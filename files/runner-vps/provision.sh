@@ -18,30 +18,7 @@ apt-get update -qq
 
 # Same package set as Containerfile.runner's apt list (bubblewrap + BST's
 # native-dep set from mise.toml's [bootstrap.packages] apt: entries), plus
-# podman. podman was unused by cache-warm.yml (the only workflow this box
-# ran) when first installed for parity against a future publish.yml
-# migration; build-iso.yml (#844) is that future arriving — mksquashfs,
-# mtools, dosfstools and rclone are the additional host tools it needs
-# that no workflow on this box required before:
-#   - squashfs-tools: mksquashfs, run on the host inside `podman unshare`/
-#     as root, never inside a container (iso-sd-boot.sh's
-#     _ns_build_squashfs).
-#   - dosfstools + mtools: mkfs.fat + mcopy/mmd, used by
-#     live/src/build-iso.sh to assemble the FAT ESP image without a loop
-#     mount (unprivileged-container-friendly).
-#   - rclone: uploaded the sealed ISO to Cloudflare R2 (#867) until #2168
-#     moved that upload to a hosted publish-r2 job, which pins
-#     its own rclone in mise.toml. No workflow on this box needs it now; it
-#     stays only until the next re-provision drops it.
-#     Unpinned, but not floorless, unlike the rest of this list: the
-#     `provider = Cloudflare` value the workflow sets arrived in rclone
-#     v1.59.0 (2022-07-09, "New S3 providers"). Trixie ships 1.60.1, which
-#     clears it. If this box is ever rebuilt on an older base, check that
-#     first — an unsupported provider value degrades to generic-S3
-#     behaviour rather than failing loudly.
-# xorriso/implantisomd5 are deliberately NOT installed here — build-iso.yml
-# routes both through the iso-tools container it builds itself
-# (ISO_TOOLS_IMAGE), so the host never needs them.
+# podman, and what else the workflows on this box run on the host.
 # nftables is required, not optional, despite apt only listing it as a
 # netavark Recommends: --no-install-recommends never pulls it in on its
 # own, but netavark (podman's default rootful network backend on Debian)
@@ -58,6 +35,9 @@ apt-get update -qq
 # images once `verify-composefs-digest` checks the digest directly — the
 # version-pinning premise issue #794 cites (#524) was itself reverted by
 # #527. Whatever Debian trixie's apt carries is fine.
+# skopeo: build-live-iso.yml copies the published image with it, checking the
+# signature against the repo's policy (mise/tasks/build-live-iso). Trixie's
+# 1.18.0 handles that policy.
 # procps: `vmstat`, which bench-cold-build.yml samples CPU steal, iowait and
 # swap with. Debian marks it `important`, not `required`, so a minimal cloud
 # image need not carry it.
@@ -75,10 +55,7 @@ apt-get install -y -qq --no-install-recommends \
     sudo \
     podman \
     nftables \
-    squashfs-tools \
-    mtools \
-    dosfstools \
-    rclone \
+    skopeo \
     procps
 
 # Swap: Contabo's Debian image (the box until #1145) shipped none at all, which

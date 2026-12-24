@@ -45,9 +45,8 @@ carry. Other text in Stake is free. **AI policy**: exactly `Yes`, `Partial` or `
 
 | Upstream | Repo | Stake | AI policy | Rules in brief |
 |---|---|---|---|---|
-| vim | `github.com/vim/vim` | Own patch `elements/overrides/vim.bst` (krytis policy, not upstreamable). | Yes | Disclose AI use. An **`Assisted-by: <tool>` trailer is required**. The PR template has "AI involvement is disclosed" / "No AI was used" boxes. No ban. |
 | greetd | `git.sr.ht/~kennylevinsen/greetd`, `github.com/kennylevinsen/greetd` (mirror) | Vuln-remediation patches `elements/desktop/greetd.bst`. | Partial | No project rule. **SourceHut's ToS bans LLM-written or LLM-assisted code, tickets and emails** on the platform. Patches go to `greetd-devel@lists.sr.ht`. |
-| freedesktop-sdk | `gitlab.com/freedesktop-sdk/freedesktop-sdk` | Junction. `elements/overrides/vim.bst` and `elements/overrides/btrfs-progs.bst` mirror its elements. `elements/core/efitools.bst` keeps two of its dropped patches. | No | Nothing in the repo, wiki or the freedesktop.org CoC. Commit subjects are capitalised, imperative, ≤ 50 characters. |
+| freedesktop-sdk | `gitlab.com/freedesktop-sdk/freedesktop-sdk` | Junction. `elements/overrides/btrfs-progs.bst` mirrors one of its elements. `elements/core/efitools.bst` keeps two of its dropped patches. | No | Nothing in the repo, wiki or the freedesktop.org CoC. Commit subjects are capitalised, imperative, ≤ 50 characters. |
 | efitools | `git.kernel.org/pub/scm/linux/kernel/git/jejb/efitools.git` | Patches `elements/core/efitools.bst`. | No | Nothing in the tree. Patches go to `sbsigntools@groups.io`, kernel-style with `Signed-off-by` [INFERENCE]. |
 | btrfs-progs | `git.kernel.org/pub/scm/linux/kernel/git/kdave/btrfs-progs.git`, `github.com/kdave/btrfs-progs` (issues, PRs) | Own patch `elements/overrides/btrfs-progs.bst` (#1302). Bug report kdave/btrfs-progs#1198 (open as of 2026-11-04). Its fix kdave/btrfs-progs#1199 was closed unmerged on 2026-11-02 in favour of the maintainer's kdave/btrfs-progs#1200 (open as of 2026-11-15). | No | Nothing in the tree. Patches go to linux-btrfs@vger.kernel.org or as GitHub PRs, and it cites the kernel's DCO. Its own commits carry `Assisted-by: LLM (<role>)` trailers. The kernel's policy (no agent `Signed-off-by`; it dropped `Assisted-by` on 2026-10-14) is context. |
 | Plymouth | `gitlab.freedesktop.org/plymouth/plymouth` | Backport of someone else's open merge request, `elements/overrides/plymouth.bst` (#2142). | No | Nothing in the tree. |
@@ -59,8 +58,8 @@ carry. Other text in Stake is free. **AI policy**: exactly `Yes`, `Partial` or `
 | noctalia | `github.com/noctalia-dev/noctalia` | Patches on `elements/desktop/noctalia.bst` (#1253, and #1784, not proposed as of 2026-12-08; the former `kitten-lily/noctalia` fork pin went in #1502). The fork's prompter was proposed as noctalia-dev/noctalia#4951 (issue noctalia-dev/noctalia#4950); both were closed unmerged on 2026-11-02 as out of scope, not over AI use. | No | No rule, though contributors have asked for one (noctalia-dev/noctalia#4380). Only "Do not machine translate strings". Conventional Commits. A bot enforces the PR template. |
 | omarchy-mxcontrol | `github.com/zachwilke/omarchy-mxcontrol` | Own patches `elements/desktop/noctalia-plugin-mx-control.bst`: one proposed as zachwilke/omarchy-mxcontrol#18 (#1220), and one as suggested changes in a review on zachwilke/omarchy-mxcontrol#16, taken as `7432d3e` (#1316). | No | No contributor docs or templates. The owner's own commits carry `Co-Authored-By: Claude …` and `Cursor Agent` trailers, so AI-assisted work is visibly normal there. |
 | community-plugins | `github.com/noctalia-dev/community-plugins` | Own patch `elements/desktop/noctalia-plugin-mx-control.bst` on its Luau: one feature not proposed. noctalia-dev/community-plugins#1073 (#1316) merged on 2026-10-20 and its patch was dropped. | No | No AI rule. A required attestation says the code is "not obfuscated, minified, or generated", which is about readability. "No unreviewed machine/LLM translations". A bot enforces the PR template. **A PR changing someone else's plugin is drafted until its author replies.** The README waives the author's sign-off for fixes. |
-| bootc | `github.com/bootc-dev/bootc` | `elements/config/starlit-update.bst` works around bootc#2422. #1232 and #545 track bootc PRs. | Yes | Human review is required. **An LLM must not add `Signed-off-by`.** Use `Assisted-by: AI` / `Generated-by: AI` **without model names** (REVIEW.md says the opposite). No `Co-developed-by`. Over ~500 lines, file a design issue first. |
-| Podman | `github.com/podman-container-tools/podman` | containers/podman#27779 and containers/podman#28038 (multistage builds ignore a local image), `docs/skills/krytis-live-config.md`. | Yes | Org-wide LLM policy. **No verbatim LLM output in issues, comments or PR text.** A PR checkbox says they are human-written. Assisted code is fine, but "remove … LLM metadata". Violations can mean bans. DCO is mandatory. |
+| bootc | `github.com/bootc-dev/bootc` | bootc-dev/bootc#2422 (its workaround was removed in #1232) and bootc-dev/bootc#2786 (#1934). #545 tracks bootc's UKI addons. | Yes | Human review is required. **An LLM must not add `Signed-off-by`.** Use `Assisted-by: AI` / `Generated-by: AI` **without model names** (REVIEW.md says the opposite). No `Co-developed-by`. Over ~500 lines, file a design issue first. |
+| Podman | `github.com/podman-container-tools/podman` | containers/podman#27779 and containers/podman#28038 (multistage builds ignore a local image), `docs/skills/mise.md`. | Yes | Org-wide LLM policy. **No verbatim LLM output in issues, comments or PR text.** A PR checkbox says they are human-written. Assisted code is fine, but "remove … LLM metadata". Violations can mean bans. DCO is mandatory. |
 | container-libs | `github.com/podman-container-tools/container-libs` | podman-container-tools/container-libs#34 and podman-container-tools/container-libs#625 (Fulcio workflow identity) gate #418. | Yes | Same org-wide policy as Podman. |
 | fish-shell | `github.com/fish-shell/fish-shell` | fish-shell/fish-shell#8553 (conf.d order), `docs/skills/mise.md`. | Yes | **Ban.** "We do not accept contributions created with generative artificial intelligence tools", covering PRs, issues, comments and artwork. |
 | Pangolin CLI | `github.com/fosrl/cli` | `elements/core/pangolin-cli.bst` works around fosrl/cli#27. Tracked in #915. | Yes | AI allowed, but **disclosure is required** in the PR template and the bug form. A CLA goes in every PR body. |
@@ -87,8 +86,7 @@ Grouped by what happens to an AI-assisted krytis patch sent as-is:
 - **Refused, whatever the disclosure:** niri, fish-shell, COSMIC, greetd (SourceHut ToS),
   rust-lang/rust (unless pre-arranged), and GNOME modules with a Loupe-style ban. Here a
   patch must be human-written, or it stays a downstream carry.
-- **Accepted with the trailer krytis already writes:** vim (requires `Assisted-by:`).
-  Fedora recommends the same trailer.
+- **Trailer krytis already writes:** Fedora recommends it.
 - **Accepted with disclosure in another form:** Renovate (extent, plus who replies), polkit
   (tool and extent), Pangolin CLI (template field).
   The trailer helps, but the PR body still needs the statement.
@@ -108,19 +106,6 @@ matches krytis's Upstream Gate.
 
 Policy texts and evidence, one subsection per row, in table order. "Checked" lists where
 nothing was found, so an absence is evidenced and not assumed.
-
-### vim
-
-- [CONTRIBUTING.md](https://github.com/vim/vim/blob/master/CONTRIBUTING.md) "Using AI":
-  "When using AI for contributions, please disclose this." AI code must pass
-  `test_codestyle.vim`.
-- [AGENTS.md](https://github.com/vim/vim/blob/master/AGENTS.md): "**`Assisted-by:` is
-  required** when AI was used." It also says `Signed-off-by:` is required, but CONTRIBUTING
-  and the PR template call sign-off "recommended but not required". The commit format is
-  strict: `Problem:` / `Solution:` lines plus `closes:` trailers.
-- Decided in [vim#21318](https://github.com/vim/vim/issues/21318): "Let's use
-  `Assisted-by: <tool>`".
-- As of: CONTRIBUTING.md `632abba51f` (2026-08-23), AGENTS.md `ce7c78578f` (2026-10-14).
 
 ### greetd
 

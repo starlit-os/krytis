@@ -13,8 +13,8 @@ heavy job per machine at a time. Coordinate before you start one, both so the jo
 interfere with each other and so the machine's resources go to one job at a time.
 
 **Heavy jobs** are `mise run build`, `load-image`, `remote-build` (it occupies melog),
-`build-iso`, `chunkify`, `generate-disk`, and anything that boots a VM. That includes
-`boot-test`, `boot-vm`, `iso-boot-live`, `iso-e2e-test`, `oomd-test`, `upgrade-test`, and the
+`build-live-iso`, `chunkify`, `generate-disk`, and anything that boots a VM. That includes
+`boot-test`, `boot-vm`, `live-iso-install-test`, `oomd-test`, `upgrade-test`, and the
 `tpm-*`, `luks-*`, `shim-*` and other `*-test` tasks that start QEMU. Static checks
 (`docs-links`, `update-path-check`, `tracking-scripts-test`, `heavy-lock-test`) and short `compositor-smoke`
 runs are light and can overlap.
@@ -54,14 +54,13 @@ The lock only covers jobs started under it. Two gaps remain:
   thread that doesn't know about the lock. Before you start, check for one:
 
   ```shell
-  pgrep -af '[p]odman build --squash-all|[b]st .*build|[m]ise/tasks/(build|load-image|build-iso|chunkify|generate-disk|boot-test|boot-vm|iso-|[a-z0-9-]+-test)|[q]emu-system.*krytis'
+  pgrep -af '[p]odman build --squash-all|[b]st .*build|[m]ise/tasks/(build|load-image|build-live-iso|chunkify|generate-disk|boot-test|boot-vm|[a-z0-9-]+-test)|[q]emu-system.*krytis'
   ```
 
   The brackets stop the pattern from matching itself (`docs/skills/heavy-lock.md` § Jobs
   the lock doesn't see).
-- **A VM that outlives its task.** `iso-boot-live` starts QEMU with `-daemonize` and returns,
-  so a lock around `mise run iso-boot-live` alone would be released while the VM is still up.
-  Hold the lock until QEMU exits: `docs/skills/heavy-lock.md` § A VM that outlives its task.
+- **A VM that outlives its task** isn't covered by the lock. If you start QEMU with
+  `-daemonize`: `docs/skills/heavy-lock.md` § A VM that outlives its task.
 
 `remote-build` takes the lock itself. Tag its image with `--tag localhost/krytis:gh<issue>`.
 Don't wrap `remote-build` in `heavy-lock`; it refuses to build under it
@@ -189,8 +188,3 @@ to the worker. If the anchor is unclear, ask the coordinator for those IDs.
 
 Use the Enter prompt for `generate-disk`, which needs sudo. A signing touch
 alone never calls for an Enter prompt.
-
-### `iso-boot-live` the same way
-
-The pane recipe for the debug ISO and the live VM, with the lock held until the VM exits:
-`docs/skills/heavy-lock.md` § `iso-boot-live` in a Rex pane.

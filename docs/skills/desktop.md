@@ -512,9 +512,7 @@ until #1567 removed it (§ niri was removed (#1567) below).
   of the three holds a session. `mise run greeter-config-seed-test` covers the seven
   starting states.
 - **The live ISO autologins into Umbriel.** `[initial_session] command =
-  "start-umbriel"`, the same launcher upstream's `umbriel.desktop` names. See
-  `docs/skills/krytis-live-config.md` § The live session autologins into Umbriel,
-  not niri (#1566).
+  "start-umbriel"`, the same launcher upstream's `umbriel.desktop` names.
 
 What had to change around it:
 
@@ -526,7 +524,7 @@ What had to change around it:
   and environment.d seeds the manager when it starts. The compositor sets its
   own: Umbriel `setenv()`s `umbriel` and imports it.
 - **Umbriel needs `WLR_RENDERER_ALLOW_SOFTWARE=1` on machines without a GPU driver.**
-  Found on the first `iso-boot-live` run (2026-11-10). In a VM with no virgl, wlroots finds
+  Found on the live ISO in a VM (2026-11-10). In a VM with no virgl, wlroots finds
   only llvmpipe and refuses it: `[render/egl.c:325] Software rendering detected, please use
   the WLR_RENDERER_ALLOW_SOFTWARE environment variable to proceed`, then umbriel logs
   `failed to create fx_renderer`, `umbriel.service` exits 1, and greetd shows the greeter
@@ -536,7 +534,7 @@ What had to change around it:
   renderer, it never picks one, so real GPUs are unaffected. With it set, the same VM
   reached an Umbriel session with noctalia and `xdg-desktop-portal-umbriel` running.
   `compositor-smoke --shipped-config` passed on the same head, so it is no guard for this;
-  `iso-boot-live` is.
+  `live-iso-install-test` is.
 - **The noctalia skel themes Umbriel, not niri.** `files/noctalia-skel/settings.toml`
   lists the `umbriel` template instead of `niri`. `config/umbriel-skel.bst` already
   seeds the tier-1 config that template needs (#982).
@@ -823,7 +821,7 @@ default session (#1566). The unit orders `After=systemd-tmpfiles-setup.service s
 ### Carrying a local patch (if needed again)
 
 If a local fix is needed before it lands upstream, add a `kind: patch` source after the
-`git_repo` source, same pattern as `overrides/vim.bst`:
+`git_repo` source, same pattern as `overrides/btrfs-progs.bst`:
 
 ```yaml
 - kind: patch
@@ -1793,8 +1791,8 @@ bootc constructs the BLS (Boot Loader Specification) entry title from os-release
 
 **Pitfall:** If `VERSION_ID` equals the codename (e.g. `"Krytis"`) and `PRETTY_NAME` already includes that name (e.g. `"StarlitOS Krytis"`), the entry shows `StarlitOS Krytis (Krytis)` — redundant. Without `IMAGE_VERSION`, the BLS conf filename leaks into the title as a third segment.
 
-**Fix pattern** (in `elements/core/os-release.bst`):
-- Set `VERSION_ID` to `%{image-version}` (e.g. `25.08.202606201613`) — a real version number
+**Fix pattern** (`elements/core/os-release.bst` writes the branch; `scripts/oci-assemble.py` stamps the full version into the finished image, #2065):
+- Set `VERSION_ID` to the full image version (e.g. `25.08.202606201613`) — a real version number
 - Set `IMAGE_VERSION` to the same value so bootc has an explicit version field
 - Make `PRETTY_NAME` static (e.g. `"StarlitOS Krytis"`) so the codename is preserved in the human display name independent of `VERSION_ID`
 - Keep the codename in `VERSION` for human-readable context (e.g. `"25.08.202606201613 (Krytis Edition)"`)
@@ -4002,12 +4000,11 @@ refresh. Non-obvious points:
   Zed and the JetBrains IDEs are listed, then intercepted by `bazaar.yaml` + `hooks.py`
   and redirected to Homebrew. krytis has neither, so those rows can't be copied as they
   are.
-- **krytis preinstalls Flatpaks through two paths that have drifted apart.** The image's
-  `files/flatpak-preinstall/flatpak-preinstall.sh` installs Bazaar and Zed (#1319), and
-  reaches existing installs too. The live ISO's `live/src/flatpaks`, inherited from
-  dakota-iso's Bluefin list, bakes in 11 more (Papers, Loupe, Showtime, Flatseal and
-  others). So a system installed from the ISO has them, and a system reached by
-  `bootc switch` doesn't. Check both files before claiming what "krytis preinstalls".
+- **Krytis preinstalls Flatpaks in one place since #1947:**
+  `files/flatpak-preinstall/flatpak-preinstall.sh` (Bazaar and Zed, #1319), on first boot.
+  Fisherman's ISO also baked in 11 more from Bluefin's list (Papers, Loupe, Showtime, Flatseal
+  and others), so a system installed from it has them and one installed from the current ISO
+  doesn't.
 - **flathub.org is blocked from the cloud-agent sandbox.** The Flathub API
   (`/api/v2/appstream/<id>`) works on a dev machine only. From the sandbox, get app
   summaries from the AppStream metainfo in the `github.com/flathub/<id>` packaging repo,

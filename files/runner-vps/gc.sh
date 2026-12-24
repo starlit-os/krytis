@@ -64,9 +64,8 @@ fi
 # `mise run runner-vps:gc`, which arrives over SSH from a dev machine and
 # knows nothing about the runner's scheduling. That gap is not theoretical:
 # the first dry run of this script, executed while an ISO build was in
-# flight, correctly proposed deleting localhost/krytis-installer:latest and
-# localhost/iso-tools:latest — both of which that build had just created and
-# was still using. A real run would have broken it.
+# flight, correctly proposed deleting two images that build had just created
+# and was still using. A real run would have broken it.
 #
 # Runner.Worker exists only for the duration of a job, so its presence means
 # a job is running. When this script IS that job, GITHUB_ACTIONS=true and
@@ -111,9 +110,7 @@ else
 fi
 
 # --- Dangling podman images -------------------------------------------------
-# Untagged layers orphaned when a tag is rebuilt or moved. build-iso.yml
-# rebuilds localhost/krytis-installer and the iso-tools image on every run,
-# so each dispatch strands the previous build's layer set. Dangling-only: an
+# Untagged layers orphaned when a tag is rebuilt or moved. Dangling-only: an
 # image still referenced by a tag, a running container, or another project
 # on this shared box is never a candidate.
 echo "==> Dangling images:"
@@ -121,14 +118,8 @@ podman images --filter dangling=true --format '    {{.ID}} {{.Size}}' 2>/dev/nul
 run podman image prune -f
 
 # --- krytis build intermediates ---------------------------------------------
-# localhost/krytis:iso-payload (8.23G) is produced by `mise run build-iso`
-# and is absent from build-iso.yml's own "Clean up local images" list, so it
-# survives every run. That list is the durable fix and is corrected
-# alongside this script; this is the backstop for images already stranded,
-# and for any run killed before its cleanup step could execute.
-#
-# Safe unconditionally: each is rebuilt from the published image on the next
-# dispatch, and podman refuses to remove an image a running container uses.
+# Left by the fisherman ISO build, which is gone (#1947). Nothing makes or uses
+# these any more, so this list can go once the box has run it once.
 for tag in \
     localhost/krytis:iso-payload \
     localhost/krytis-installer:latest \

@@ -25,7 +25,7 @@ the record of what had to be added and where it came from:
 | `ostree` | BST artifact checkout backend | transitively via `core/bootc.bst`. `ostree-minimal` is deliberately *not* in `dev-tools.bst`: it overlaps the full `components/ostree.bst` at `oci/krytis/runtime.bst` (#49) |
 | `containers-storage` config | Rootful podman already present; needs correct storage config | **still unverified** — the one row of this table nobody has checked on a booted image |
 
-Rootful podman, skopeo, `fallocate` (via `util-linux-full`), `vim`, `wget2`, `jq`, `bash`, `sudo` are already present.
+Rootful podman, skopeo, `fallocate` (via `util-linux-full`), `nano`, `wget2`, `jq`, `bash`, `sudo` are already present.
 
 ---
 
@@ -84,11 +84,10 @@ Prefer pulling from the junction over duplicating build logic.
 rest of the core utilities.
 
 `stacks/dev-tools.bst` is the self-build stack, and it grew past the original sketch —
-it now also carries the ISO-build host tools (`squashfs-tools`, `mtools`, `dosfstools`,
-`rsync`) for `mise run build-iso` and the VM-boot-test tools (`dev/qemu.bst`,
-`dev/ovmf.bst`, `dev/virt-firmware.bst`) for `mise run boot-vm` / `boot-test` (#382).
-`buildah` and `xorriso` have no freedesktop-sdk component and run from a podman
-build-tools container instead (see `docs/skills/mise.md` § ISO build task).
+it now also carries the VM-boot-test tools (`dev/qemu.bst`,
+`dev/ovmf.bst`, `dev/virt-firmware.bst`) for `mise run boot-vm` / `boot-test` (#382), and
+`squashfs-tools`, `mtools`, `dosfstools` and `rsync`, which fisherman's ISO build needed on
+the host until #1947. The ISO build now brings its own tools (`elements/iso/tools.bst`).
 
 `stacks/dev-tools.bst` is pulled into the OCI image by `oci/krytis/stack.bst`. Since the
 image is developer-targeted, no project option gate is needed.

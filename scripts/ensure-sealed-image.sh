@@ -18,7 +18,7 @@
 # keeps the label, so a rechunked :sealed stays fresh. See
 # docs/skills/secure-boot.md § Sealed-image freshness is a label, not `Created`.
 #
-# Callers: mise/tasks/push --sealed, mise/tasks/build-iso --sealed. Run from the
+# Caller: mise/tasks/push --sealed. Run from the
 # repo root (it invokes ./mise/tasks/seal-uki and reads the seal inputs).
 #
 # With an image ref as $1, the freshness half is skipped and that image is only

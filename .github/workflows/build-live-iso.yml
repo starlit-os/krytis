@@ -4,7 +4,7 @@ name: Build seed-and-migrate live ISO
 # installer, built from the published, already signed :sealed image by
 # `mise run build-live-iso`. publish_r2=true also makes it the public download,
 # https://iso.ririi.dev/krytis-live-sealed.iso (#1947). It replaced fisherman's ISO
-# (build-iso.yml) there under the same name, so old links keep working.
+# there under the same name on 2026-12-24, so old links keep working.
 #
 # Manual only. Run it after publish.yml, so the download has the newest image.
 #
@@ -40,8 +40,8 @@ env:
 jobs:
   build-live-iso:
     name: Build seed-and-migrate live ISO (VPS)
-    # krytis-vps: BuildStream and skopeo are already set up there (cache-warm.yml),
-    # and the build needs about three image sizes of disk under output/.
+    # krytis-vps: BuildStream is already set up there (cache-warm.yml), and the
+    # build needs about three image sizes of disk under output/.
     runs-on: [self-hosted, linux, x64, krytis-vps]
     timeout-minutes: 90
     steps:
@@ -59,11 +59,17 @@ jobs:
           # docs/skills/ci-runner.md § CI installs only the mise tools a job runs.
           # oras: build-live-iso looks up the signed live UKI referrer (#1943).
           install_args: python uv oras
-          # krytis-vps only; see build-iso.yml's step of this name (#1127).
+          # krytis-vps only, so the tools are already in /root/.local/share/mise (#1127).
           cache: false
 
       - name: Install system dependencies
         run: mise bootstrap --yes --update --only packages,task
+
+      - name: Install skopeo
+        # build-live-iso copies the image with it. provision.sh lists it too, but
+        # only a re-run of `mise runner-vps:install` brings that to the live box.
+        # Jobs run as root there.
+        run: command -v skopeo >/dev/null || { apt-get update -qq && apt-get install -y -qq --no-install-recommends skopeo; }
 
       - name: Install Python dependencies
         run: uv sync

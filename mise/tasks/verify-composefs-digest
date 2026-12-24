@@ -26,7 +26,7 @@ set -euo pipefail
 # O_TMPFILE-capable /var/tmp for its own ukify phase; give the recompute step the same
 # one rather than trusting whatever bootc version ${IMAGE} happens to carry.
 
-# Same $@-then-usage_ fallback as verify-iso-payload/boot-test: mise does not parse
+# Same $@-then-usage_ fallback as boot-test: mise does not parse
 # #USAGE for a child script invoked as a plain path (seal-uki calls this directly).
 CLI_IMAGE=""
 while [ $# -gt 0 ]; do

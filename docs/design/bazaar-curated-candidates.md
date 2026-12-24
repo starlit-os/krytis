@@ -77,10 +77,11 @@ each `appids.list`. Every list change has to satisfy five rules:
    Memorize was caught.
 2. No ID is also in `files/bazaar/blocklist.yaml`, because the blocklist wins and the
    tile never renders. It blocks Flatpaks krytis already ships natively
-   (`me.proton.Pass`, `app.zen_browser.zen`, `org.vim.Vim`, `org.freedesktop.fwupd`),
-   plus Bazaar itself and `com.discordapp.Discord`. Vim and
-   fwupd were agreed in
-   [this reply](https://github.com/starlit-os/krytis/issues/245#issuecomment-5888011213).
+   (`me.proton.Pass`, `app.zen_browser.zen`, `org.freedesktop.fwupd`),
+   plus Bazaar itself and `com.discordapp.Discord`. fwupd was
+   agreed in
+   [this reply](https://github.com/starlit-os/krytis/issues/245#issuecomment-5888011213),
+   together with Vim, which came off the blocklist when the image dropped vim (#2236).
 3. The modern schema only.
 4. No `image:` under `banner:` unless branding art lands in the same change.
 5. A list change touches only `files/bazaar/curated.yaml` and this doc. If it has to
@@ -92,20 +93,18 @@ These are listed so they can be weighed against the curated page: keep one
 preinstalled, or move it to a recommendation. Only Zed is also in Bluefin's curated list
 above, and its row there is dropped because it's preinstalled.
 
-krytis preinstalls Flatpaks through two paths, and they don't install the same set:
+krytis preinstalls Flatpaks through one path since #1947. Fisherman's ISO, deleted then, had a
+list of its own:
 
 | Path | File | What gets it |
 |---|---|---|
 | Image first boot | `files/flatpak-preinstall/flatpak-preinstall.sh` | Every krytis system, including one reached by `bootc switch`. It installs **Bazaar and Zed**. Each app is installed once per system, so an app added to `APPS` also reaches existing installs (#1319). |
-| Live ISO | `live/src/flatpaks`, baked into the squashfs by `live/src/install-flatpaks.sh` | The live session, and installs made from the ISO. The file header says the installer copies them to the target offline (`flatpak_var_path` in `live/src/configure-live-krytis.sh`). |
+| Fisherman's ISO (until #1947) | its own list, from the dakota-iso fork's Bluefin list | Systems installed from that ISO. The current ISO adds nothing to the image's list. |
 
-So a system installed from the ISO has all 12 entries (Bazaar included) plus Zed from its
-first boot, while a system that reached krytis by `bootc switch` has only Bazaar and Zed.
-Zed is deliberately left out of the ISO list: the first-boot script reaches ISO installs
-anyway, and the ISO would otherwise carry Zed's `org.freedesktop.Sdk` runtime.
-`live/src/flatpaks` came over with the dakota-iso fork's
-Bluefin list. Nothing in `files/` or `elements/`
-depends on any entry in it: no MIME default or config references them.
+So a system installed from fisherman's ISO has all 12 entries below (Bazaar included) plus Zed,
+while one installed from the current ISO, or reached by `bootc switch`, has only Bazaar and
+Zed. Nothing in `files/` or `elements/` depends on any of the others: no MIME default or
+config references them.
 The "no native …" notes below come from the image's `.desktop` inventory:
 `grep -E '^/\./usr/share/applications/.*\.desktop' files/fakecap-manifest.tsv`.
 
@@ -126,7 +125,7 @@ The "no native …" notes below come from the image's `.desktop` inventory:
 
 ### Decided
 
-These were preinstalled on the ISO and have been removed from `live/src/flatpaks`:
+These were preinstalled on fisherman's ISO and were dropped from its list before it retired:
 
 | App | Decision | Links |
 |---|---|---|
@@ -190,8 +189,7 @@ alternative:
 |---|---|---|
 | **Steam** | Nothing else gives access to a Steam library. Heroic and Lutris cover other stores. Steam Link stays dropped, because Moonlight/Sunshine-style streaming is the free alternative. | [Flathub](https://flathub.org/apps/com.valvesoftware.Steam) · `com.valvesoftware.Steam` |
 
-Removing an app from `live/src/flatpaks` only affects new ISO builds and the installs
-made from them. Systems already installed keep their copy in `/var/lib/flatpak`.
+Systems already installed keep the apps that came with fisherman's ISO in `/var/lib/flatpak`.
 
 ## The list
 

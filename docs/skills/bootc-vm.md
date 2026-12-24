@@ -1019,22 +1019,14 @@ The dev stack ships `swtpm socket` and `swtpm_setup` alongside QEMU. Krytis trac
 `dev/libtpms.bst` and `dev/swtpm.bst` locally because freedesktop-sdk-extra 26.08.4
 passes `--disable-hardening` to swtpm. Keep hardening enabled on updates.
 
-For `iso-boot-live --tpm-socket`, pass the Unix control socket of a running
-`swtpm socket --tpm2` process. Restart the emulator for each boot and reuse
-the same state directory to preserve the guest TPM. Both tests
-prefer host tools. `tpm-install-test` needs host QEMU and falls back to running
-only swtpm in Fedora. `tpm-boot-test` runs the whole VM in Fedora if plain
+Restart the emulator for each boot and reuse
+the same state directory to preserve the guest TPM
+(`live-iso-install-test --mode tpm` does). `tpm-boot-test` prefers host tools and runs the whole VM in Fedora if plain
 OVMF, QEMU or the required emulator is missing. Its `--no-tpm` control skips
 the emulator check. It still uses Podman to extract the UKI from the sealed image.
 
 Set `TPM_TEST_IMAGE` to a Fedora image to exercise the container path even on
-a host with swtpm. In either mode, `tpm-install-test` gives the installer private
-disk and scratch paths so even a probe-only run leaves other tests' disks alone.
-
-The probe and install are separate live boots. Pass the control socket through
-`iso-e2e-test --tpm-socket` for the install too. The GUI probe runs unprivileged
-and must report the TPM unusable (#1276). Fisherman validates the explicit TPM
-recipe as root and needs to see a TPM there.
+a host with swtpm.
 
 On Fedora 43 the legacy 2 MiB OVMF pair exposed a TPM to Linux but supplied
 no EFI TPM event log. The stub did not measure the UKI. Prefer the matching
@@ -1318,9 +1310,8 @@ claim that an arbitrary old tag matches the current input; the operator owns tha
 
 **Hit on real hardware, 2026-10-13, bootc 1.17.1, composefs backend, sealed UKI.**
 Upstream bug [bootc-dev/bootc#2422](https://github.com/bootc-dev/bootc/issues/2422),
-open as of 2026-10-14. A comment there from 2026-10-09 reports the same trigger on
-bootc 1.17.1. Tracked in #1232 (sub-issue of #483), which holds the removal condition
-for krytis's workaround and the upstream issues to watch.
+fixed for this trigger in v1.17.5 (see the end of this section). A comment there from
+2026-10-09 reports the same trigger on bootc 1.17.1. krytis tracked it in #1232.
 
 **Trigger:** staging an update while another one is still staged (not yet rebooted
 into). On 2026-10-13, `starlit-update.service` staged `5d1be652…` at 08:40, and a
@@ -1365,16 +1356,21 @@ marker lives in `/run/composefs/staged-deployment` (tmpfs), so a deployment that
 failed to finalize is no longer "staged" after the reboot. Re-run `bootc upgrade` to
 stage it again.
 
-**Prevention in krytis:** `files/starlit-update/bootc-upgrade.sh`, the `ExecStart=`
-of `starlit-update.service`, exits without upgrading when `bootc status --format=json`
-reports a non-null `.status.staged`, so the daily timer stages at most one update per
-reboot. Without it, any machine left up through two image publishes hit the trigger by
-itself. A manual `bootc upgrade` on top of a timer-staged update is still unguarded:
-before running one, check `bootc status` for a staged entry, and reboot first if there
-is one. The #2422 reporter's alternative, `bootc delete-deployment <staged-verity>`
-before re-staging, was rejected for the timer. It removes the pending update before
-pulling, so a failed pull leaves nothing staged, and it runs more code from the same
-buggy release.
+**Fixed in bootc v1.17.5** by [bootc-dev/bootc#2630](https://github.com/bootc-dev/bootc/pull/2630),
+which clears the staged boot entries before writing new ones. It doesn't mention #2422,
+which is still open as of 2026-12-23. Checked on 2026-12-23 in two Secure Boot VMs made from
+the same sealed install, each staging two different versions with `bootc switch` and no
+reboot in between:
+
+| Running bootc | Reboot after the second staging | `bootc status` afterwards | First staged deployment |
+|---|---|---|---|
+| 1.17.7 | into the second image, `running`, no failed units | works | gone from `/sysroot/state/deploy` |
+| 1.17.4 | back into the old image, `bootc-finalize-staged` failed | fails with the error above | still there |
+
+So `starlit-update.service` runs `bootc upgrade` directly again. From #1230 to #1232 a
+wrapper skipped the upgrade while an update was staged. A machine still *running* v1.17.4 or
+older has the bug until it reboots into a newer image, and one that already broke needs the
+recovery above.
 
 ## dracut files belong in the bootc element, not initramfs element
 
@@ -1394,78 +1390,30 @@ The `Containerfile` has a commented line for setting a debug root password:
 
 After uncommenting: `mise run lint && mise run generate-disk`.
 
-## Two install paths, two tests: `boot-test` vs `iso-install-test`
+## Two install paths, two tests: `boot-test` vs `live-iso-install-test`
 
 `mise run boot-test` installs with `bootc install to-disk --via-loopback` straight
 from a local image. That is *not* how a user installs Krytis, and it exercises
-none of the ISO machinery: no `/OCI` payload layout, no `media-input.json`
-receipt, no live installer, no `recipe.json`, no `targetImgref`. `mise run iso-install-test` boots the live ISO
-in QEMU and drives fisherman over SSH, which is the real path — so it is the only
-test that can catch a broken payload embed, a recipe that does not match the receipt, or an imgref that
-sends the installed system to the wrong upgrade stream.
+none of the ISO: no seed, no installer service, no copied bootc boot setup, no account.
+`mise run live-iso-install-test` boots the ISO in QEMU and installs through the installer's
+own service ([`live-iso.md`](live-iso.md) § The install test).
 
 | Command | Exercises |
 |---|---|
 | `mise run boot-test` | image → disk (`bootc install to-disk`), boot, health |
 | `mise run boot-test --secure` | the same under enforcement, signed image |
-| `mise run iso-install-test` | ISO → live session → fisherman → disk, boot |
-| `mise run iso-install-test --secure` | as above, installed disk under enforcement |
-| `mise run iso-install-test --secure --expect-fail` | enforcement refuses an unsigned install |
-| `mise run luks-install-test` | ISO → fisherman → **encrypted** disk, boot, answer the passphrase; asserts the root partition carries the Discoverable Partitions GUID |
-| `mise run tpm-install-test` | First boots the live ISO with swtpm and **fails** if the installer's probe would offer TPM2 enrollment (#1276; `--probe-only` stops there). Then ISO → fisherman with the GUI's former TPM default (`tpm2-luks-passphrase`) → encrypted disk, and **two** boots of the same disk against one swtpm state; reports whether fisherman's first-boot TPM2 enrollment ran and whether boot 2 unlocked without a prompt. That half reports by default; `--expect <outcome>` makes it a gate, `--reuse-disk` skips the install |
+| `mise run live-iso-install-test --mode plain` | ISO → live session → installer → disk; the installed disk boots with Secure Boot on |
+| `mise run live-iso-install-test --mode encrypted` | the same with a passphrase, answered at both start-up prompts |
+| `mise run live-iso-install-test --mode tpm` | the same with TPM unlock, recovery and removal across boots |
 | `mise run luks-boot-test` | synthetic LUKS2 disk + real UKI — the boot half, no installer |
 
-Two things about the ISO variants that are easy to get wrong:
-
-**The two phases need different firmware.** The live ISO is deliberately unsigned
-(#371 Design Gate: signing it would not make it bootable under stock Secure Boot
-anyway, since the firmware does not trust krytis's keys until an install has
-enrolled them). So phase 1 boots the ISO with **plain** OVMF and only phase 2, the
-installed disk, boots with `.ovmf-vars-secure.fd` and enforcement. Running phase 1
-under enforcement is a guaranteed false negative, not a stricter test. `--secure`
-therefore means "enforce on the installed disk", and dropping it gives the
-"a sealed payload is still a valid ordinary image" case — which is a real
-acceptance criterion, not a lesser variant.
-
-**It needs a `--debug` ISO.** sshd is disabled in the live session unless the ISO
-was built with `mise run build-iso --debug`, and the install is driven over SSH.
-`--debug` becomes `DEBUG=1` in `live/src/configure-live-krytis.sh`, which is what
-sets `liveuser`'s password to `live`, symlinks `sshd.service` into
-`multi-user.target.wants`, and writes `/etc/ssh/sshd_config.d/05-live-debug.conf`
-to lift krytis's pubkey-only sshd policy for the live session only (see
-docs/skills/pam.md). Without it the run dies ~2 minutes in with
-`kex_exchange_identification: Connection reset by peer`, or on a readiness probe
-that keeps getting `Permission denied (publickey)` — both read like a network
-fault. So `iso-install-test` and `luks-install-test` pre-flight the ISO rather
-than wait for that: they locate the squashfs with `scripts/iso-squashfs-offset.py`
-and `unsquashfs -offset … -cat` the drop-in straight out of the image, failing in
-seconds with "built without `--debug`" when it is absent.
-
-**The QEMU/fisherman orchestration is all in-repo.** `mise/tasks/iso-e2e-test`
-owns the run and numbers its four phases: `iso-boot-live` boots the ISO under
-plain OVMF and waits for a serial readiness marker (`KRYTIS_LIVE_READY`) *and*
-then a real SSH login; `scripts/iso-install-fisherman.sh` writes the recipe,
-uploads it, and runs `fisherman` over SSH;
-`iso-boot-installed` boots the resulting disk (adding `q35,smm=on` and
-`-global driver=cfi.pflash01,property=secure,value=on` under `--secure`); and
-`iso-verify-boot` reads the verdict off the serial log.
-
-`iso-install-test` and `luks-install-test` run only the first half —
-`iso-e2e-test --install-only`, which stops after the install and leaves
-`/var/tmp/krytis-install.img` in place — and then delegate the verdict to
-`boot-test --reuse-disk`, because `iso-verify-boot` waits for
-`Reached target … Graphical` on serial and a sealed system can never print it
-(§ A sealed image's console goes to tty0 … below). Both still check every
-prerequisite — ISO present, `.ovmf-vars-secure.fd` present under `--secure`, qemu
-present, the `--debug` drop-in present, `sfdisk` for the LUKS gate — *before* the
-tens-of-minutes run starts, and every enrolled varstore is copied to scratch
-before boot (`iso-boot-installed --ovmf-vars-override`, and `boot-test` for the
-delegated verdict), so an enforcing boot never writes back to
-`.ovmf-vars-secure.fd`.
+Fisherman's `iso-install-test`, `luks-install-test` and `tpm-install-test` did this until
+#1947. They drove the installer over SSH, so they needed a `--debug` ISO: the shipped one
+could never be the one tested. The credentials-over-SMBIOS root shell removed that split.
 
 ## A sealed image's console goes to tty0, so an interactive prompt is invisible on serial
 
-Cost two 16-minute gate runs while building `luks-install-test`. The gate reported
+Cost two 16-minute runs while building an encrypted-install test. The gate reported
 *"no LUKS passphrase prompt ever appeared"* against a system that was prompting
 perfectly well.
 
@@ -1483,8 +1431,7 @@ which is a *healthy* boot, not a hang. It used to end two lines later, at
 from the shipped image; see
 [`docs/skills/secure-boot.md`](secure-boot.md) § The systemd-boot@ serial banner is
 a debug artefact. The prompt was written to a framebuffer nobody was reading.
-**Absence of expected output on serial is not evidence of absence** — the same trap
-`iso-install-test` documents for its verdict, met again one layer down.
+**Absence of expected output on serial is not evidence of absence.**
 
 **Fix: inject `console=ttyS0` through systemd-stub's SMBIOS cmdline-extra.** The stub
 accepts additions when Secure Boot is *not* enforcing, and refuses them when it is —
@@ -1685,8 +1632,6 @@ qemu_launch_hostfwd 2299 launch_qemu   # sets SSH_PORT
   second attempt starts clean. Verified 2026-10-21 by having the launch function grab
   its own port before the first QEMU start: QEMU failed on 2299, the helper relaunched
   it on 2300, and `ss` showed QEMU holding 2300.
-- `tpm-install-test` uses only `hostfwd_port_free`: it already probes right before
-  each launch, and a relaunch would also have to restart its swtpm.
 
 ## Guest-side probes run uutils coreutils: write them for it, or use python3
 

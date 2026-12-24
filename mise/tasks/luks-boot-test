@@ -6,7 +6,7 @@
 #USAGE flag "--keep" help="Keep the workdir (disk images, serial logs) for inspection"
 
 # The gate that would have caught a LUKS install being unbootable. No other gate
-# encrypts anything: boot-test, iso-install-test, selfenroll-test and upgrade-test all
+# encrypted anything then: boot-test, selfenroll-test and upgrade-test all
 # use a plain disk, so the entire unlock path shipped unexercised and the first symptom
 # was a physical machine sitting on a plymouth splash for 90 seconds and dropping to
 # an emergency console nobody could log into (root is locked).

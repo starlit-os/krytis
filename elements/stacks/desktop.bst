@@ -317,9 +317,8 @@ depends:
   # installed at most once per system: a per-app ledger in
   # /var/lib/flatpak/.krytis-preinstalled/ lets a newly added app reach
   # existing installs while an uninstalled one stays gone (#1319).
-  # The bootc-installer flatpak (org.bootcinstaller.Installer) is never
-  # added to the OCI image — it only lives in the live ISO overlay — so no
-  # removal service is needed. Closes #66; resolves #175 installer concern.
+  # The installer is never in the OCI image, only in the live ISO
+  # (iso/installer.bst). Closes #66; resolves #175 installer concern.
   - config/flatpak-preinstall.bst
 
   # ── Bazaar config ───────────────────────────────────────────────────────

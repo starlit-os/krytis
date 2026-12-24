@@ -7,7 +7,7 @@
 # The gate every other test was missing. systemd-pcrphase-initrd.service is guarded
 # by ConditionSecurity=measured-os, which is only satisfied when systemd-stub
 # measured the UKI — and that needs a TPM. QEMU has none in boot-test,
-# selfenroll-test, upgrade-test or iso-install-test, so the unit is silently SKIPPED
+# selfenroll-test or upgrade-test, so the unit is silently SKIPPED
 # in all of them and they pass on an image that reboot-loops on real hardware (#466).
 #
 # It carries FailureAction=reboot-force, so a failed measurement is not a degraded

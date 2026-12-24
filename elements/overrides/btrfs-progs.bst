@@ -8,8 +8,8 @@ kind: autotools
 # it discards the device (#1294). Since v6.16.1 the discard comes second, and
 # BLKDISCARD drops the unwritten zeroes from the page cache. On a device that
 # ignores the discard, the previous filesystem's signatures survive. A reinstall
-# over an encrypted disk then keeps both LUKS2 headers, and fisherman's plain
-# remount fails with "unknown filesystem type 'crypto_LUKS'". Upstream tracking:
+# over an encrypted disk then keeps both LUKS2 headers, and a plain
+# mount fails with "unknown filesystem type 'crypto_LUKS'". Upstream tracking:
 # #1302.
 #
 # The second patch, projectbluefin/dakota's

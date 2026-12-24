@@ -33,6 +33,9 @@ ODD = b"\x00\xff\xfe\x00\x80krytis\x00\xc3("
 # Per-run name, so two runs on one machine never touch each other's images.
 TEST_REPO = f"localhost/krytis-oci-load-test-{os.getpid()}"
 TEST_TAG = f"{TEST_REPO}:latest"
+COMMIT = "c" * 40
+STAMP = ("26.08.202612230102", COMMIT)
+OS_RELEASE = b'NAME="StarlitOS"\nVERSION="26.08 (Krytis Edition)"\nVERSION_ID="26.08"\nID="krytis"\n'
 
 
 def artifact_tar(records, entries, architecture="amd64"):
@@ -70,6 +73,7 @@ SAMPLE_ENTRIES = [
     ("usr/bin/sudoedit", "symlink", b"", False, "sudo"),
     ("usr/lib", "dir"),
     ("usr/lib/odd", "file", b"x"),
+    ("usr/lib/os-release", "file", OS_RELEASE),
 ]
 SAMPLE_RECORDS = [
     {"path": "etc/shadow", "type": "file", "mode": 0o400, "uid": 0, "gid": 0, "xattrs": {}},
@@ -81,8 +85,15 @@ SAMPLE_RECORDS = [
 ]
 
 
-def assemble(data, outdir):
-    return ASM["assemble"](io.BytesIO(data), str(outdir))
+def assemble(data, outdir, stamp=STAMP):
+    return ASM["assemble"](io.BytesIO(data), str(outdir), stamp)
+
+
+def layer_file(outdir, name):
+    config = json.loads((Path(outdir) / "index.json").read_text())["manifests"][0]["digest"].split(":")[1]
+    manifest = json.loads((Path(outdir) / "blobs/sha256" / config).read_text())
+    with tarfile.open(Path(outdir) / "blobs/sha256" / manifest["layers"][0]["digest"].split(":")[1]) as t:
+        return t.extractfile(name).read()
 
 
 def layer_members(outdir):
@@ -183,6 +194,39 @@ class AssembleTest(unittest.TestCase):
         self.assertEqual(members["usr/bin/sudoedit"].linkname, "sudo")
         self.assertTrue(all(m.mtime == EPOCH for m in members.values()))
 
+    def test_stamps_os_release(self):
+        assemble(artifact_tar(SAMPLE_RECORDS, SAMPLE_ENTRIES), self.tmp / "out")
+        self.assertEqual(
+            layer_file(self.tmp / "out", "usr/lib/os-release").decode(),
+            'NAME="StarlitOS"\nVERSION="26.08.202612230102 (Krytis Edition)"\n'
+            'VERSION_ID="26.08.202612230102"\nID="krytis"\n'
+            f'IMAGE_VERSION="26.08.202612230102"\nKRYTIS_COMMIT="{COMMIT}"\n',
+        )
+
+    def test_unstampable_os_release_is_refused(self):
+        def entries(text):
+            return SAMPLE_ENTRIES[:-1] + ([("usr/lib/os-release", "file", text)] if text is not None else [])
+
+        cases = {
+            "missing": None,
+            "no VERSION_ID": OS_RELEASE.replace(b'VERSION_ID="26.08"\n', b""),
+            "another branch": OS_RELEASE.replace(b"26.08", b"25.08"),
+            "already stamped": OS_RELEASE + b'IMAGE_VERSION="x"\n',
+        }
+        for number, (case, text) in enumerate(cases.items()):
+            with self.subTest(case), self.assertRaisesRegex(ASM["AssembleError"], "os-release"):
+                assemble(artifact_tar(SAMPLE_RECORDS, entries(text)), self.tmp / f"out{number}")
+
+    def test_bad_stamp_file_is_refused(self):
+        stamp = self.tmp / "stamp.yml"
+        good = f"# comment\nimage-version: '{STAMP[0]}'\ncommit: '{COMMIT}'\n"
+        stamp.write_text(good)
+        self.assertEqual(ASM["read_stamp"](stamp), STAMP)
+        for bad in ("", good.replace(COMMIT, "abc"), good.replace(STAMP[0], ""), good.replace(STAMP[0], '1"; x')):
+            stamp.write_text(bad)
+            with self.subTest(bad), self.assertRaises(ASM["AssembleError"]):
+                ASM["read_stamp"](stamp)
+
     def test_binary_xattrs_round_trip(self):
         assemble(artifact_tar(SAMPLE_RECORDS, SAMPLE_ENTRIES), self.tmp / "out")
         members = layer_members(self.tmp / "out")
@@ -254,7 +298,9 @@ class LoadTest(unittest.TestCase):
         self.state_dir.mkdir()
         self.addCleanup(self.state_dir.chmod, 0o755)
         self.state = self.state_dir / "state"
-        self.env = dict(os.environ, OCI_LOAD_NEED_KB="1024", TMPDIR=str(self.tmp))
+        self.stamp = self.tmp / "image-version.yml"
+        self.write_stamp(STAMP[0])
+        self.env = dict(os.environ, OCI_LOAD_NEED_KB="1024", TMPDIR=str(self.tmp), OCI_STAMP_FILE=str(self.stamp))
         self.layouts_before = set(self.layout_dirs())
         # oci-load.sh keeps its per-tag lock in $XDG_RUNTIME_DIR (else next to
         # the state file, inside self.tmp). The tag is per run, so remove the
@@ -263,6 +309,9 @@ class LoadTest(unittest.TestCase):
             safe_tag = "".join(c if c.isalnum() or c in "._-" else "_" for c in TEST_TAG)
             lock = Path(os.environ["XDG_RUNTIME_DIR"]) / f"krytis-oci-load.{safe_tag}.lock"
             self.addCleanup(lock.unlink, missing_ok=True)
+
+    def write_stamp(self, version):
+        self.stamp.write_text(f"image-version: '{version}'\ncommit: '{COMMIT}'\n")
 
     def load(self, data, key="key1", env=None, exit_code=0):
         artifact = self.tmp / "artifact.tar"
@@ -318,6 +367,26 @@ class LoadTest(unittest.TestCase):
         changed = self.tmp / "oci-assemble.py"
         changed.write_text((ROOT / "scripts/oci-assemble.py").read_text() + "\n# changed\n")
         self.assertNotEqual(self.fresh(env=dict(self.env, OCI_ASSEMBLE=str(changed))), 0)
+
+    def test_new_stamp_forces_reload(self):
+        data = artifact_tar(SAMPLE_RECORDS, SAMPLE_ENTRIES)
+        self.assertEqual(self.load(data).returncode, 0)
+        before = self.image_id()
+        self.write_stamp("26.08.202612240000")
+        self.assertNotEqual(self.fresh(), 0)
+        self.assertEqual(self.load(data).returncode, 0)
+        self.assertEqual(self.fresh(), 0)
+        self.assertNotEqual(self.image_id(), before)
+
+    def test_missing_stamp_keeps_previous_image(self):
+        data = artifact_tar(SAMPLE_RECORDS, SAMPLE_ENTRIES)
+        self.assertEqual(self.load(data).returncode, 0)
+        before = self.image_id()
+        self.stamp.unlink()
+        self.assertNotEqual(self.fresh(), 0)
+        self.assertNotEqual(self.load(data).returncode, 0)
+        self.assertEqual(self.image_id(), before)
+        self.assertEqual(self.leftovers(), ([], []))
 
     def test_late_failure_keeps_previous_image_and_state(self):
         self.assertEqual(self.load(artifact_tar(SAMPLE_RECORDS, SAMPLE_ENTRIES)).returncode, 0)

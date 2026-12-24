@@ -18,16 +18,23 @@ of its artifact (files/oci-metadata/oci-metadata-dump.py). This script:
 - fails if a listed path never appears or has a different type, so a partial
   layer is never loaded;
 - writes the config with a fixed `created` and canonical JSON, so the same
-  artifact always gives the same image ID. `podman import` cannot do that: it
+  artifact and stamp always give the same image ID. `podman import` cannot do that: it
   stamps the current time into the config.
 
-Usage: oci-assemble.py <output-dir> < artifact.tar
+- writes the image version and commit from include/image-version.yml into
+  usr/lib/os-release (#2065). Every image-changing commit moves that stamp, so
+  baking it in during the BuildStream build rebuilt the initrd and everything
+  above it each time.
+
+Usage: oci-assemble.py <output-dir> <image-version.yml> < artifact.tar
 """
 
 import contextlib
 import hashlib
+import io
 import json
 import os
+import re
 import sys
 import tarfile
 import time
@@ -49,12 +56,39 @@ IMAGE_CONFIG = {
 }
 HISTORY_COMMENT = "Import Krytis layer"
 REF_NAME = "localhost/krytis-input:latest"
+OS_RELEASE = "usr/lib/os-release"
 
 TYPES = {tarfile.REGTYPE: "file", tarfile.AREGTYPE: "file", tarfile.DIRTYPE: "dir", tarfile.SYMTYPE: "symlink"}
 
 
 class AssembleError(Exception):
     pass
+
+
+def read_stamp(path):
+    """Return (version, commit) from the file generate-image-version writes."""
+    with open(path, encoding="utf-8") as f:
+        text = f.read()
+    version = re.search(r"^image-version: '([0-9]+(?:\.[0-9]+)+)'$", text, re.M)
+    commit = re.search(r"^commit: '([0-9a-f]{40})'$", text, re.M)
+    if not version or not commit:
+        raise AssembleError(f"{path} has no valid image-version and commit; run mise run generate-image-version")
+    return version[1], commit[1]
+
+
+def stamp_os_release(data, stamp):
+    """Turn the graph's branch-only version ("26.08") into the image's full one."""
+    version, commit = stamp
+    text = data.decode("utf-8")
+    base = re.findall(r'^VERSION_ID="([^"]*)"$', text, re.M)
+    if len(base) != 1 or not version.startswith(f"{base[0]}."):
+        raise AssembleError(f"{OS_RELEASE}: expected one VERSION_ID that {version} extends, found {base}")
+    if re.search(r"^(IMAGE_VERSION|KRYTIS_COMMIT)=", text, re.M):
+        raise AssembleError(f"{OS_RELEASE} already carries a stamp; the BuildStream graph must not add one (#2065)")
+    text, count = re.subn(rf'^(VERSION|VERSION_ID)="{re.escape(base[0])}(?=[ "])', rf'\g<1>="{version}', text, flags=re.M)
+    if count != 2 or not text.endswith("\n"):
+        raise AssembleError(f"{OS_RELEASE}: VERSION and VERSION_ID must both start with {base[0]}")
+    return f'{text}IMAGE_VERSION="{version}"\nKRYTIS_COMMIT="{commit}"\n'.encode()
 
 
 def canonical(obj):
@@ -111,12 +145,12 @@ def apply_record(info, record):
         info.pax_headers[f"SCHILY.xattr.{name}"] = bytes.fromhex(value).decode("utf-8", "surrogateescape")
 
 
-def write_layer(source_stream, layer_file):
+def write_layer(source_stream, layer_file, stamp):
     source = tarfile.open(fileobj=source_stream, mode="r|")
     writer = HashingWriter(layer_file)
     out = tarfile.open(fileobj=writer, mode="w|", format=tarfile.PAX_FORMAT)
     try:
-        return _copy_members(source, out, writer)
+        return _copy_members(source, out, writer, stamp)
     except BaseException:
         # Close the half-written stream now, while the caller's file is still
         # open; otherwise tarfile flushes it from __del__ into a closed file.
@@ -125,8 +159,9 @@ def write_layer(source_stream, layer_file):
         raise
 
 
-def _copy_members(source, out, writer):
+def _copy_members(source, out, writer, stamp):
     manifest = None
+    stamped = False
     seen_root = False
     for member in source:
         name = normalize(member.name)
@@ -165,7 +200,12 @@ def _copy_members(source, out, writer):
         record = manifest.pop(name, None)
         if record is not None:
             apply_record(info, record)
-        if member.isreg():
+        if name == OS_RELEASE and member.isreg():
+            data = stamp_os_release(source.extractfile(member).read(), stamp)
+            info.size = len(data)
+            out.addfile(info, io.BytesIO(data))
+            stamped = True
+        elif member.isreg():
             out.addfile(info, source.extractfile(member))
         elif member.isdir() or member.issym():
             out.addfile(info)
@@ -176,6 +216,8 @@ def _copy_members(source, out, writer):
     if manifest:
         missing = ", ".join(sorted(manifest)[:10])
         raise AssembleError(f"{len(manifest)} manifest entries never appeared in the artifact: {missing}")
+    if not stamped:
+        raise AssembleError(f"{OS_RELEASE} is not a regular file in the artifact, so the image would have no version")
     out.close()
     source.close()
     return writer.sha.hexdigest(), writer.size, image
@@ -188,12 +230,12 @@ def write_blob(blobs, data):
     return {"digest": f"sha256:{digest}", "size": len(data)}
 
 
-def assemble(source_stream, outdir):
+def assemble(source_stream, outdir, stamp):
     blobs = os.path.join(outdir, "blobs", "sha256")
     os.makedirs(blobs)
     tmp_layer = os.path.join(blobs, ".layer.tmp")
     with open(tmp_layer, "wb") as layer_file:
-        layer_digest, layer_size, image = write_layer(source_stream, layer_file)
+        layer_digest, layer_size, image = write_layer(source_stream, layer_file, stamp)
     os.rename(tmp_layer, os.path.join(blobs, layer_digest))
 
     config = {
@@ -238,11 +280,11 @@ def assemble(source_stream, outdir):
 
 
 def main(argv):
-    if len(argv) != 2:
-        sys.exit(f"usage: {argv[0]} <output-dir> < artifact.tar")
+    if len(argv) != 3:
+        sys.exit(f"usage: {argv[0]} <output-dir> <image-version.yml> < artifact.tar")
     try:
-        config_digest = assemble(sys.stdin.buffer, argv[1])
-    except AssembleError as error:
+        config_digest = assemble(sys.stdin.buffer, argv[1], read_stamp(argv[2]))
+    except (AssembleError, FileNotFoundError) as error:
         sys.exit(f"oci-assemble: {error}")
     print(f"oci-assemble: image ID {config_digest.split(':', 1)[1]}", file=sys.stderr)
 

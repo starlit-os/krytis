@@ -21,7 +21,8 @@ find what's new, proposes candidate lessons to a human, and writes accepted ones
 | `zirconium-dev/zirconium-hawaii` | `stable` | `docs/skills/zirconium-hawaii.md` | #141 |
 | `projectbluefin/dakota-iso` | `main` | `docs/skills/dakota-iso.md` | #841 |
 
-`dakota-iso` joined only once krytis stopped *depending* on it: until #840 the ISO build
+`dakota-iso` stays tracked after #1947 for its Secure Boot, CI and test lessons; krytis's own ISO
+comes from `projectbluefin/dakota` ([`live-iso.md`](live-iso.md) § Syncing with Dakota). It joined only once krytis stopped *depending* on it: until #840 the ISO build
 shelled out to a sibling checkout of the `kitten-lily/dakota-iso` fork, which carried four
 krytis-only commits. A repo cannot be both a live dependency and a fast-forward mirror —
 `git merge --ff-only` refuses the moment the local checkout carries anything upstream does

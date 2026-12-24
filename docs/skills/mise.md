@@ -238,6 +238,14 @@ process whose parent is `systemd --user` is an orphan.
   `bst` and `validate` tasks declare `depends=["generate-image-version"]` so it's always
   regenerated automatically. `mise bootstrap` also generates it for fresh clones.
   Manual `mise generate-image-version` is only needed if you want to regenerate without building.
+- **The version is stamped at OCI assembly, not in the graph** (#2065). `core/os-release.bst`
+  writes only the branch (`26.08`), which is also what the initrd's `initrd-release` shows.
+  `scripts/oci-assemble.py` turns that into the full `VERSION`/`VERSION_ID` in the finished
+  image's `/usr/lib/os-release` and appends `IMAGE_VERSION` and `KRYTIS_COMMIT`, before
+  `lint`, `seal-uki` or ukify read it. Don't use the version in an element: it moves with
+  every image commit, and in `core/os-release.bst` it rebuilt the initrd and everything above
+  it each time. Consequences: an artifact checked out with `bst` has no version, and the
+  image's version is that of the `load-image` run that assembled it.
 - **The image version is stamped in UTC** (#2153). `generate-image-version` formats the stamp
   commit's committer time with `TZ=UTC git log --date=format-local:%Y%m%d%H%M`. Plain
   `--date=format:` uses the zone recorded in the commit, and a GitHub merge commit records the
@@ -328,7 +336,7 @@ stops on that status before the tag moves. It also writes the new state to a `mk
 before moving the tag, serializes loads into one tag on a per-tag lock in
 `$XDG_RUNTIME_DIR` (shared by every worktree), and puts the tag back if the final rename
 fails and the tag still holds its own image. It runs and hashes one private copy of the
-assembler, so the recorded hash always matches the code that produced the image. `mise run oci-assemble-test` covers each of those failures.
+assembler and of the version stamp, so the recorded hashes always match what produced the image. `mise run oci-assemble-test` covers each of those failures.
 
 Two things this replaces `build-oci` for, and why each matters:
 
@@ -343,7 +351,7 @@ Two things this replaces `build-oci` for, and why each matters:
   hardlinks, which the CAS cannot carry at all.
 - **A reproducible image ID.** The config is written with `created` = 2011-11-11 11:11:11
   (BuildStream's fixed timestamp, which `build-oci` also used) and canonical JSON, so the
-  same artifact always gives the same image ID. `podman import` would not: it stamps the
+  same artifact and version stamp always give the same image ID. `podman import` would not: it stamps the
   current time into the config and podman 6.2.1 has no option to fix it.
 
 `mise run oci-layer-diff <old> <new>` compares two images entry by entry (type, mode,
@@ -353,11 +361,11 @@ atomic load against fixture tars.
 
 ### Skipping the load when the artifact is unchanged
 
-`load-image` records `<bst-full-key> <sha256 of scripts/oci-assemble.py> <podman-image-id>`
-in `.load-image-state` (gitignored) after every successful load. Before the checkout, it
+`load-image` records `<bst-full-key> <sha256 of scripts/oci-assemble.py> <podman-image-id>
+<sha256 of include/image-version.yml>` in `.load-image-state` (gitignored) after every successful load. Before the checkout, it
 recomputes `oci/krytis/image.bst`'s full cache key
-(`bst show --deps none --format '%{full-key}'`) and skips the load if the key and the
-assembler's hash match the recorded ones *and* `podman image inspect
+(`bst show --deps none --format '%{full-key}'`) and skips the load if the key, the
+assembler's hash and the stamp's hash match the recorded ones *and* `podman image inspect
 localhost/krytis-input:latest` still resolves to the recorded image ID. The assembler's
 hash is there because the BuildStream key no longer covers how the layer is assembled: a
 change to `scripts/oci-assemble.py` alone must reload, and it is also in
@@ -372,10 +380,8 @@ inherited by child processes" section below).
 
 This is safe because BST's cache key is a pure function of an element's
 sources and every build dependency's own key — `bst artifact checkout` for a
-given key always extracts byte-identical tar content from CAS. `oci/os-release.bst`
-bakes `%{image-version}`/`%{commit}` into the image, so **any** new commit
-changes the key by design (every load is stamped with the commit that
-produced it) — the skip only fires on a genuinely unchanged working tree.
+given key always extracts byte-identical tar content from CAS. A new image commit
+moves the stamp and so reloads, even when the key is unchanged (#2065).
 
 The task also declares `#MISE sources=[...]`/`outputs=[".load-image-state"]`,
 so `mise load-image` (run directly, not through the `build` task's raw
@@ -1379,12 +1385,13 @@ values that arrive as flags. If the same name is also an **env-var interface**,
 the chain assigns `""` when no flag was passed and the task then re-exports that
 empty value to its own children — destroying the inherited value.
 
-This bit `mise run luks-install-test` in #843: it set `LUKS_PASSPHRASE` in
+This bit fisherman's ISO tests in #843 (deleted in #1947, but the trap is general).
+`luks-install-test` set `LUKS_PASSPHRASE` in
 `iso-e2e-test`'s environment, `iso-e2e-test` resolved
 `LUKS_PASSPHRASE="${CLI_LUKS_PASSPHRASE:-${usage_luks_passphrase:-}}"` → `""`
 (the parent's var is `usage_passphrase`, a different name, so the `usage_*`
 fallback never matched), and then exported that empty string to
-`scripts/iso-install-fisherman.sh`. The recipe got
+the install script. The recipe got
 `"encryption": {"type": "none"}`, fisherman installed an unencrypted root and
 exited 0, and the gate failed several minutes later at "partition 2 is not a
 LUKS container" — pointing at the installer instead of the harness.
@@ -1412,10 +1419,10 @@ child whose argc-fallback is `CLI_X:-${usage_x:-}` behaves as if `--x` had been
 typed on its own command line — even though the caller deliberately did not
 forward it.
 
-`mise run iso-install-test --secure --expect-fail` was unrunnable for exactly
-this reason. `iso-install-test` runs the install through
-`iso-e2e-test --install-only` and keeps the verdict for `boot-test`, so it
-passes neither `--secure` nor `--expect-fail` down. But `usage_expect_fail=true`
+`iso-install-test --secure --expect-fail` (deleted in #1947) was unrunnable for exactly
+this reason. It ran the install through
+`iso-e2e-test --install-only` and kept the verdict for `boot-test`, so it
+passed neither `--secure` nor `--expect-fail` down. But `usage_expect_fail=true`
 was in the environment, `iso-e2e-test` read it, and the run died in 0.2 s on
 that task's own sanity guard:
 
@@ -1438,9 +1445,7 @@ env -u usage_secure -u usage_expect_fail \
 
 **Smell to grep for:** a task that spawns another task **sharing a flag name**
 with it. Same name + boolean semantics = the child cannot tell "inherited" from
-"asked for", because there is no `--no-x` to override with. `iso-install-test`,
-`luks-install-test`, `boot-test` and `iso-e2e-test` all share `--iso`,
-`--secure`, `--expect-fail` and `--payload-ref` in some combination; value flags
+"asked for", because there is no `--no-x` to override with. Value flags
 survive because the caller passes them explicitly and CLI wins, booleans do not.
 
 ## New worktrees require `mise trust`
@@ -1525,10 +1530,10 @@ this line claimed 100/75 while the tree held 96/71 on the very commit that wrote
 |---|---|
 | Build pipeline | `bst` `validate` `build` `load-image` `lint` `push` `clean-cache` (`generate-image-version`, hidden); `bst-cache-repair [--fix] [--since <time>]` — find and quarantine local-cache entries a filesystem crash left corrupt (hash-mismatched or zero-length CAS objects, empty refs), for builds that die in `Query cache` with a casd `FetchTree`/`FindMissingBlobs` error (see [`bst.md`](bst.md) § Repairing the local cache after the filesystem under it crashed); `warm-cache [--pull\|--push] [element]` — `bst build --deps all --retry-failed` of `oci/krytis/image.bst` (or one element) into the cache only: no podman load, so `localhost/krytis:latest` is left alone. `--deps all` warms the whole build closure, toolchain included, not just what the target needs to assemble (#1077). Use it to refill an evicted cache or pre-build before several worktrees build at once; `toolchain-cache-check [--pull\|--push]` — fail, listing them, if any freedesktop-sdk toolchain artifact (`bootstrap/*`, `llvm`, `rust`) is neither in the local cache nor fully pullable from bow (index **and** storage, via `scripts/bow-artifact-check.py`); `publish.yml` runs it before building (#1077, #1094, see § Standard build workflow); `bow-cache-check [--max-builds <n>] [target]` — count the elements `build --pull` would compile because neither the local cache nor bow holds them, and fail above `--max-builds` (default 100); `publish.yml` runs it after the toolchain gate (see [`ci-runner.md`](ci-runner.md) § Publish refuses a cold bow cache); `cracklib-dict-check` — assert `pwscore` rejects a dictionary word in the built image, run by `build`, because fdsdk's cracklib integration command exits 0 with no dictionary when gzip is not staged (#1001, see [`bst.md`](bst.md) § An integration command's tools are not implied by the element that ships it) |
 | PR build gate | `build-changed [--base <ref>] [--dry-run] [--container]`: build only the elements changed since the merge base with `--base` (default `origin/main`), with `files/`/`patches/` edits mapped to the elements that source them. It pulls everything else from bow, refuses to start if the toolchain can't be pulled, and skips the build when `project.conf`, `include/` or a junction changed. `build-changed.yml` runs it on every same-repo PR on `krytis-vps` (see [`ci-runner.md`](ci-runner.md) § PR build gate: `build-changed.yml` (#743)) |
-| Disk & VM | `load-image-root` `generate-disk` `boot-vm` `boot-test` `build-iso` `convert-to-qcow2` `boxes-vt` |
+| Disk & VM | `load-image-root` `generate-disk` `boot-vm` `boot-test` `build-live-iso` `convert-to-qcow2` `boxes-vt` |
 | Desktop / session | `compositor-smoke` — run a shipped wlroots compositor headlessly out of the built image and assert it initialised; `boot-test` covers none of them (see [`desktop.md`](desktop.md) § Smoke-testing a wlroots compositor headlessly); `umbriel-config-validate` — run upstream's `umbriel config validate` on both shipped Umbriel config tiers (`/etc/xdg/umbriel/` and `/etc/skel/.config/umbriel/`) inside the image, the only gate tying those files to the daily-bumped `desktop/umbriel.bst` ref (#980, #982, see [`desktop.md`](desktop.md) § Validating the shipped Umbriel config); `portal-routing-check [--tag]` — resolve xdg-desktop-portal routing headlessly under `niri` and `Umbriel` and compare every interface's backend against the table in the task, run by `build`; it also fails on an unparsable `.portal` file, on a krytis `/etc/xdg` routing key whose removal changes nothing, and on an Umbriel `none` pin for an interface `umbriel.portal` now declares (#1027, #1028, #1029, see [`desktop.md`](desktop.md) § xdg-desktop-portal routing); `dbus-activation-check [--image]` — fail when two D-Bus activation files on one bus (every standard service dir present in the image) declare the same `Name=`, naming every file behind it, run by `build` (#1858, see [`desktop.md`](desktop.md) § Two activation files for one D-Bus name); `umbriel-portal-smoke [--image]` — run umbriel headlessly with xdg-desktop-portal and assert that Settings (color-scheme) reaches apps through xdp-gnome without gnome-shell, both the value and the `SettingChanged` signal (#1029); `gtk4-portal-smoke [--image]` — drive xdg-desktop-portal-gtk4's Access/Notification/Inhibit/Email impl interfaces headlessly against fake notification, ScreenSaver and app services: notification buttons both ways, Inhibit with ScreenSaver missing or lost, Email with no mailto handler, a parentless Access dialog that opens and answers `Close`; run it on every gtk4 bump (#1889, see [`desktop.md`](desktop.md) § xdg-desktop-portal routing); `vt-owners-test` `oo7-prompter-test` `oo7-login-race-test` — image/artifact assertions about VT ownership and the oo7 daemon; `oo7-portal-test [--artifact] [--keep]` — drive oo7-portal's `RetrieveSecret` on a private bus across two daemon restarts and fail if an app's token ever changes or a locked Login gets a new one; run it on every oo7 re-pin (#1028, see `docs/design/secrets-service.md` § Secret portal (oo7-portal) — shipping since #1028); `krytis-prompter-test [--artifact] [--keep]` — check `desktop/krytis-prompter.bst`'s install layout, then start the built binary through its own D-Bus activation file on a private bus and drive it with gcr's real client, asserting reply-before-`PromptReady`, `sx-aes-1`, `PromptDone` and idle exit; needs a graphical session, run it on every krytis-prompter re-pin (#1502, see `docs/design/secrets-service.md` § A standalone prompter: krytis-prompter) |
 | Secure boot | `generate-keys` `pull-keys` `generate-ovmf-vars` `seal-uki [--no-cache]` (`--no-cache` builds both seal phases without podman's layer cache) `seal-repro-test [--keep]` — seals twice with `--no-cache` under one heavy lock and asserts the signed outputs (`krytis.efi`, `systemd-bootx64.efi`, the four `.auth` files and the composefs dumpfile of `:sealed-base`) are byte-identical (#1582; two full seals, so it takes a long time; it puts the `:sealed` and `:sealed-base` tags back on their earlier images when it ends; `--keep` keeps the work directory on success; in CI on the publish runner, run `gh workflow run publish.yml --ref main -f repro_test=true`, which builds, pulls the keys and runs it, and publishes nothing: see [`ci-runner.md`](ci-runner.md) § Checking seal reproducibility in CI: `repro_test` (#1582)) `ensure-sealed-image-test` — `scripts/ensure-sealed-image.sh`'s label-based freshness rule and the seal's pinning to image IDs, against busybox fixtures in a private podman store, no keys or root (Static gates; see [`secure-boot.md`](secure-boot.md) § Sealed-image freshness is a label, not `Created`) (`fetch-microsoft-certs`, `fetch-microsoft-dbx`, `assert-vault-access`, all hidden); `dbx-check` — is an EFI binary revoked by a dbx (Authenticode hash or signer cert), for T4 step 6 (see [`secure-boot.md`](secure-boot.md) § Proving a revocation is enforced) |
-| Boot & install gates | `iso-boot-live` `iso-boot-installed` `iso-verify-boot` `iso-e2e-test` `iso-install-test` `luks-install-test` `tpm-install-test` `mkfs-reformat-test` `enroll-test` `selfenroll-test` `tpm-boot-test` `luks-boot-test` `upgrade-test` `esp-update-test` `verify-iso-payload` `verify-composefs-digest` — see § Status for what each asserts; `homed-ssh-fallback-test [--reuse-disk <raw>]` — boot the image, create a homed user, and assert a pubkey-only SSH login reaches a mounted home through `systemd-home-fallback-shell` (see [`pam.md`](pam.md) § Two consequences of key-only SSH, #422); `homed-discard-test [--reuse-disk <raw>] [--cycles <n>]` — boot the image, put a default-discard control home and a wizard-flags home through the same log-in/churn/log-out cycles, and assert the control strands btrfs space while `--luks-offline-discard=no` keeps the fix home flat (see [`pam.md`](pam.md) § Offline discard strands btrfs extents, #1646); `oomd-test [--reuse-disk <raw>]` — boot the image, start a lingering user's manager, and assert systemd-oomd monitors only users' `app.slice` cgroups, kills a `MemoryHigh=`-throttled hog there, leaves an idle `app.slice` sibling and a `session.slice` canary alive, and that `noctalia.service` is enabled in `session.slice` (#1216, #1253; see [`desktop.md`](desktop.md) § systemd-oomd); `passwd-keyring-test [--reuse-disk <raw>]` — boot the image, give a lingering user an oo7 login keyring holding one item, run `/usr/bin/passwd` on a pty, and assert pam_oo7 ran and the item reads back with the new password and not the old one, with a negative control on the stock include-only stack (#1620, see [`pam.md`](pam.md) § #782) |
+| Boot & install gates | `live-iso-install-test` `live-shim-boot-test` `shim-boot-test` `enroll-test` `selfenroll-test` `tpm-boot-test` `luks-boot-test` `upgrade-test` `esp-update-test` `verify-composefs-digest` — see `docs/design/secure-boot-testing.md` § 3 for what each asserts, and [`live-iso.md`](live-iso.md) § The install test; `homed-ssh-fallback-test [--reuse-disk <raw>]` — boot the image, create a homed user, and assert a pubkey-only SSH login reaches a mounted home through `systemd-home-fallback-shell` (see [`pam.md`](pam.md) § Two consequences of key-only SSH, #422); `homed-discard-test [--reuse-disk <raw>] [--cycles <n>]` — boot the image, put a default-discard control home and a wizard-flags home through the same log-in/churn/log-out cycles, and assert the control strands btrfs space while `--luks-offline-discard=no` keeps the fix home flat (see [`pam.md`](pam.md) § Offline discard strands btrfs extents, #1646); `oomd-test [--reuse-disk <raw>]` — boot the image, start a lingering user's manager, and assert systemd-oomd monitors only users' `app.slice` cgroups, kills a `MemoryHigh=`-throttled hog there, leaves an idle `app.slice` sibling and a `session.slice` canary alive, and that `noctalia.service` is enabled in `session.slice` (#1216, #1253; see [`desktop.md`](desktop.md) § systemd-oomd); `passwd-keyring-test [--reuse-disk <raw>]` — boot the image, give a lingering user an oo7 login keyring holding one item, run `/usr/bin/passwd` on a pty, and assert pam_oo7 ran and the item reads back with the new password and not the old one, with a negative control on the stock include-only stack (#1620, see [`pam.md`](pam.md) § #782) |
 | Supply chain | `sbom` `vuln-scan` `sign` `promote`; `publish-check [--sealed] [--version <v>]` — is there anything new to publish? `publish=false` only when `:<version>` is pushed and `:latest` (and with `--sealed`, `:sealed`) points at it; `publish.yml`'s `check` job (see [`ci-runner.md`](ci-runner.md) § *`max-jobs` does NOT affect cache keys*); `cosign-generate-keys` — one-time, human-run: create the static cosign key hosts enforce in Proton Pass and write `cosign.pub`, refusing if either exists (see [`signing.md`](signing.md) § Static-key signature (#418)); `sigpolicy-check` — build gate: the image's container signature policy is the one in force, loads in its own skopeo, and names a present key equal to `cosign.pub`; `sigpolicy-test [--upgrade-from <ref>] [--size <n>]` — boot the image (or upgrade into it from a pre-policy one) and assert `bootc switch` refuses a keyless-only krytis digest and accepts a static-signed one (see [`signing.md`](signing.md) § Host enforcement (#418)); `vuln-gate` — read/set the `NEW_VULN_FAIL_ON` repository variable that arms `vuln-diff.yml`'s blocking gate (see [`sbom.md`](sbom.md) § CI: standalone vulnerability-report/diff workflows) |
 | composefs / chunkah | `chunkify` `generate-fakecap-manifest` |
 | Infrastructure | `bootstrap` `runner/*` `buildbarn/*` `runner-vps/*` (the always-on Debian CI VPS runner, #794; `RUNNER_VPS_NO_DEFAULT_LABELS=true` registers a box without the default labels); `bench-window open\|close\|status` and `bench-compare <run>...` — the cold-build benchmark's window and comparison (see [`ci-runner.md`](ci-runner.md) § Cold-build benchmark: `bench-cold-build.yml` (#1126)) |
@@ -1540,7 +1545,7 @@ this line claimed 100/75 while the tree held 96/71 on the very commit that wrote
 | Dev host | `switch-local` — `bootc switch` this machine to the local build; `homed-image-check [--max-overhead <pct>] [--json] [image...]` — report how much of the root btrfs each `/var/home/*.home` really occupies versus what it references (compsize's numbers, from the extent tree; re-runs itself under sudo), exit 1 above 10% (see [`pam.md`](pam.md) § Offline discard strands btrfs extents); `noctalia-session-try [--debug] [--revert]` — run the last-built noctalia in the current session through a runtime drop-in, no reboot (see [`desktop.md`](desktop.md) § Trying a noctalia build in the running session); `fido2:enroll-signing` — enroll a FIDO2 resident key for commit signing (see [`fido2.md`](fido2.md)); `swap-eval snapshot\|sample\|summary\|arm\|pressure` — measure this host's swap stack and memory pressure, and switch it at runtime between the four arms of #510 (see [`docs/plans/2026-10-13-zram-vs-zswap-evaluation.md`](../plans/2026-10-13-zram-vs-zswap-evaluation.md)); `swap-eval-sampler:install [--interval <s>]\|uninstall\|status` — run `swap-eval sample` as an enabled user unit on every login, so no boot goes unsampled (see § A task that installs a user unit runs a copy, not the checkout) |
 
 `generate-keys` ensures secure boot keys exist (pull from Proton Pass or generate).
-`push` tags and pushes to `ghcr.io/starlit-os/krytis`. `push --sealed` is CI-only: it refuses unless `GITHUB_ACTIONS=true`, because only `publish.yml` may publish a sealed image (an old signed `.auth` can be replayed over a newer enrollment, and a local push can race an in-flight CI run and move `:sealed` backwards; #1582, see [`secure-boot.md`](secure-boot.md) § Microsoft's dbx has to be re-signed with our KEK). Seal locally with `seal-uki` for tests and `build-iso --sealed`. `docs-links` resolves five
+`push` tags and pushes to `ghcr.io/starlit-os/krytis`. `push --sealed` is CI-only: it refuses unless `GITHUB_ACTIONS=true`, because only `publish.yml` may publish a sealed image (an old signed `.auth` can be replayed over a newer enrollment, and a local push can race an in-flight CI run and move `:sealed` backwards; #1582, see [`secure-boot.md`](secure-boot.md) § Microsoft's dbx has to be re-signed with our KEK). Seal locally with `seal-uki` for tests. `docs-links` resolves five
 classes of reference across the tree — `docs/*.md` paths, markdown links,
 backticked repo-relative paths, backticked `mise run <task>` names, and
 `<path>.md § <anchor>` section citations — run it before any PR that touches
@@ -2275,10 +2280,10 @@ cp /tmp/fnox-real-backup "$FNOX_BIN"      # restore
 ### Testing a script by running it against stubs
 
 *Source: dakota-iso `bc38521`, `32ba49d`, `786b574`; deferred on #479 in the 2026-10-14
-pass and promoted 2026-12-08, once `fisherman-wrapper-test` (2026-12-04) and
-`tracking-scripts-test` (2026-12-05) made krytis a project with such harnesses.*
+pass and promoted 2026-12-08, once `fisherman-wrapper-test` (2026-12-04, deleted in
+#1947) and `tracking-scripts-test` (2026-12-05) made krytis a project with such harnesses.*
 
-Both tasks run the **real** script with stubs first on `PATH` and record what the script
+They run the **real** script with stubs first on `PATH` and record what the script
 asked of them. dakota-iso's Python harnesses do the same and add three rules worth
 following in the next one:
 
@@ -2289,8 +2294,7 @@ following in the next one:
 - **A stub that is written to must read all of its stdin.** A stub `ssh` (or `sshpass`)
   that exits without reading lets `printf … | ssh …` die of SIGPIPE, and under
   `set -o pipefail` the script fails for a reason the real tool never causes. End such
-  stubs with `cat >/dev/null`, or save it as `fisherman-wrapper-test`'s
-  `fisherman-real` stub does (`cat >"$STUB_DIR/stdin"`).
+  stubs with `cat >/dev/null`, or save it (`cat >"$STUB_DIR/stdin"`).
 - **Copy the files the script sources** into the sandbox too (dakota-iso `786b574` had to
   add `variant-config.sh` to three suites at once).
 
@@ -2345,14 +2349,12 @@ also delete `localhost/krytis:latest` and `:sealed`.
 ### Run `clean-cache` between full verification rounds
 
 A full verification round leaves about 40G behind. A round here means `build`,
-`boot-test`, `seal-uki`, `build-iso --debug`, `iso-boot-live` and `iso-install-test`.
-What it leaves:
+`boot-test`, `seal-uki`, `build-live-iso` and `live-iso-install-test`. What it leaves:
 
 - the superseded `krytis:latest`, `:sealed` and `:sealed-base` images, now untagged, at
   ~7G each
-- the `build-iso` intermediates
-- `output/krytis-live.iso`, ~7G
-- `/var/tmp/krytis-install.img`, up to its 64G sparse size
+- `output/krytis-live-seed.iso`, 4.4G
+- any work dir or disk you kept with `--keep` or `--save-disk`, ~9G each
 
 The 46.5G reserve sits on top of all that. On a 930G `/var` that was 92% full at the
 start, one round was all that fit. The **second** round's `build` then failed in
@@ -2361,7 +2363,7 @@ on the first (2026-11-10, stack 1581). Before starting another round:
 
 ```bash
 mise run clean-cache --min-age 0   # dangling images, build scratch, VM scratch no running qemu holds
-rm -f output/krytis-live.iso       # clean-cache doesn't touch output/; build-iso writes a new one
+rm -f output/krytis-live-seed.iso  # clean-cache doesn't touch output/; build-live-iso writes a new one
 df -h /var                         # want well over 46.5G + ~40G free
 ```
 
@@ -2394,9 +2396,8 @@ until 2026-11-15, which reserved all 30G before the install started.
 
 `--min-age 0` is needed because the default `24` skips VM scratch that is only minutes
 old, which is exactly what the previous round left. The open-in-a-running-process guard
-still protects a VM that is still up. Stop any `iso-boot-live` VM first: `e2e_monitor
-<sock> quit` from `scripts/e2e-lib.sh`. clean-cache also refuses to run while a
-`buildah` or `bst` process is live. A verify script that was interrupted mid-`build-iso`
+still protects a VM that is still up. clean-cache also refuses to run
+while a `buildah` or `bst` process is live. An interrupted build
 can leave its `buildah from oci-archive:…` running. Check with `pgrep -af buildah` and
 end that process first.
 
@@ -2420,117 +2421,22 @@ carries no numeric prefix.
 
 **Known limitation:** fish [fish-shell/fish-shell#8553](https://github.com/fish-shell/fish-shell/issues/8553) — `vendor_conf.d` load order is not guaranteed to be stable across all fish versions. The numeric prefix is a best-effort workaround; the issue is still open as of 2026-10-11, so there is no complete fix yet.
 
-## ISO build task (`mise run build-iso`)
+## A multistage `podman build` re-pulls a registry-named base image
 
-This section is fisherman's ISO. The second, seed-and-migrate ISO (`mise run build-live-iso`, #1939) has its own skill file: [`live-iso.md`](live-iso.md).
+*Found 2026-09-14 building fisherman's ISO (deleted in #1947).*
 
-`mise/tasks/build-iso` builds the ISO entirely from this repo — no sibling checkout and no `just` recipes. The pipeline was ported from dakota-iso, which is a `just` project (`just container <target>`, `just iso-sd-boot <target>` — see [`dakota-iso.md`](dakota-iso.md)); krytis has no `Justfile`. It runs three steps in order:
+`podman tag localhost/krytis:latest ghcr.io/starlit-os/krytis:latest`, followed by a
+**multistage** build `FROM ghcr.io/starlit-os/krytis:latest`, pulls that ref from the registry
+(3.4 GiB) although it is in local storage and the pull policy is `missing`. The pull moves the
+tag back to the published image, so everything after it silently uses the registry's image and
+not the one the checkout just built. Podman 5.7 and later do this
+([containers/podman#27197](https://github.com/containers/podman/issues/27197),
+[containers/podman#27779](https://github.com/containers/podman/issues/27779),
+[containers/podman#28038](https://github.com/containers/podman/issues/28038); reproduced on
+6.1.0). Single-stage builds don't, which is why `mise run lint` never showed it.
 
-1. **`live/iso-tools/Containerfile` → `localhost/iso-tools:latest`** — the Fedora-based toolchain container for the binaries freedesktop-sdk has no component for (see § Tool sourcing below).
-2. **`live/Containerfile` → `localhost/krytis-installer`** — the live environment image (initramfs rebuild, `liveuser`, flatpaks, `configure-live-krytis.sh`, `recipe.json`). `mise run iso-container-build` builds exactly this, standalone, for iterating on the live env without a full ISO assembly; `build-iso` issues the same `podman build` itself so it can pass the payload ref it has just resolved.
-3. **`scripts/iso-sd-boot.sh`** — the assembly engine. Exports the payload image to an oci-archive, preps it (`live/iso-tools/payload-prep.sh`, skipped entirely when sealed), converts it to a gzip OCI layout (`<target>-payload-layout`), writes the `media-input.json` receipt into the live rootfs, writes `<target>-rootfs.sfs` + `<target>-boot-files.tar`, then hands all three to `live/src/build-iso.sh`, which builds the systemd-boot ESP image (mtools/dosfstools) and the hybrid ISO (`xorriso -as mkisofs`, `implantisomd5`), grafting the layout at `/OCI`.
-
-Flags are resolved by the task and handed to `iso-sd-boot.sh` as environment (`TARGET`, `OUTPUT_DIR`, `WORKDIR`, `DEBUG`, `INSTALLER_CHANNEL`, `COMPRESSION`, `PAYLOAD_SEALED`, `PAYLOAD_REF`, `ISO_TOOLS_IMAGE`):
-
-| Flag | Effect |
-|---|---|
-| `--output-dir <dir>` | ISO plus intermediates; default `output/`. Made absolute before the script sees it — the script runs with its own cwd. |
-| `--workdir <dir>` | Squashfs root staging; defaults to `--output-dir`. XFS or BTRFS recommended: the script prints a `findmnt` hint otherwise, and the overlay shortcut for the squashfs root only runs on xfs/ext4 (else `cp -a`). |
-| `--compression fast\|release` | `fast` = zstd level 3, 128K blocks; `release` = level 15, 1M blocks. |
-| `--debug` | `DEBUG=1` — sshd enabled in the live session. Not for production, but the install tests need it (see [`krytis-live-config.md`](krytis-live-config.md) § DEBUG ISOs need an sshd drop-in). |
-| `--sealed` | Embed the signed-UKI image as the offline payload: the payload ref becomes `ghcr.io/starlit-os/krytis:sealed` (so `recipe.json`'s `targetImgref` follows the sealed stream — pointing it at `:latest` would make the first `bootc upgrade` replace the signed boot chain, #371), `PAYLOAD_SEALED=1` makes the embed byte-identical, and the output is renamed `krytis-live-sealed.iso`. `./scripts/ensure-sealed-image.sh` runs first. The live *environment* stays unsigned either way — sealing concerns the payload only. |
-| `--payload-image <ref>` | `--sealed` only (errors out otherwise): embed an already-built image as-is instead of `localhost/krytis:sealed`, never re-sealing it. Use the published ref for release validation, where local bits wearing the published name would prove nothing. |
-
-Artifacts land in `OUTPUT_DIR`: `output/krytis-live.iso`, or `output/krytis-live-sealed.iso` for `--sealed` (`iso-sd-boot.sh` always writes `${TARGET}-live.iso`; the task renames afterwards). The intermediates — `krytis-rootfs.sfs`, `krytis-boot-files.tar`, `krytis-payload*.oci.tar`, `krytis-payload-layout/` — are cleaned up by the script's EXIT trap. Every build ends by running `mise/tasks/verify-iso-payload`. It checks every blob of the ISO's `/OCI` layout against its digest and size (`scripts/iso-oci-layout.py`), that the squashfs's `media-input.json` receipt pins that layout, and that the baked installer `recipe.json`'s `image`/`imgref`/`targetImgref` equal the receipt's `image` with no `local_imgref` (#1248, #1479; `dakota-iso.md` § The ISO's embedded payload and the installer's `local_imgref` are set independently). A sealed build also asserts that the layout's config digest is the expected image ID. An unsealed build runs it with `--names-only`, because `payload-prep.sh` re-commits an unsealed payload, so its ID can never match (#1261).
-
-### The payload is resolved by tag — a missing local tag embeds a stale image silently
-
-`iso-sd-boot.sh` takes the payload ref from `PAYLOAD_REF`, or from `<target>/payload_ref` (`krytis/payload_ref` = `ghcr.io/starlit-os/krytis:latest`) when that is unset, and runs `podman save --format oci-archive` on that **exact** ref. It knows nothing about `localhost/krytis:latest`, so without a matching local tag the save either fails outright or, worse, silently picks up a stale `ghcr.io/starlit-os/krytis:latest` left over from an earlier `mise push`/`podman pull` and embeds an old image with no error at all.
-
-`build-iso` therefore gates on `podman image exists` (failing fast with "run `mise build`" / "`mise run seal-uki`" in the message) and re-tags on every run, so the ISO always embeds what this checkout most recently produced:
-
-```bash
-podman tag localhost/krytis:latest "$(cat krytis/payload_ref)"        # default
-podman tag localhost/krytis:sealed ghcr.io/starlit-os/krytis:sealed   # --sealed
-```
-
-Two consequences worth knowing:
-
-- The live environment is built `FROM` a **`localhost/`** ref (`SOURCE_IMAGE`), not from the payload ref, because a multistage `podman build` re-pulls a registry-named base image even when it is already in local storage (containers/podman#27197) — which would silently undo the tag above and build both the live env and the payload from the registry. See `live/Containerfile`'s `SOURCE_IMAGE` note.
-- `iso-sd-boot.sh` runs `podman rmi` on the payload ref once it has exported the oci-archive, to reclaim ~7 GB before the squashfs step. With `--payload-image <published-ref>` the source and the tag are the same object, so `build-iso` aliases it to `localhost/krytis:iso-payload` for the build and restores the tag afterwards — otherwise the build would delete exactly what `verify-iso-payload` needs to compare against.
-
-### Tool sourcing — designed to run on Krytis itself
-
-Krytis is immutable with no package manager, so the build runs with only the tools baked into the image (dev-tools stack) or managed by mise — **plus one container**:
-
-| Tool | Source |
-|---|---|
-| `podman`, `skopeo` | `stacks/bootc.bst` (already in image) |
-| `mksquashfs`, `mtools`, `mkfs.fat`, `rsync` | `stacks/dev-tools.bst` (fdsdk components: squashfs-tools, mtools, dosfstools, rsync) |
-| `buildah`, `xorriso`, `implantisomd5` | **iso-tools container** (`live/iso-tools/Containerfile`) |
-
-Those last three have **no freedesktop-sdk component**, so `build-iso` builds the Fedora-based `iso-tools` container and passes `ISO_TOOLS_IMAGE` (default `localhost/iso-tools:latest`; override the tag with `ISO_TOOLS_IMAGE=… mise run build-iso`). `iso-sd-boot.sh` then routes only those steps through `podman run`:
-
-- **Payload prep** (multi-step `buildah from→copy→commit`) runs as one `podman run` of `live/iso-tools/payload-prep.sh` — a single invocation, or the buildah working container would not survive between commands.
-- **ISO assembly** passes `XORRISO`/`IMPLANTISOMD5` as `podman run …` command overrides to `live/src/build-iso.sh`; mtools/dosfstools/tar/truncate still run on the host. `OUTPUT_DIR` is bind-mounted at the same path inside the container so `TMPDIR` and the output ISO path resolve identically on both sides.
-
-With `ISO_TOOLS_IMAGE` unset, `iso-sd-boot.sh` falls back to plain host binaries — the path for a mutable, rootful host. `mise run build-iso` cannot select it: its `${ISO_TOOLS_IMAGE:-localhost/iso-tools:latest}` default also applies to an empty export, so the host-binary path means invoking the script directly (recipe at the end of § Status).
-
-### Rootless gotchas (verified building on Krytis itself)
-
-Krytis runs **rootless** podman. Three things this breaks compared with a rootful CI host, all handled in `scripts/iso-sd-boot.sh` and `live/iso-tools/payload-prep.sh` — keep them when touching either:
-
-1. **Don't bind-mount the host's container storage into the tools container.** Rootless storage lives under `$HOME`, not `/var/lib/containers/storage`, and the nested userns can't take the storage lock (`storage.lock: permission denied`). Instead `iso-sd-boot.sh` does `podman save --format oci-archive` of the payload on the host first, and payload-prep reads it with `buildah from oci-archive:` — transport-clean, works rootless and rootful.
-2. **Force `STORAGE_DRIVER=vfs` for the payload-prep container.** The container rootfs is on overlayfs; buildah's default overlay driver can't stack on overlayfs without fuse-overlayfs (`'overlay' is not supported over overlayfs`). vfs has no such constraint (costs disk, ~2× the payload).
-3. **The squashfs assembly's overlay mount falls back to `cp -a`** when rootless overlay isn't available — slower but works; no action needed.
-
-### Variant config gotcha
-
-`live/Containerfile`'s default source image is `ghcr.io/${REGISTRY}/${TARGET}:${TAG}` — it prepends `ghcr.io/` itself. So `krytis/registry` is the **org only** (`starlit-os`). A `ghcr.io/`-prefixed value produces the malformed `ghcr.io/ghcr.io/...` ref and the payload export fails with "image not known".
-
-**Kernel cmdline label must match the volume label.** The volume label comes from `build-iso.sh`'s `--label` (`KRYTIS_LIVE`, read from `krytis/live_label`) and every boot entry interpolates the same `${LABEL}`. It used to be a hardcoded literal in the boot entries (`root=live:LABEL=DAKOTA_LIVE`, inherited from the upstream pipeline this was ported from) while the volume label came from the flag: the mismatch made dmsquash-live search for a non-existent label and **hang to a black screen** — no error, in QEMU/Boxes and on bare metal. If you add a variant, set `live_label` and confirm the boot entries reference it. The krytis cmdline also carries `console=tty0` (so boot renders on a display, not just serial) and `rd.shell rd.info loglevel=7` (verbose + emergency shell on initramfs failure instead of a silent hang).
-
-### The offline payload is an OCI layout on the ISO, bound by `media-input.json` (#1479)
-
-`iso-sd-boot.sh`'s `_ns_build_squashfs` converts the prepped payload archive to an OCI image layout with `skopeo copy --dest-compress --dest-compress-format gzip oci-archive:… oci:<OUTPUT_DIR>/krytis-payload-layout:<ref>`, run inside `localhost/krytis-installer` so the host needs no skopeo. `live/src/build-iso.sh --oci-layout` grafts that directory onto the ISO 9660 tree at `/OCI` (`xorriso -graft-points`, no copy). The layout is **not** in the squashfs: tuna-os/fisherman only accepts a layout on a read-only filesystem, and the live root is an overlay with a writable upper layer. dmsquash-live mounts the ISO itself read-only at `/run/initramfs/live`, so the live system sees the layout at `/run/initramfs/live/OCI`. The same script writes `/etc/bootc-installer/media-input.json` into the squashfs root, naming that path and pinning the layout's manifest and config digests. The full contract is in [`krytis-live-config.md`](krytis-live-config.md) § fisherman requires a media-input.json receipt and a read-only OCI layout on live media.
-
-gzip because `podman save` writes uncompressed layers. Recompressing changes the layer digests but not the diff_ids or the config, so the image ID, and a sealed UKI's composefs digest, are unchanged; `verify-iso-payload` checks the config digest.
-
-**The OCI layout costs about 1.8 GB of ISO size.** Measured 2026-11-02 with `--compression fast`: the sealed ISO built around `26.08.202611011748-sealed` came out at 7.3G, with a 3.9G squashfs and a 3.24 GiB gzip layer. A pre-#1479 sealed ISO built the same day around `26.08.202610111750-sealed` came out at 5.5G. The payload versions differ, so the figure is approximate. The cause is deduplication: the live root is built from the same OS as the payload, and `mksquashfs` stores identical files once. A VFS store kept the payload's files as files, so most of them deduplicated against the live root for free. An OCI layer is one opaque gzip blob, so nothing does. fisherman accepts only a layout, so this cost comes with the contract. Recompressing the layer with zstd might win some of it back, but that hasn't been measured or install-tested.
-
-Until #1479 the payload was a **vfs** `containers-storage` (`driver = "vfs"`, `/var/lib/containers/storage`) inside the squashfs, staged in a `CS_STAGING` bind mount, reached through a live `/etc/containers/storage.conf` with a separate `graphroot` (`storage-live`, to dodge a containers/storage read-only-lock trap, containers/podman#9852) and `additionalimagestores`, and found by a `containers-storage:` `local_imgref` in `recipe.json`. tuna-os/fisherman eecb1106 (tuna-os/fisherman#393) made a receipt mandatory on live media, and with a receipt fisherman does no offline-store discovery at all, so the store, the live `storage.conf` and the lock trap are gone. Before that, until #1247, there was also an overlay-driver branch chosen by a `live/src/<variant>/composefs` file (`dakota-iso.md` § `cat f | tr -d … || echo default` loses its default without pipefail).
-
-What still encodes the old layout: `live/iso-tools/payload-prep.sh` injects a vfs `storage.conf` into **unsealed** payloads. That file no longer serves the live session; it only reaches the installed unsealed system (see [`krytis-live-config.md`](krytis-live-config.md) § Sealed (UKI) payloads must be embedded byte-identically, the aside).
-
-The vfs store also made `bootc update` on an installed system print `User-selected graph driver "overlay" overwritten by graph driver "vfs" from database` (non-fatal). Whether an install from the OCI layout still prints it has not been checked yet.
-
-### Status
-
-`mise run build-iso --debug` produces `output/krytis-live.iso` (~4 GB, volume label `KRYTIS_LIVE`, protective MBR + GPT) on rootless Krytis. Boot and install testing is in-repo too — the image ships headless QEMU and secure-boot-capable OVMF (`dev/qemu.bst`, `dev/ovmf.bst`, both via `stacks/dev-tools.bst`):
-
-| Task | What it does |
-|---|---|
-| `iso-boot-live` | Boots a live ISO in QEMU and waits for SSH |
-| `iso-boot-installed` | Boots the fisherman-installed disk (phase 3 of an e2e run) |
-| `iso-verify-boot` | Asserts the installed system reaches `Graphical Interface` on the serial console (phase 4) |
-| `iso-e2e-test` | Orchestrates the three above; internal helper — `--install-only` stops after the install |
-| `iso-install-test` | Full ISO → fisherman → disk install, then the boot verdict via `boot-test` (`--secure`, `--expect-fail` for the negative secure-boot test) |
-| `luks-install-test` | Same, installing to an encrypted root and answering the passphrase prompt (#473) |
-| `tpm-install-test` | Boots the live ISO with swtpm and fails if the installer's probe would offer TPM2 (#1276; `--probe-only` stops there), then installs with the GUI's former TPM default (`tpm2-luks-passphrase`), boots the same disk twice and reports what fisherman's first-boot TPM2 enrollment did. `--expect <outcome>` makes that half a gate; `--reuse-disk <img>` reboots a kept install |
-| `mkfs-reformat-test` | Boots the live ISO, `luksFormat`s the VM disk, runs fisherman's `mkfs.btrfs -f -L root` on it, and fails if the LUKS signature survives, i.e. if `blkid` or a plain `mount` still sees `crypto_LUKS` (#1294). Takes about a minute. Exit 2 means the VM disk didn't take the discard path, so the run proved nothing |
-| `esp-update-test` | Takes the encrypted disk `luks-install-test --keep` leaves, puts an older systemd-boot (from `--old-image`) on a copy's ESP, boots it once with `boot-test --reuse-disk --in-place --luks-passphrase`, and fails unless both loader paths are back to the image's own binary. This is the gate for `config/esp-automount.bst` (#1328; see [`secure-boot.md`](secure-boot.md) § The ESP's systemd-boot is updated by systemd, not bootc). About a minute |
-
-Their scratch paths are fixed rather than temp-dir'd, so a failed run leaves them for inspection: `/var/tmp/krytis-install.img` (install target), `/var/tmp/krytis-scratch.img` (the live VM's `/var/tmp`), `/tmp/krytis-qemu-{live,installed}.sock` (HMP monitors), `/tmp/krytis-qemu-{live,installed}-serial.log`, and `/var/tmp/krytis-qemu-{live,installed}-vars.fd` (writable OVMF varstores).
-
-**`iso-boot-live` reuses `/var/tmp/krytis-install.img` if it exists**: it only creates the disk when the file is absent. A disk left there by an earlier run is installed over, not replaced. That once hid a real bug: after an encrypted install, an unencrypted `iso-install-test` on the same file failed inside fisherman with `remounting root partition after retagging: … unknown filesystem type 'crypto_LUKS'` (#1282, #1294). The cause was btrfs-progs' `mkfs.btrfs` losing its signature-wiping zeroes to its own discard, and the fix is carried in `elements/overrides/btrfs-progs.bst`; see [`krytis-live-config.md`](krytis-live-config.md) § A reinstall over an encrypted disk kept the old LUKS headers. Reuse still means a run doesn't start from a blank disk, so before a run that matters, move any disk you want to keep off that path (`tpm-install-test --keep` moves its disk to `/var/tmp/krytis-tpm-install-kept.img`).
-
-For a one-off build on a **mutable** dev host instead, install the tools directly (e.g. CachyOS: `sudo pacman -S --needed mtools xorriso squashfs-tools isomd5sum buildah`) and drive the assembly script yourself — `mise run build-iso` always sets `ISO_TOOLS_IMAGE`, so the host-binary path is only reachable by calling the script:
-
-```bash
-mise run iso-container-build                                   # localhost/krytis-installer
-podman tag localhost/krytis:latest "$(cat krytis/payload_ref)" # what iso-sd-boot.sh saves
-TARGET=krytis OUTPUT_DIR=output bash scripts/iso-sd-boot.sh    # ISO_TOOLS_IMAGE unset
-```
+Build `FROM` a `localhost/` ref instead: it has no registry to ask. `--pull=never` works too,
+but also blocks base images you do want fetched.
 
 ## `mise which X` and whatever `X` resolves to on your PATH can be different binaries
 
@@ -2669,9 +2575,8 @@ match comes early, so a test passes on short logs and then times out on a long o
 dakota-iso's installed-system test (`febc6e5d`, mined 2026-11-15) reported a boot timeout on
 a system that had booted.
 
-`mise/tasks/iso-verify-boot` had the pattern four times on its serial log, which
-`scripts/iso-install-fisherman.sh`'s `rd.info systemd.journald.forward_to_console=yes`
-makes large; #1622 switched it to here-strings. Reproduced locally with a 2 MB log and the
+An ISO test had the pattern four times on its serial log; #1622 switched it to here-strings.
+Reproduced locally with a 2 MB log and the
 match on line 1: `echo "$LOG" | grep -q` missed 20 times out of 20 under pipefail, and
 `grep -q … <<<"$LOG"` missed none. `mise/tasks/docs-links` was next in line. Its § check piped
 each target's anchor list through `grep -qF`, and `bst.md`'s list was ~63 KB against a
