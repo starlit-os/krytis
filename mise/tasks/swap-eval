@@ -27,8 +27,8 @@
 # The arm of every row is read from the kernel, never from a state file:
 #   shipped  zswap on, zram0 on, no disk swap   (the image before #510's decision)
 #   zram     zswap off, zram0 on, no disk swap
-#   zswap    zswap on, zram0 off, disk swapfile (what the image boots into since #510)
-#   hybrid   zswap off, zram0 on, disk swapfile at lower priority
+#   zswap    zswap on, zram0 off, disk swapfile (the image from 2026-11-22 until hybrid)
+#   hybrid   zswap off, zram0 on, disk swapfile at lower priority (what the image boots into)
 
 set -euo pipefail
 
@@ -260,23 +260,27 @@ header() {
     printf 'zram_disksize_b\tzram_orig_b\tzram_compr_b\tzram_used_b\tpswpin\tpswpout\tzswpin\tzswpout\tzswpwb\t'
     printf 'psi_some_avg10\tpsi_full_avg10\tpsi_some_total_us\tpsi_full_total_us\ttop_swap\t'
     # Appended by #1752. New columns go at the end so older logs still parse.
-    printf 'app_psi_full_avg10\tapp_psi_full_total_us\tapp_swap_k\n'
+    printf 'app_psi_full_avg10\tapp_psi_full_total_us\tapp_swap_k\t'
+    # pswpout counts zram0's writes too, so in hybrid the disk's share is pswpout minus
+    # these (#510 rule 4). /sys/block/zram0/stat field 7: 512-byte sectors written.
+    printf 'zram_wr_sectors\n'
 }
 
 row() {
-    local disksize orig compr used some full top app_full app_full_total app_swap
+    local zram_wr=0 disksize orig compr used some full top app_full app_full_total app_swap
     read -r disksize orig compr used <<<"$(zram_stats)"
     read -r app_full app_full_total app_swap <<<"$(app_stats)"
+    [ ! -r /sys/block/zram0/stat ] || zram_wr="$(awk '{ print $7 }' /sys/block/zram0/stat)"
     some="$(awk '$1 == "some" { split($2, a, "="); split($5, b, "="); print a[2], b[2] }' /proc/pressure/memory)"
     full="$(awk '$1 == "full" { split($2, a, "="); split($5, b, "="); print a[2], b[2] }' /proc/pressure/memory)"
     top="$(top_swap_procs 1 | awk '{ print $2 ":" $1 }')"
-    printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' \
+    printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' \
         "${EPOCHSECONDS}" "$(arm)" "$(meminfo MemTotal)" "$(meminfo MemAvailable)" \
         "$(meminfo SwapTotal)" "$(meminfo SwapFree)" "$(meminfo Zswap)" "$(meminfo Zswapped)" \
         "${disksize}" "${orig}" "${compr}" "${used}" \
         "$(vmstat pswpin)" "$(vmstat pswpout)" "$(vmstat zswpin)" "$(vmstat zswpout)" "$(vmstat zswpwb)" \
         "${some% *}" "${full% *}" "${some#* }" "${full#* }" "${top:--}" \
-        "${app_full}" "${app_full_total}" "${app_swap}"
+        "${app_full}" "${app_full_total}" "${app_swap}" "${zram_wr}"
 }
 
 do_sample() {
@@ -358,22 +362,31 @@ do_summary() {
                     secs[a] += dt
                     split("pswpout pswpin zswpwb psi_full_total_us psi_some_total_us", cs, " ")
                     for (k in cs) { c = cs[k]; dd = $col[c] - prev[c]; if (dd > 0) sum[a, c] += dd }
+                    # Disk share of swap-out, in 4 KiB pages. Without zram0 all of it is
+                    # disk; with zram0, only a log that has the column can tell.
+                    dd = $col["pswpout"] - prev["pswpout"]
+                    if (d == 0) { dsecs[a] += dt; dsk[a] += dd }
+                    else if ("zram_wr_sectors" in col) {
+                        dsecs[a] += dt; dd -= ($col["zram_wr_sectors"] - pzw) / 8
+                        dsk[a] += dd
+                    }
                 } else gaps[a]++
             }
-            have = 1; pa = a; pt = t
+            have = 1; pa = a; pt = t; pzw = ("zram_wr_sectors" in col) ? $col["zram_wr_sectors"] : 0
             split("pswpout pswpin zswpwb psi_full_total_us psi_some_total_us", cs, " ")
             for (k in cs) prev[cs[k]] = $col[cs[k]]
         }
         END {
-            print "| arm | hours | peak swap | p95 swap | zram >=80% full | peak zswap pool | ratio zram / zswap | swap-out to backing dev | zswap writeback | PSI full stall | max PSI full avg10 | max app full avg10 | samples app full >=" lim "% | sleeps |"
-            print "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|"
+            print "| arm | hours | peak swap | p95 swap | zram >=80% full | peak zswap pool | ratio zram / zswap | swap-out to backing dev | of it to disk | zswap writeback | PSI full stall | max PSI full avg10 | max app full avg10 | samples app full >=" lim "% | sleeps |"
+            print "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|"
             for (a in n) {
                 m = asort(v[a], s); p95 = s[int(0.95 * m + 0.999)]
                 h = secs[a] / 3600; hh = (h > 0 ? h : 1)
-                printf "| %s | %.1f | %.1f GiB (%.1f%% RAM) | %.1f%% RAM | %d samples | %.0f MiB | %s / %s | %.1f MiB/h | %.1f MiB/h | %.1f s/h | %.2f | %s | %s | %d |\n",
+                printf "| %s | %.1f | %.1f GiB (%.1f%% RAM) | %.1f%% RAM | %d samples | %.0f MiB | %s / %s | %.1f MiB/h | %s | %.1f MiB/h | %.1f s/h | %.2f | %s | %s | %d |\n",
                     a, h, peakk[a] / 1048576, peak[a], p95, zfull[a], zsp[a] / 1024,
                     (zrc[a] > 0 ? sprintf("%.2f", zro[a] / zrc[a]) : "-"), (zsc[a] > 0 ? sprintf("%.2f", zso[a] / zsc[a]) : "-"),
-                    sum[a, "pswpout"] * 4 / 1024 / hh, sum[a, "zswpwb"] * 4 / 1024 / hh,
+                    sum[a, "pswpout"] * 4 / 1024 / hh,
+                    (dsecs[a] > 0 ? sprintf("%.1f MiB/h", (dsk[a] > 0 ? dsk[a] : 0) * 4 / 1024 / (dsecs[a] / 3600)) : "-"), sum[a, "zswpwb"] * 4 / 1024 / hh,
                     sum[a, "psi_full_total_us"] / 1e6 / hh, pmax[a],
                     (appn[a] ? sprintf("%.2f", apmax[a]) : "-"), (appn[a] ? sprintf("%d of %d", apover[a], appn[a]) : "-"), gaps[a]
             }

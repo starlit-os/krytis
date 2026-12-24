@@ -66,7 +66,11 @@ LIVE_MASKS = [
     # Krytis (#1823): first-boot jobs, the Secure Boot updaters, the swap
     # file and the updaters.
     "krytis-firstboot.service", "krytis-secure-boot-update.service",
-    "krytis-swapfile-init.service", "secure-boot-enroll.service",
+    "krytis-swapfile-init.service",
+    # Krytis (#510): in the live session zram0 is the root's writable device
+    # (sprout), and the image's zram-generator.conf would claim it as swap.
+    "systemd-zram-setup@zram0.service", "dev-zram0.swap",
+    "secure-boot-enroll.service",
     "systemd-homed-firstboot.service", "systemd-cryptenroll-firstboot.service",
     "starlit-update.timer", "podman-auto-update.timer",
 ]

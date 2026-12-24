@@ -1,12 +1,12 @@
 # Evaluate zram vs zswap
 
-**Issue:** #510 · **Status (2026-11-22): decided, `zswap`; the evaluation stopped after
-step 1.** Steps 0 and 1 are done (data in #510). On 2026-11-21 `melog` exhausted zram and
-the kernel OOM killer fired three times, which ruled out `shipped` and `zram`. The
-maintainer chose `zswap` without running steps 2 and 3, using rule 3's simplicity order as
-the tie-break. Rule 4 is checked after the switch instead (step 7). The decision and its
-reasoning are in
-[#510](https://github.com/starlit-os/krytis/issues/510#issuecomment-7083038858).
+**Issue:** #510 · **Status (2026-12-24): switching to `hybrid`; step 7 failed for `zswap`.**
+Steps 0 and 1 are done, 2 and 3 were skipped, and `zswap` shipped on 2026-11-22
+([decision](https://github.com/starlit-os/krytis/issues/510#issuecomment-7083038858)). From
+2026-11-25 to 2026-12-24 `melog` wrote 12.5 GiB per 24 h sampled against rule 4's 10 GiB/day,
+and `adora` 0.07 GiB
+([results](https://github.com/starlit-os/krytis/issues/510#issuecomment-8039121140)), so the
+shipped arm becomes `hybrid`. Step 8 checks rule 4 again on it.
 
 #510 asks whether krytis should keep zram or move to zswap, decided from measurements on the
 desktop and the laptop. This plan sets out how to measure, adds the tool that measures
@@ -268,13 +268,21 @@ as a per-host override in `/etc`. For `zram`, that override is
     shipped path, and `krytis-swapfile-init` keeps an existing file. Don't run
     `arm ... --remove-swapfile`. Keep `~/.local/state/krytis/swap-eval` and the sampler
     unit for step 7.
-- [ ] **7. Rule 4 after the switch** (replaces step 2's wear check). After both machines
+- [x] **7. Rule 4 after the switch** (replaces step 2's wear check). After both machines
   boot the zswap image, keep `krytis-swap-eval-sample.service` running
   (`mise run swap-eval-sampler:status`) for at least 5 working days. Then post
   `mise run swap-eval summary` for the zswap boots to #510.
   - Pass: `swap-out to backing dev` × 24 h stays under 10 GiB/day on both machines.
   - Fail on either machine: switch the shipped arm to `hybrid`. Restore the zram
     elements, add the zswap-off udev rule, and keep the swapfile at a lower priority.
+  - Result (2026-12-24): `melog` failed, `adora` passed. zswap is turned off by a karg
+    (`zswap.enabled=0`), not a udev rule: it holds before zram0 exists and `swap-audit`
+    can read it.
+- [ ] **8. Rule 4 on `hybrid`.** On both machines, once they boot the hybrid image, run
+  `mise run swap-eval-sampler:install` again (the older copy doesn't record zram0's
+  writes), sample for at least 5 working days, and post `mise run swap-eval summary`.
+  - Pass: `of it to disk` × 24 h stays under 10 GiB/day on both machines. Also report
+    `zram >=80% full`, since a full zram0 is when the newest pages go to disk.
   - Then run `mise run swap-eval-sampler:uninstall`, delete
     `~/.local/state/krytis/swap-eval`, and `git mv` this plan into `docs/plans/done/`.
 

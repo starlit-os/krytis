@@ -1,8 +1,8 @@
-# The swapfile zswap writes back to (#510). Enabled by a static
+# The swapfile that takes over when zram0 is full (#510). Enabled by a static
 # swap.target.wants symlink, not a preset: presets only apply on first boot
 # (empty machine-id), so a preset would never reach machines already installed.
 [Unit]
-Description=Swapfile behind zswap
+Description=Swapfile behind zram0
 Documentation=https://github.com/starlit-os/krytis/issues/510
 Requires=krytis-swapfile-init.service
 After=krytis-swapfile-init.service
@@ -11,3 +11,5 @@ ConditionPathExists=/var/swap/swapfile
 
 [Swap]
 What=/var/swap/swapfile
+# Below zram0's 100 (zram-generator.conf): the kernel fills the higher priority first.
+Priority=10

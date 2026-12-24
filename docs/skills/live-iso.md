@@ -118,6 +118,13 @@ Krytis has no `iso/live.bst`, because:
    `/boot/EFI/Linux/*.efi`. Without it, a signed but unsealed image would quietly become an
    ISO that installs a kernel/initrd entry. Pass `--allow-unsealed` to build from an
    unsealed image on purpose (development only).
+   **Testing the live session from a local, unsealed build** (#510, 2026-12-24) hits two
+   limits. `containers-storage:` fails with `Instructed to preserve digests`, so export first
+   (`podman save --format oci-dir -o <dir> <tag>`) and pass `--image oci:<dir>`. The boot
+   files then needed a 264 MiB ESP, over `ESP_MAX_MB`, because an unsealed image's separate
+   initrd is 234 MiB. Raising the constant locally, uncommitted, is fine for a QEMU disk
+   boot. `live-iso-install-test` covers the live session and the install, then fails its
+   three Secure Boot checks, because the firmware refuses the unsigned installed disk.
 4. `dakota-live.iso`/`.json` become `<output-dir>/krytis-live-seed.iso`/`.json`, moved
    under a lock (`<output-dir>/.build-live-iso.lock`) so two runs don't interleave. The old
    `.json` is deleted first and the new one moved last, so an interrupted run leaves an ISO

@@ -11,10 +11,9 @@ kind: manual
 #
 # Omitted: 69-hdparm.rules (hdparm not in fdsdk), 71-nvidia.rules (out of scope),
 # 85-iw-regulatory.rules, and 30-zram.rules, which turns zswap off and sets
-# swappiness=150 when a zram device appears. krytis ships no zram since #510
-# (zswap plus a swapfile, config/swap.bst), so it has nothing to act on. The old
-# reason given here, that it "conflicts with zram-generator", was wrong: it was the
-# fix for zswap stacking on zram, and leaving it out is how the image came to run both.
+# swappiness=150 when a zram device appears. config/swap.bst does the first by
+# karg, and pins swappiness at the value #510 measured, so the rule would only
+# fight it (mise run swap-audit fails on it).
 #
 # modprobe.d (usr/lib/modprobe.d/):
 #   amdgpu.conf — force amdgpu for GCN 1.0+ (SI/CIK) cards; disable radeon fallback
