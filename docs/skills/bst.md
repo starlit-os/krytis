@@ -4259,6 +4259,15 @@ and no image change follows from either.
 `core/os-release.bst`, `core/initramfs.bst` and `oci/krytis/stack.bst`, even a
 comment-only `.bst` edit. Expect that noise when one side of a comparison is older.
 
+**Splitting a stack reorders what it stages, even with the same elements.** BuildStream
+sorts each element's dependencies: by dependency first, then build before runtime, then
+by name. The order in the `.bst` file is ignored. Splitting `stacks/base-initramfs.bst`
+out of `stacks/base-system.bst` (#2069) moved 57 of the 333 elements in
+`core/initramfs.bst`'s sandbox; naming the new stack `stacks/initramfs.bst` moved 94,
+because that sorts after `stacks/bootc.bst`. Order decides which element wins a file two
+of them ship, so compare the built images with `mise run oci-layer-diff`, not only the
+element lists.
+
 **The apparent contradiction with `ci-runner.md` § Why every freedesktop-sdk
 artifact pull missed is resolved, not open.** That entry records
 `bst build -o x86_64_v3 false core/gum.bst` "against `gbm.gnome.org:11003`

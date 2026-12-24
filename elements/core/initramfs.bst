@@ -3,7 +3,9 @@ kind: script
 build-depends:
   - freedesktop-sdk.bst:components/fakecap.bst
   - freedesktop-sdk.bst:vm/prepare-image.bst
-  - stacks/base-system.bst
+  # The part of base-system the initrd can use. Not base-system itself: that would
+  # rebuild this element on every mise or Tailscale update (#2069).
+  - stacks/base-initramfs.bst
   - stacks/bootc.bst
   - core/os-release.bst
   - core/linux-cachyos.bst
