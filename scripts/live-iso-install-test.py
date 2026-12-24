@@ -538,8 +538,13 @@ def live(vm, ser, encrypt):
     if vm.prompt_keymap:
         st, out = ser.sh(f"d=$(mktemp -d); mount -r /dev/{disk}1 $d && "
                          "cat $d/loader/credentials/krytis.vconsole.cred; umount $d; rmdir $d")
-        check("start-up prompt's keymap on the ESP", "KEYMAP=de" in out and "XKBLAYOUT=de" in out,
-              out.strip()[:200])
+        # A plain install has no passphrase prompt, so the installer writes no layout for one.
+        if encrypt:
+            check("start-up prompt's keymap on the ESP",
+                  "KEYMAP=de" in out and "XKBLAYOUT=de" in out, out.strip()[:200])
+        else:
+            check("no start-up prompt keymap on the ESP of a plain install",
+                  "No such file or directory" in out and "KEYMAP=" not in out, out.strip()[:200])
     else:
         print("  this image has no krytis-initrd-keymap: the start-up prompt is US", flush=True)
     st, out = ser.sh(f"cryptsetup isLuks /dev/{disk}2")
