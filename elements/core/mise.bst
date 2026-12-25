@@ -16,11 +16,11 @@ sources:
   filename: mise
   (?):
   - arch == "x86_64":
-      url: github_files:jdx/mise/releases/download/v2026.12.16/mise-v2026.12.16-linux-x64-musl
-      ref: a2d7f681e9e704a519f2e95f61f9602cc7977b33c58411667575e3974981debf
+      url: github_files:jdx/mise/releases/download/v2026.12.17/mise-v2026.12.17-linux-x64-musl
+      ref: 334b4b2519f835722bb5385da52edf445278d21884d59aea3da0269ac3640e1c
   - arch == "aarch64":
-      url: github_files:jdx/mise/releases/download/v2026.12.16/mise-v2026.12.16-linux-arm64-musl
-      ref: 248ff967c1ef1a96ea69fe4aa94c138c5b86fa00ac3c2feae7774fb1f4cc079e
+      url: github_files:jdx/mise/releases/download/v2026.12.17/mise-v2026.12.17-linux-arm64-musl
+      ref: 9d9de1d6be0203d08eb3a7f267b9970f3ed7c8a8bde4771b007b2bdb540ae638
 
 build-depends:
 - freedesktop-sdk.bst:public-stacks/runtime-gnu.bst
