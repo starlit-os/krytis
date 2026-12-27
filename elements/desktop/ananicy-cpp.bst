@@ -100,7 +100,7 @@ sources:
   - '*rc*'
   - '*alpha*'
   - '*beta*'
-  ref: 1.1.50-0-ga781d2c5d962c375ba189dec49f6e6633eaebc5a
+  ref: 1.1.51-0-gfc705596091ce1eef82a68943951f0e649e0bb3e
   directory: ananicy-rules-src
 
 config:
