@@ -32,7 +32,7 @@ sources:
 - kind: git_repo
   url: github:nothings/stb_image_resize.git
   track: refs/heads/main
-  ref: 7ac3d1fd2d38e4b5969b3c1a472c8e6eb0dfea2b
+  ref: 72be8edf031995a812fb4779a64abd2421190c2c
   directory: stb_image_resize
 
 config:
