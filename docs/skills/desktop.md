@@ -3721,6 +3721,16 @@ mouse, and with it the only DPI setting, never reached the panel. krytis carries
 see the next section. Check for this whenever `solaar show` lists a device the panel
 doesn't.
 
+**A `/dev/hidrawN` path that exists can be a different device.** The kernel reuses the
+numbers, so after a receiver replug another of its interfaces can get the old receiver's
+path. Solaar also closes its descriptor after a failed read or write but keeps the number,
+and the next `open()` can return that number. Until 2026-12-28 MX Control only checked that
+the path exists. It kept the old receiver beside the new one, both on one descriptor, and
+every device showed up twice, offline and without settings. To check a handle, compare
+`os.fstat(fd)` with `os.stat(path)`. One good replug proves little, since it depends on
+timing and on which numbers are free: replug several times, and leave the keyboard asleep
+for some of them. Its settings must come back without a refresh.
+
 **Re-applying settings after a reconnect turned a G915's backlight off.** Since mx-control
 0.2.5, serve's `reapply_saved()` writes every saved setting in `~/.config/solaar/config.yaml`
 back to a device that reset or came back online, within `RESET_CHECK_SEC` (10 s). Solaar's

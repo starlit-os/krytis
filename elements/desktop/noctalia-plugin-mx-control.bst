@@ -41,4 +41,4 @@ sources:
 - kind: git_repo
   url: github:starlit-os/noctalia-plugins.git
   track: refs/heads/main
-  ref: 24ddf7045218ab927181972b241ba9da194a4921
+  ref: 79402f9472bf45274fd7c133c8d19885d3947ddb
