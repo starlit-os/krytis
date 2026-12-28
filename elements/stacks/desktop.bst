@@ -261,9 +261,9 @@ depends:
   # solaar: Logitech HID++ library, CLI and the udev rule tagging Logitech
   # hidraw nodes `uaccess`. Needed by the noctalia MX Control plugin (#1220).
   - desktop/solaar.bst
-  # noctalia-plugin-mx-control: the MX Control plugin itself, carried with
-  # backend patches so PRO-series mice show up (#1220) and settings recover
-  # after a receiver replug (#1292). Served by the `krytis` path source in
+  # noctalia-plugin-mx-control: the MX Control plugin itself, from
+  # starlit-os/noctalia-plugins with fixes so PRO-series mice show up (#1220)
+  # and settings recover after a receiver replug (#1292). Served by the `krytis` path source in
   # noctalia-skel; not enabled by default.
   - desktop/noctalia-plugin-mx-control.bst
 

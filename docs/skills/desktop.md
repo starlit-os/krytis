@@ -3677,8 +3677,9 @@ A plugin's `plugin.toml` `dependencies =` field is informational only, as mx-con
 comment says. To find what a plugin needs from the host, read its backend: what it `spawn`s,
 which interpreter, and what that imports.
 
-MX Control (`gamaraan/mx-control`) runs `python3 backend/mxctl.py serve`. `service.luau`
-spawns the bare name `python3`, so it gets whatever is first on noctalia's `PATH`, which in
+MX Control (`gamaraan/mx-control`) runs `python3 backend/mxctl.py serve`, through
+`backend/run` in krytis's copy (§ Carrying a patch on a noctalia plugin). Both use
+the bare name `python3`, so it gets whatever is first on noctalia's `PATH`, which in
 the session is `/usr/bin/python3`. `import_solaar()` imports Solaar's `logitech_receiver.{base,device,receiver,
 settings_templates,base_usb}` and `solaar.configuration`. Through `settings_templates` →
 `diversion`, that loads `pyudev`, `evdev`, `psutil`, `yaml`, `typing_extensions` and
@@ -3728,7 +3729,7 @@ Turned on, it hands the lighting to the host, which must then paint the zones. O
 Solaar app does that; serve doesn't, and it skips `color`-kind settings anyway. So with
 `rgb_control: true` saved, the keyboard went dark after every reconnect, and selecting a
 profile in the panel brought it back because writing `onboard_profiles` returns the lighting
-to the device. krytis carries a patch that skips both switches (verified on a G915 TKL,
+to the device. krytis's copy skips both switches (verified on a G915 TKL,
 2026-12-18). When lighting changes after a reconnect, compare the device's saved
 `config.yaml` entry with what `reapply_saved()` writes before suspecting Solaar.
 
@@ -3785,10 +3786,18 @@ keeps running until the plugin itself is disabled.
 A git-sourced plugin is fetched and materialized at runtime under
 `~/.local/state/noctalia/plugins/`, so a patch has nowhere to go. To carry one, ship the
 plugin from the image instead. `desktop/noctalia-plugin-mx-control.bst` is the pattern:
-`git_repo` on `noctalia-dev/community-plugins` (no tags, so `track: refs/heads/main`), a
-`kind: patch` with `a/<plugin>/…` paths, and an install step that copies only `<plugin>/`
-to `/usr/share/noctalia/plugins/`. A `[[plugins.source]] kind = "path"` named `krytis`,
+`git_repo` on `starlit-os/noctalia-plugins` (no tags, so `track: refs/heads/main`) and an
+install step that copies only `<plugin>/` to `/usr/share/noctalia/plugins/`. A `[[plugins.source]] kind = "path"` named `krytis`,
 listed after `community` in `files/noctalia-skel/settings.toml`, serves that directory.
+
+**The fixes are commits in starlit-os/noctalia-plugins, not `kind: patch` files here.**
+Until 2026-12-28 krytis tracked community-plugins and carried four patches. Each upstream
+bump could stop them applying, and other systems couldn't use them. That repo has one
+directory per plugin with the plugin's own history merged in, so an upstream update is a
+`git merge` there (its README has the commands), and krytis gets it as a track PR. To
+change the plugin, open a PR there. A bump counts as first-party, so it skips the track
+cooldown: read the upstream changes when merging them there, since nothing here holds
+them back.
 
 Why this works, checked against the pinned noctalia ref `07c8bc7`
 (`src/scripting/plugin_manager.cpp` `applyPluginSourcesToRegistry`,
@@ -3804,9 +3813,8 @@ Why this works, checked against the pinned noctalia ref `07c8bc7`
   "externally owned", and noctalia's update and remove do nothing to them. Plugin updates
   arrive as track PRs on the element.
 
-Costs: every commit to *any* plugin in community-plugins, including the bot's catalog
-commits, moves the ref. The track matrix's `subdir:` keeps those from opening PRs that don't
-touch the plugin (`docs/skills/bst.md` § Tracking one directory of a monorepo: `subdir:`).
+Costs: every commit to the repo moves the ref, whichever plugin it is for. The track
+matrix's `subdir:` keeps those from opening PRs that don't touch the plugin (`docs/skills/bst.md` § Tracking one directory of a monorepo: `subdir:`).
 As with all skel changes, existing accounts don't get the source. Add it by hand with `noctalia
 msg plugins source add krytis path /usr/share/noctalia/plugins`. Add the TOML block only
 while noctalia isn't running: it rewrites `settings.toml` from memory on the next plugin
@@ -3819,19 +3827,19 @@ somebody else's plugin is converted to draft until that plugin's author replies.
 `kitten-lily/community-plugins` fork. noctalia-dev/community-plugins#1073 is the worked
 example.
 
-For mx-control, three repos are involved. The plugin's home is gamaraan/noctalia-mxcontrol,
+For mx-control, three upstream repos are involved. The plugin's home is gamaraan/noctalia-mxcontrol,
 which its author syncs with community-plugins' `mx-control/` both ways (its #5 took
 community-plugins#1073; its #6 took the catalog's 0.2.4 back). Its `backend/` is a
 hash-checked copy of zachwilke/omarchy-mxcontrol (`UPSTREAM.md`). Since 0.2.5
 (community-plugins `da3056d`) `mxctl.py` is no longer byte-identical: the plugin carries
 one local change of its own, `reapply_saved()`, and `UPSTREAM.md` lists it. That change
-edits serve's idle-wait line, the same line `retry-empty-settings.patch` (the #16 backport)
-edits, so the bump to 0.2.5 failed to stage until the patch was rebased. Expect the same
-conflict each time either side touches serve's main loop. So a Luau
+edits serve's idle-wait line, the same line the zachwilke/omarchy-mxcontrol#16 backport
+edits. Expect a merge conflict each time either side touches serve's main loop. So a Luau
 fix goes to either plugin repo, but a backend fix has to merge in omarchy-mxcontrol first,
 then be re-copied into the plugin, where the local change is re-applied by hand. A merged PR in gamaraan/noctalia-mxcontrol is not an
-omarchy-mxcontrol merge, and krytis only sees what reaches community-plugins, since that
-is what the element tracks.
+omarchy-mxcontrol merge. krytis can take a fix from any of them by merging it into
+starlit-os/noctalia-plugins, but it can only drop its own copy once the fixes reach
+community-plugins, since `community` would serve the plugin then (#2048).
 
 **Testing a plugin patch on real hardware before building an image.** Copy the plugin into
 the `local` dev source (`cp -a ~/.local/state/noctalia/plugins/materialized/community/<plugin>
@@ -3877,7 +3885,7 @@ wake the device: the lighting stayed off through about 90 pings in 3 min. `Devic
 catches only `NoReceiver`, so the exception reaches the caller, and `dev.online` keeps the
 `True` set at pairing. Treat `NoSuchDevice` as a definite offline. Falling back to
 `dev.online` there made zachwilke/omarchy-mxcontrol#16's 2 s retry re-read the asleep
-keyboard every tick (`lightspeed-asleep-is-offline.patch`). Separately, `online=True` with
+keyboard every tick (fixed in krytis's copy). Separately, `online=True` with
 `_protocol=None` is normal right after a replug, before the device's HID++ link is up. The
 kernel's `logitech-hidpp-device …: HID++ 4.2 device connected.` line marks when it is.
 

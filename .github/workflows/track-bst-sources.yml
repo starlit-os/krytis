@@ -942,9 +942,9 @@ jobs:
             element: desktop/solaar.bst
             branch: auto/track-solaar
             title: "chore(deps): update solaar"
-          # Ships only community-plugins' mx-control/, but any plugin's commit
-          # there (the catalog bot's too) moves the ref. `subdir` skips a bump
-          # that leaves that directory's tree unchanged.
+          # Ships only starlit-os/noctalia-plugins' mx-control/, but every commit
+          # there moves the ref. `subdir` skips a bump that leaves that
+          # directory's tree unchanged.
           - group: manual-merge
             element: desktop/noctalia-plugin-mx-control.bst
             branch: auto/track-noctalia-plugin-mx-control
