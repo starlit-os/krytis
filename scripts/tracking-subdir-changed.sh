@@ -3,9 +3,9 @@
 #
 # For a tracked element that ships only one directory of a monorepo, tell a
 # ref bump that changes that directory from one that only moves the rest of the
-# repo. desktop/noctalia-plugin-mx-control.bst installs community-plugins'
-# mx-control/ only, while every commit to any plugin there (the catalog bot's
-# included) moves the tracked ref.
+# repo. desktop/noctalia-plugin-mx-control.bst installs only the mx-control/
+# directory of starlit-os/noctalia-plugins, while every commit there moves the
+# tracked ref.
 #
 # Fetches both commits' trees without blobs and compares the subdir's tree id.
 # Prints "changed" or "unchanged" and exits 0 or 1. Exits 2 when the answer is

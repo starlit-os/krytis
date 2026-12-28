@@ -2633,9 +2633,10 @@ The cooldown script compares the newest candidate C (the working tree after the 
 ### Tracking one directory of a monorepo: `subdir:`
 
 An element that ships one directory of a busy monorepo gets a track PR for every commit to
-the rest of it. `desktop/noctalia-plugin-mx-control.bst` installs only community-plugins'
+the rest of it. `desktop/noctalia-plugin-mx-control.bst` installed only community-plugins'
 `mx-control/`, but any plugin's commit, and every catalog-bot commit after it, moved the
-`ref:`. Most of its track PRs changed nothing that ships.
+`ref:`. Most of its track PRs changed nothing that ships. (Since 2026-12-28 it tracks
+starlit-os/noctalia-plugins, which is much quieter but has the same layout.)
 
 Give the `track` matrix entry `subdir: <dir>`. After `bst source track`, the job's "Check
 for changes" step runs `scripts/tracking-subdir-changed.sh <url> <old> <new> <dir>`. It
@@ -2676,10 +2677,9 @@ its patches and `desktop/seance.bst` joined the list (seance left the image in #
 
 - `core/efitools.bst`: two patches and `track: master`, so every upstream commit is a
   candidate.
-- `desktop/noctalia-plugin-mx-control.bst`: four patches and `track: refs/heads/main` on
-  community-plugins, where every catalog-bot commit moves the ref. The most exposed,
-  though a bump now opens a PR only when `mx-control/` itself changed (§ Tracking one
-  directory of a monorepo: `subdir:`).
+- `desktop/noctalia-plugin-mx-control.bst` (left on 2026-12-28: its four patches are now
+  commits in starlit-os/noctalia-plugins, `docs/skills/desktop.md` § Carrying a patch on a
+  noctalia plugin: image element + `path` source)
 - `desktop/ananicy-cpp.bst`
 - `desktop/noctalia.bst`
 - `desktop/seance.bst` (removed in #1868)
