@@ -77,7 +77,7 @@ sources:
   - '*rc*'
   - '*alpha*'
   - '*beta*'
-  ref: krytis-prompter-v2026.12.2-0-ge209a258574e98ce2120398b3e27626816a052a1
+  ref: krytis-prompter-v2026.12.3-0-g95dfaeca48c4f823202465c0f663f9cbf193d500
 - kind: cargo2
   url: crates:crates
   cargo-lock: krytis-prompter/Cargo.lock
@@ -512,12 +512,12 @@ sources:
     sha: e450f9b2ed1dff33c94c12589a87338689467b9c4f5d8a5710bd09a847d2c8a7
   - kind: registry
     name: zbus
-    version: 6.8.0
-    sha: 9aefdaeb64fd23280fd64bb0a13426ee68489806517c05b2702156b0c7199882
+    version: 6.9.0
+    sha: e4adc72f1c326825fe21d3f56b348c70f0c300910f33154204b9b661f0803142
   - kind: registry
     name: zbus_macros
-    version: 6.8.0
-    sha: 1dfa059ddc1df07102fa4990cce0fa04b784ed11da0633e4ef77b0fdf088b9e8
+    version: 6.9.0
+    sha: 20a1d9475002d1c9c4384c132dc115c530a26780472885d271202e1c7366e375
   - kind: registry
     name: zbus_utils
     version: 6.2.0
