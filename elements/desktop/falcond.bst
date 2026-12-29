@@ -89,8 +89,8 @@ sources:
   # tracked via mise run falcond-profiles-update (kind: tar is a no-op for
   # `bst source track`).
   - kind: tar
-    url: github_files:PikaOS-Linux/falcond-profiles/archive/2c521cbe01a3fb092ef3ddf61b111a600ef9f673.tar.gz
-    ref: fd8d321e5c7626892a198ee6c40ed107b577ed450bed441f6c6a3121a81671ff
+    url: github_files:PikaOS-Linux/falcond-profiles/archive/3651054a59e95c9c90017411e3c1a80d271aeae5.tar.gz
+    ref: c597702184c5f4faf1aeb4df8c997099cd627cf7dd62af470a5c6a16f3abf2b2
     directory: falcond-profiles-src
 
 config:
