@@ -52,7 +52,7 @@ jobs:
         uses: jdx/mise-action@52c224d3fd1306f28093070a2459b5ad26d3fcf7 # v5.8.0
         with:
           # renovate: datasource=github-releases depName=jdx/mise
-          version: 2026.12.20
+          version: 2026.12.21
           experimental: true
           install_args: python uv
           cache_key_prefix: mise-v1-base
