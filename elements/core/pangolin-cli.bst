@@ -83,13 +83,13 @@ sources:
   filename: pangolin-cli
   (?):
   - arch == "x86_64":
-      url: github_files:fosrl/cli/releases/download/0.24.3/pangolin-cli_linux_amd64
-      ref: 7b048b3fb0d39a9b942ab5529a872820680a98c31374371c88972e0248b7f383
+      url: github_files:fosrl/cli/releases/download/0.25.0/pangolin-cli_linux_amd64
+      ref: e83382e3ed76cc703ed76d71670c22dca67b8b50c3672ee63c04d4a8cee4d7ce
   - arch == "aarch64":
-      url: github_files:fosrl/cli/releases/download/0.24.3/pangolin-cli_linux_arm64
-      ref: 1a84d14e9d55c28f00e7338ba856affe7e79a5fb3766875ce60287b04d379c6e
+      url: github_files:fosrl/cli/releases/download/0.25.0/pangolin-cli_linux_arm64
+      ref: bea7bea9ff99d103a38c0f56234dfd244ba87a43df05dd877cc9eec7e973a6fa
 - kind: remote
-  url: github_raw:fosrl/cli/0.24.3/LICENSE
+  url: github_raw:fosrl/cli/0.25.0/LICENSE
   ref: 73665d27f90553bf864033a96a5fcd075b7016c6a41c03b10c8f1d1e75e7dbc8
 
 build-depends:
