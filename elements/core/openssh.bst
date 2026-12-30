@@ -136,6 +136,6 @@ sources:
   - '*BETA*'
   - '*TEST*'
   - '*RC*'
-  ref: V_10_6_P2-0-gd449e662b6b8b8cb20e852d8084c269af1c5e8f1
+  ref: V_10_7_P2-0-g5e40d7ea67ed844661e51539d169c20f6c8cfc07
   # We ignore the patch version because this is set in a different component in CPE
   version-guess-pattern: '(\d+)_(\d+)'
