@@ -75,7 +75,7 @@ sources:
   - '*rc*'
   - '*alpha*'
   - '*beta*'
-  ref: v1.7.1-0-g0d7f1aa96e1554014fbf328096717af5849b8e70
+  ref: v1.7.2-0-gf8b7d23eefd84253c327fc00a80ac7aed4867e99
 - kind: cargo2
   url: crates:crates
   ref:
