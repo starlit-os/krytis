@@ -77,7 +77,7 @@ sources:
   - '*rc*'
   - '*alpha*'
   - '*beta*'
-  ref: krytis-prompter-v2026.12.4-0-g372829f236f8435ad14ee280d384bf6ba6650921
+  ref: krytis-prompter-v2026.12.5-0-g5c8f5ccb638be9da4c3b6901f6dabb118e17231b
 - kind: cargo2
   url: crates:crates
   cargo-lock: krytis-prompter/Cargo.lock
@@ -512,16 +512,16 @@ sources:
     sha: e450f9b2ed1dff33c94c12589a87338689467b9c4f5d8a5710bd09a847d2c8a7
   - kind: registry
     name: zbus
-    version: 6.10.0
-    sha: 864b30029321e952c93213b115aa6d5f66380f0ae60d2b754acabcf5917cec74
+    version: 6.11.1
+    sha: 7f5d46d7b6e3404f3c333cd18f628991141ba5eb5af92f66fd4f358f2135ffca
   - kind: registry
     name: zbus_macros
-    version: 6.11.0
-    sha: 18e51f77d7cf7051b9b5857d3e9b96f441b6465aa7b32c50010ee87b67b9b404
+    version: 6.11.1
+    sha: 681247bdd0bae41f81cf1de7e53b4560b9d561fc9e40864ddab890b4f2cf1ba4
   - kind: registry
     name: zbus_utils
-    version: 6.2.1
-    sha: a7e8e49bed430910cae6500b5908ba2ed2cecdcf7a1a545a28cf0b7b31bc7434
+    version: 6.2.2
+    sha: c5b2310dfa134c532b09cb7449ff9ffa9eae99b4bbfb405dc65d8a9e1dce0e9b
   - kind: registry
     name: zcheapstr
     version: 1.4.0
@@ -532,16 +532,12 @@ sources:
     sha: 85ccff8a4805aba1eaa4cd4afcd49f7557dd2cf5fd79ffc37f8959466effc5aa
   - kind: registry
     name: zocket
-    version: 0.2.1
-    sha: 5c1011bb7a399425406a26c6f596feccb54832e0aa26faec7281561a5c514cc1
-  - kind: registry
-    name: zocket
     version: 0.3.0
     sha: be8eafa6d56f6eb4297814ce6df32f8a08a4f48a045e6afcc64704ef7c5cb291
   - kind: registry
     name: zoter
-    version: 0.3.0
-    sha: f443372a23cd604c033c0ada0ac496fab76f72d77bc994ab6a25b71a293bb71b
+    version: 0.3.1
+    sha: b726c9307cab4f40398255f35c4fcab7388ab2a842a1833cef0c33d25c7e35b8
   - kind: registry
     name: zruntime
     version: 0.3.1
