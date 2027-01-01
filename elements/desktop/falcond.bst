@@ -33,8 +33,8 @@ sources:
   # above) — strips outer falcond-<version>/ dir; build root is then
   # falcond/ (a nested subdir of the repo, not the strip target).
   - kind: tar
-    url: github_files:PikaOS-Linux/falcond/archive/v2.0.14.tar.gz
-    ref: ddd7d0e213f0b1c8f23c0ac0087998f3b1a2ee1d5836395b6f7393f89ccc9d75
+    url: github_files:PikaOS-Linux/falcond/archive/v2.0.16.tar.gz
+    ref: b960ec97a4a4337d22fe5e51a59bd78ae9550825209554b6aedc44e4bcfeb9bc
 
   # Zig git deps — staged as Gitea commit archives; populated into the Zig cache via
   # `zig fetch <local-tarball>` (see build-commands). zig fetch handles the 0.16.0 cache
